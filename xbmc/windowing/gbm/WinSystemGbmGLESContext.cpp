@@ -1588,7 +1588,7 @@ void CWinSystemGbmGLESContext::TunnelHDR10Presented(bool presented)
   auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
   CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
                                         strings.Get(45101));
-  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+  DVBRIDGE::RestartForOutput();
 }
 
 void CWinSystemGbmGLESContext::TunnelLLDVPresented(bool presented)
@@ -1610,7 +1610,7 @@ void CWinSystemGbmGLESContext::TunnelLLDVPresented(bool presented)
   auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
   CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
                                         strings.Get(45170));
-  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+  DVBRIDGE::RestartForOutput();
 }
 
 void DVBRIDGE::OutputModeOptions(const std::shared_ptr<const CSetting>& setting,
@@ -1757,6 +1757,12 @@ TitleChoices PlayingTitleChoices()
 }
 } // namespace
 
+void DVBRIDGE::RestartForOutput()
+{
+  detail::outputRestart.store(true);
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+}
+
 bool DVBRIDGE::TitleOutputOffered()
 {
   return PlayingTitleChoices().offered.size() >= 2;
@@ -1848,7 +1854,7 @@ bool DVBRIDGE::SelectTitleOutput(int value)
     playbackTunnelHDR10Plus.store(output == TitleOutput::HDR10Plus);
     return false;
   }
-  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+  DVBRIDGE::RestartForOutput();
   return true;
 }
 

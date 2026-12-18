@@ -36,6 +36,7 @@
 #ifdef HAVE_DVBRIDGE
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
 #include "windowing/gbm/WinSystemGbmGLESContext.h"
 #include <cstdlib>
@@ -107,8 +108,14 @@ bool CRenderManager::Configure(const VideoPicture& picture, float fps, unsigned 
     if (!m_bRenderGUI)
       return true;
 
-    if (m_pRenderer != nullptr && m_picture.IsSameParams(picture) && m_orientation == orientation &&
-        m_NumberBuffers == buffers && !m_pRenderer->ConfigChanged(picture))
+    bool reconfigure = false;
+#ifdef HAVE_DVBRIDGE
+    // A title restarted for another output (RestartForOutput) gets the window's new output.
+    reconfigure = DVBRIDGE::OutputReconfigure();
+#endif
+    if (!reconfigure && m_pRenderer != nullptr && m_picture.IsSameParams(picture) &&
+        m_orientation == orientation && m_NumberBuffers == buffers &&
+        !m_pRenderer->ConfigChanged(picture))
     {
       if (m_fps != fps)
       {

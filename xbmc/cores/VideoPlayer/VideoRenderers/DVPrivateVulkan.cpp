@@ -163,7 +163,7 @@ void CDVPrivateVulkan::StartFailed()
               "plain base-layer video, the next one tries again", failures, kStartFailureLimit);
   titleWithout = 1;
   // The title that tried it starts again where it was, as plain playback.
-  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+  DVBRIDGE::RestartForOutput();
 }
 
 void CDVPrivateVulkan::TitleRefused(unsigned pictures)
@@ -173,7 +173,7 @@ void CDVPrivateVulkan::TitleRefused(unsigned pictures)
     return;
   CLog::Log(LOGWARNING, "Dolby Vision: the Vulkan engine does not take this video's pictures ({} in a "
             "row); it plays as plain base-layer video from here, the next one tries again", pictures);
-  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+  DVBRIDGE::RestartForOutput();
 }
 
 void CDVPrivateVulkan::VideoConfigured()
@@ -482,7 +482,7 @@ void LLDVRefused(const char* what, int result)
   auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
   CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
                                         strings.Get(45170));
-  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+  DVBRIDGE::RestartForOutput();
 }
 
 std::string LLDVTargetName(const DVBRIDGE::LLDVTarget& target)
