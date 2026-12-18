@@ -1,0 +1,10 @@
+{
+  "source": "intel-dv-linux source-manifest.json",
+  "changes": "Player-specific GPU state and rendering entry points removed; metadata functions made header-local; geometry and bounds validation adapted for the shared transactional API. Release preparation removes the optional per-frame payload trace; transport calculations are unchanged. Kodi serializes only graphics (menu) frames here, so the film metadata levels (L2, stream L5, CM4) and the CM4 helper (mpv_dvbridge_cm4.h) were removed; film metadata is the Vulkan engine's.",
+  "license": "GPL-3.0-or-later",
+  "integrated_into_kodi": true,
+  "scope": "Derivation record for this header, not a complete third-party provenance clearance or hardware qualification.",
+  "files": {
+    "dvbridge_metadata.h": "c3ad455d911c5c059577459e5e3f6de18275bd4387339d52d4b95815f687ed8d"
+  }
+}

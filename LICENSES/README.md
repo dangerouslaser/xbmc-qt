@@ -3,6 +3,11 @@
 # Kodi's licensing rules
 Kodi is provided under the terms of the GNU General Public License v2.0 or later, as provided in **[LICENSES/GPL-2.0-or-later](GPL-2.0-or-later)**.
 
+The experimental `ENABLE_DVBRIDGE` build includes GPL-3.0-or-later DVBridge
+helpers. That combined build is distributed under GPL-3.0-or-later; see
+**[LICENSES/GPL-3.0-or-later](GPL-3.0-or-later)**. Existing files retain their
+original notices. Disabling the adapter excludes its helpers from the build.
+
 This file provides a description of how each source file should be annotated to make its license clear and unambiguous. **It doesn't replace Kodi's license**.
 
 The license described in the **[LICENSE](../LICENSE.md)** file applies to **Kodi's source as a whole**, though individual source files can have a different license which is required to be compatible with the **GPL-2.0**. Aside from that, individual files can be provided under a dual license, e.g. one of the compatible GPL variants and alternatively under a permissive license like BSD, MIT etc.
@@ -68,9 +73,9 @@ Kodi currently contains files and code licensed under:
 * **[BSD-4-Clause](BSD-4-Clause)**: BSD 4-Clause "Original" or "Old" License
 * **[GPL-2.0-only](GPL-2.0-only)**: GNU General Public License v2.0 only
 * **[GPL-2.0-or-later](GPL-2.0-or-later)**: GNU General Public License v2.0 or later
+* **[GPL-3.0-or-later](GPL-3.0-or-later)**: GNU General Public License v3.0 or later
 * **[LGPL-2.1-or-later](LGPL-2.1-or-later)**: GNU Lesser General Public License v2.1 or later
 * **[MIT](MIT)**: MIT License
 * **[Unlicense](Unlicense)**: Unlicense (Public Domain)
 
 These licensing rules were adapted from the **[Linux kernel licensing rules](https://github.com/torvalds/linux/blob/master/Documentation/process/license-rules.rst)**.
-
