@@ -129,24 +129,33 @@ bool CDVBridgeState::SupportsHDR10(CDRMObject& connector)
          connector.GetPropertyEnumValue("DVBRIDGE_TUNNEL_FORMAT", "hdr10").has_value();
 }
 
-bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10)
+bool CDVBridgeState::SupportsLLDV(CDRMObject& connector)
 {
+  return connector.SupportsProperty("DVBRIDGE_DV_STANDARD_LAB") &&
+         connector.GetPropertyEnumValue("DVBRIDGE_TUNNEL_FORMAT", "lldv").has_value();
+}
+
+bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10,
+                               bool lldv)
+{
+  lldv = lldv && !hdr10;
   if (!Captured() || m_owner != &drm)
     return false;
   // An ordinary picture has no tunnel format and no HDR metadata to change.
   if (!m_tunnel)
-    return !hdr10;
+    return !hdr10 && !lldv;
   auto* format = Find("DVBRIDGE_TUNNEL_FORMAT");
   auto* metadata = Find("HDR_OUTPUT_METADATA");
   if (!format)
-    return !hdr10; // a kernel before linux-9928: Dolby Vision only
-  const auto value = format->object->GetPropertyEnumValue("DVBRIDGE_TUNNEL_FORMAT",
-                                                          hdr10 ? "hdr10" : "dolby-vision");
+    return !hdr10 && !lldv; // a kernel before linux-9928: Dolby Vision only
+  const auto value = format->object->GetPropertyEnumValue(
+      "DVBRIDGE_TUNNEL_FORMAT", hdr10 ? "hdr10" : lldv ? "lldv" : "dolby-vision");
   if (!value || !metadata)
     return false;
   format->transport = *value;
   if (!hdr10)
   {
+    // (player-led Dolby Vision too: the kernel refuses HDR metadata with the Dolby VSIF)
     metadata->transport = 0;
     // no HDR10+ with a Dolby Vision picture
     if (auto* hdr10plus = Find("HDR10PLUS_METADATA"))

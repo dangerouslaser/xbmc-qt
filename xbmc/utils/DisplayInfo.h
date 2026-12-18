@@ -70,6 +70,17 @@ public:
 
   bool SupportsDolbyVision() const { return m_dolbyVision; }
   bool SupportsStandardDolbyVision() const { return m_dvCaps.status == DV_EDID_STANDARD; }
+  //! The kernel's test for DVBRIDGE_TUNNEL_FORMAT lldv (dvbridge_sink_lldv, linux-9901): a
+  //! Dolby block with the low-latency interface.
+  bool SupportsLowLatencyDolbyVision() const
+  {
+    return m_dvCaps.status == DV_EDID_LLDV_ONLY ||
+           (m_dvCaps.status == DV_EDID_STANDARD &&
+            (m_dvCaps.version == 2 || (m_dvCaps.version == 1 && !m_dvCaps.legacy_vsif)));
+  }
+  //! The Dolby Vision VSVDB from its CTA header byte on (empty without one), for the engine's
+  //! player-led target (dvvk_lldv_display_from_vsvdb).
+  const std::vector<uint8_t>& GetDolbyVisionBlock() const { return m_dvBlock; }
   //! The HDR10+ application version of the display's HDR10+ VSVDB (0 or 1); -1 no HDR10+.
   int GetHDR10PlusVersion() const { return m_hdr10PlusVersion; }
 
@@ -96,6 +107,7 @@ private:
   const di_cta_hdr_static_metadata_block* m_hdr_static_metadata = nullptr;
   bool m_dolbyVision = false;
   dvbridge_sink_caps m_dvCaps{};
+  std::vector<uint8_t> m_dvBlock;
   int m_hdr10PlusVersion = -1;
 };
 

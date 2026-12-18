@@ -42,6 +42,11 @@ std::unique_ptr<CDisplayInfo> CDisplayInfo::Create(const std::vector<uint8_t>& e
 CDisplayInfo::CDisplayInfo(const std::vector<uint8_t>& edid)
 {
   m_dvCaps = dvbridge_parse_edid(edid.data(), edid.size());
+  // (offset: the block's first byte after its header)
+  if ((m_dvCaps.status == DV_EDID_STANDARD || m_dvCaps.status == DV_EDID_LLDV_ONLY) &&
+      m_dvCaps.offset && m_dvCaps.offset + m_dvCaps.length <= edid.size())
+    m_dvBlock.assign(edid.begin() + m_dvCaps.offset - 1,
+                     edid.begin() + m_dvCaps.offset + m_dvCaps.length);
   m_info.reset(di_info_parse_edid(edid.data(), edid.size()));
 }
 

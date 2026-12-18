@@ -190,9 +190,11 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
       m_sourceFrame = m_wasSource = m_prepared = true;
       m_packed = false;
       const bool fel = enhancement && dvbridge_fel_active(metadata.Data(), metadata.Size());
-      // The engine's SDR picture, its HDR10 through the tunnel (DV -> HDR10), or Dolby Vision.
+      // The engine's SDR picture, its HDR10 through the tunnel (DV -> HDR10), player-led Dolby
+      // Vision, or Dolby Vision.
       m_pendingInfo = (DVBRIDGE::playbackSDR.load() ? CDVPlaybackInfo::SDR
                        : DVBRIDGE::playbackTunnelHDR10.load() ? CDVPlaybackInfo::HDR10
+                       : DVBRIDGE::playbackTunnelLLDV.load()  ? CDVPlaybackInfo::LLDV
                                                               : CDVPlaybackInfo::HDMI) |
                       (fel ? CDVPlaybackInfo::FEL : 0u) |
                       (DVBRIDGE::playbackSDR.load() && DVBRIDGE::pictureSDRBT2020.load()

@@ -34,11 +34,14 @@ public:
   bool Captured() const { return !m_saved.empty(); }
   /* What the tunnel's pictures are, from the next Stage: Dolby Vision
    * (nullptr), or HDR10 with its static metadata (DVBRIDGE_TUNNEL_FORMAT
-   * hdr10 and an HDR_OUTPUT_METADATA blob, linux-9928). False when the
-   * connector has no such format. */
-  bool SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10);
+   * hdr10 and an HDR_OUTPUT_METADATA blob, linux-9928), or with lldv (and
+   * no hdr10) player-led Dolby Vision (DVBRIDGE_TUNNEL_FORMAT lldv, no HDR
+   * metadata). False when the connector has no such format. */
+  bool SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10, bool lldv = false);
   /* The connector takes HDR10 tunnel pictures (DVBRIDGE_TUNNEL_FORMAT's hdr10). */
   static bool SupportsHDR10(CDRMObject& connector);
+  /* ... and player-led Dolby Vision (its lldv). */
+  static bool SupportsLLDV(CDRMObject& connector);
   /* The HDR10+ packet of the next Stage (linux-9932's HDR10PLUS_METADATA, a
    * 31-byte HDR10+ vendor InfoFrame blob), after SetSignal: nullptr or None
    * 0, Keep the current one, Send a new blob. Only with an HDR10 signal (the

@@ -107,6 +107,10 @@ public:
 #ifdef HAVE_DVBRIDGE
   //! The display's EDID lists BT.2020 RGB (its CTA-861 colorimetry data block).
   bool DisplayBT2020RGB() const;
+  //! The display's Dolby Vision VSVDB (from its header byte; empty without one), and whether
+  //! it has the low-latency interface the kernel's lldv tunnel format needs.
+  std::vector<uint8_t> DisplayDolbyVisionBlock() const;
+  bool DisplayLowLatencyDolbyVision() const;
 #endif
 
   std::vector<std::string> GetConnectedOutputs() override;

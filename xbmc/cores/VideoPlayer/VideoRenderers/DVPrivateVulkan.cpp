@@ -15,6 +15,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <xf86drm.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -393,6 +394,9 @@ uint32_t CDVPrivateVulkan::WantedOutputMode() const
   // SDR when the window began an SDR output (an ordinary picture, no tunnel).
   if (DVBRIDGE::playbackSDR.load())
     return DVVK_OUTPUT_SDR;
+  // Player-led Dolby Vision when the window began it (the tunnel's lldv format).
+  if (DVBRIDGE::playbackTunnelLLDV.load())
+    return DVVK_OUTPUT_LLDV;
   // HDR10 when the window asks for it (the tunnel's format follows the
   // signal this publishes), HDR10+ when it asks for that too, until a picture
   // could not be represented as HDR10+ (then HDR10 for the rest of the
@@ -405,15 +409,52 @@ uint32_t CDVPrivateVulkan::WantedOutputMode() const
              : DVVK_OUTPUT_HDR10;
 }
 
+namespace
+{
+// The engine does not take player-led Dolby Vision for this TV (its library, or the target from
+// the TV's VSVDB): not offered again until Kodi restarts, and the title restarts with the
+// output the Automatic fallback gives (WinSystemGbmGLESContext DVOutput).
+void LLDVRefused(const char* what, int result)
+{
+  if (DVBRIDGE::lldvUnavailable.exchange(true))
+    return;
+  CLog::Log(LOGERROR, "Vulkan engine refused player-led Dolby Vision ({}: {}); not offered again "
+            "until Kodi restarts, the title restarts with the Automatic fallback's output", what,
+            result);
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
+                                        strings.Get(45170));
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+}
+
+std::string LLDVTargetName(const DVBRIDGE::LLDVTarget& target)
+{
+  return StringUtils::Format(
+      "{:.0f} nits, black {:.4f}, primaries R {:.4f},{:.4f} G {:.4f},{:.4f} B {:.4f},{:.4f}, "
+      "EDID v{}, {}-bit",
+      target.peakNits, target.minNits, target.primaries[0][0], target.primaries[0][1],
+      target.primaries[1][0], target.primaries[1][1], target.primaries[2][0],
+      target.primaries[2][1], target.edidVersion, target.bits);
+}
+} // namespace
+
 void CDVPrivateVulkan::SelectOutputMode()
 {
   const uint32_t want = WantedOutputMode();
   const bool bt2020 = want == DVVK_OUTPUT_SDR && DVBRIDGE::playbackSDRBT2020.load();
+  const DVBRIDGE::LLDVTarget lldv =
+      want == DVVK_OUTPUT_LLDV ? DVBRIDGE::CurrentLLDVTarget() : DVBRIDGE::LLDVTarget{};
   if (want == m_outputMode &&
-      (want != DVVK_OUTPUT_SDR || (m_sourceHLG == m_outputHLG && bt2020 == m_outputBT2020)))
+      (want != DVVK_OUTPUT_SDR || (m_sourceHLG == m_outputHLG && bt2020 == m_outputBT2020)) &&
+      (want != DVVK_OUTPUT_LLDV || lldv == m_outputLLDV))
+    return;
+  // (refused: the title is restarting with another output)
+  if (want == DVVK_OUTPUT_LLDV && DVBRIDGE::lldvUnavailable.load())
     return;
   if (!m_setOutputMode)
   {
+    if (want == DVVK_OUTPUT_LLDV)
+      LLDVRefused("no output modes in this library", -2);
     if (want != DVVK_OUTPUT_DV && m_reports < 16)
     {
       ++m_reports;
@@ -425,6 +466,34 @@ void CDVPrivateVulkan::SelectOutputMode()
   mode.mode = want;
   if (want == DVVK_OUTPUT_SDR)
     mode = SdrMode(m_sourceHLG, bt2020);
+  if (want == DVVK_OUTPUT_LLDV)
+  {
+    // The TV's own primaries before the mode: its black's limit depends on the VSVDB's version.
+    dvvk_display_primaries display{};
+    display.edid_version = lldv.edidVersion;
+    std::memcpy(display.xy, lldv.primaries, sizeof(display.xy));
+    const int primaries = m_setDisplayPrimaries ? m_setDisplayPrimaries(m_engine, &display) : -2;
+    mode.flags = lldv.bits == 10 ? static_cast<uint32_t>(DVVK_LLDV_10BIT) : 0u;
+    mode.peak_nits = lldv.peakNits;
+    mode.min_nits = lldv.minNits;
+    const int result = primaries != 0 ? primaries : m_setOutputMode(m_engine, &mode);
+    if (result != 0)
+    {
+      // (the frames fail until the title restarts: no picture of another kind is sent)
+      LLDVRefused(primaries != 0 ? "the TV's primaries" : "the TV's target", result);
+      return;
+    }
+    m_outputMode = want;
+    m_outputLLDV = lldv;
+    m_loggedLLDVSignal = {};
+    CDVPlaybackInfo::SetTarget(StringUtils::Format(
+        "{:.0f} nits, black {:.4f}, the TV's primaries (EDID v{}), {}-bit", lldv.peakNits,
+        lldv.minNits, lldv.edidVersion, lldv.bits));
+    CLog::Log(LOGINFO, "Vulkan engine output: player-led Dolby Vision for the TV's target ({}; "
+              "BT.2020 PQ, 12-bit 4:2:2 through the tunnel){}", LLDVTargetName(lldv),
+              m_dmOptions ? "; Dolby Vision metadata (CM4.0, L2) is not applied to it" : "");
+    return;
+  }
   const int result = m_setOutputMode(m_engine, &mode);
   if (result != 0)
   {
@@ -442,6 +511,8 @@ void CDVPrivateVulkan::SelectOutputMode()
   m_outputMode = want;
   m_outputHLG = want == DVVK_OUTPUT_SDR && m_sourceHLG;
   m_outputBT2020 = bt2020;
+  m_outputLLDV = {};
+  CDVPlaybackInfo::SetTarget({});
   if (want == DVVK_OUTPUT_SDR)
     CLog::Log(LOGINFO, "Vulkan engine output: SDR{} ({}, {}, white {:.0f} cd/m2{}, {} range, {})",
               m_outputHLG ? " of an HLG video" : "", bt2020 ? "BT.2020" : "BT.709",
@@ -466,6 +537,21 @@ void CDVPrivateVulkan::SelectOutputMode()
 void CDVPrivateVulkan::PublishSignal(int64_t pts)
 {
   dvvk_hdr_signal signal{};
+  if (m_outputMode == DVVK_OUTPUT_LLDV)
+  {
+    // No HDR static metadata goes with it (the Dolby VSIF instead): logged for the record.
+    DVBRIDGE::PublishTunnelHDR10(nullptr);
+    if (m_outputSignal && m_outputSignal(m_engine, &signal) == 0 &&
+        std::memcmp(&signal, &m_loggedLLDVSignal, sizeof(signal)) != 0)
+    {
+      m_loggedLLDVSignal = signal;
+      CLog::Log(LOGINFO, "Vulkan engine player-led Dolby Vision pts={}: mode {} eotf {}, the TV's "
+                "{} / {:.4f} cd/m2, {} useful bits", pts, signal.mode, signal.eotf,
+                signal.max_luminance, signal.min_luminance / 10000.0,
+                signal.reserved[DVVK_SIGNAL_BITS_WORD]);
+    }
+    return;
+  }
   // HDR10 and HDR10+ pictures carry the same static metadata; an SDR picture has none.
   if (m_outputMode == DVVK_OUTPUT_DV || m_outputMode == DVVK_OUTPUT_SDR || !m_outputSignal ||
       m_outputSignal(m_engine, &signal) != 0 || signal.mode != m_outputMode)
@@ -570,6 +656,79 @@ bool CDVPrivateVulkan::HasScaler()
   return has;
 }
 
+uint32_t CDVPrivateVulkan::TargetFlags()
+{
+  static std::once_flag probed;
+  static uint32_t flags = 0;
+  if (!HasHDR10())
+    return 0;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    auto targetFlags = reinterpret_cast<decltype(&dvvk_target_flags)>(dlsym(handle, "dvvk_target_flags"));
+    flags = targetFlags ? targetFlags() : 0;
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: display target flags {:#x}", library, flags);
+  });
+  return flags;
+}
+
+bool CDVPrivateVulkan::HasLLDV(bool tenBits)
+{
+  static std::once_flag probed;
+  static bool has = false;
+  if (!HasHDR10())
+    return false;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    auto modes = reinterpret_cast<decltype(&dvvk_output_modes)>(dlsym(handle, "dvvk_output_modes"));
+    auto fromVsvdb = reinterpret_cast<decltype(&dvvk_lldv_display_from_vsvdb)>(
+        dlsym(handle, "dvvk_lldv_display_from_vsvdb"));
+    has = modes && (modes() & (1u << DVVK_OUTPUT_LLDV)) && fromVsvdb &&
+          dlsym(handle, "dvvk_set_display_primaries");
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: player-led Dolby Vision {}", library,
+              has ? "available" : "not available");
+  });
+  return has && (!tenBits || (TargetFlags() & DVVK_LLDV_10BIT));
+}
+
+int CDVPrivateVulkan::LLDVDisplay(const uint8_t* block, size_t size, dvvk_lldv_display& out)
+{
+  out = {};
+  if (!HasLLDV(false))
+    return -3;
+  // Asked for each picture while it plays: the library is asked again only for another block.
+  static std::mutex lock;
+  static std::vector<uint8_t> last;
+  static int lastResult = -3;
+  static dvvk_lldv_display lastDisplay{};
+  std::lock_guard guard(lock);
+  if (lastResult == -3 || last.size() != size || !std::equal(last.begin(), last.end(), block))
+  {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    auto fromVsvdb = handle ? reinterpret_cast<decltype(&dvvk_lldv_display_from_vsvdb)>(
+                                  dlsym(handle, "dvvk_lldv_display_from_vsvdb"))
+                            : nullptr;
+    lastDisplay = {};
+    lastResult = fromVsvdb ? fromVsvdb(block, size, &lastDisplay) : -3;
+    if (handle)
+      dlclose(handle);
+    last.assign(block, block + size);
+  }
+  out = lastDisplay;
+  return lastResult;
+}
+
 bool DVBRIDGE::UpscalerAvailable(const std::string& /*condition*/, const std::string& /*value*/,
                                  const std::shared_ptr<const CSetting>& /*setting*/)
 {
@@ -670,6 +829,8 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_hdr10PlusPacket = reinterpret_cast<decltype(m_hdr10PlusPacket)>(dlsym(m_library, "dvvk_hdr10plus_packet"));
   // A new engine enlarges with bilinear until a picture's tier asks for another method.
   m_setScaler = reinterpret_cast<decltype(m_setScaler)>(dlsym(m_library, "dvvk_set_scaler"));
+  m_setDisplayPrimaries = reinterpret_cast<decltype(m_setDisplayPrimaries)>(
+      dlsym(m_library, "dvvk_set_display_primaries"));
   m_scaler = DVVK_SCALER_BILINEAR;
   m_scalerLarge = ScalerFromEnv("DV_UPSCALER");
   m_scalerSmall = ScalerFromEnv("DV_UPSCALER_SD");
@@ -845,7 +1006,9 @@ dvvk_frame CDVPrivateVulkan::Frame(unsigned blSurface, unsigned elSurface, const
                                                : m_cb1Refresh;
   }
   frame.plan.pts = pts;
-  frame.plan.dm_options = m_dmOptions;
+  // The engine refuses a player-led frame that asks for CM4.0 or L2 removal (not implemented
+  // there): player-led output takes the stream's metadata as it is.
+  frame.plan.dm_options = WantedOutputMode() == DVVK_OUTPUT_LLDV ? 0 : m_dmOptions;
   // The GUI colour stays that of the last GUI, so hiding it changes no coefficients.
   const DVPrivateOverlay& colour = overlay ? *overlay : m_gui;
   std::memcpy(frame.plan.rgb_to_lms, colour.rgbToLms, sizeof(frame.plan.rgb_to_lms));
@@ -977,6 +1140,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
   // picture of the other kind is never written, whatever kept the engine from changing.
   if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR) ||
+      (m_outputMode == DVVK_OUTPUT_LLDV) != (WantedOutputMode() == DVVK_OUTPUT_LLDV) ||
       m_sourceHLG != m_outputHLG ||
       (m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020 != DVBRIDGE::playbackSDRBT2020.load()))
     return -1;
@@ -984,6 +1148,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   if (result == 0)
   {
     DVBRIDGE::pictureSDRBT2020.store(m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020);
+    DVBRIDGE::pictureLLDV.store(m_outputMode == DVVK_OUTPUT_LLDV);
     // The upscaler the engine used (scaler.rs effective): an enlarged picture's, neither side
     // smaller (a resized plan is never the source's own size).
     const bool enlarged = frame.plan.dw && frame.plan.dw >= frame.plan.width &&
@@ -1124,8 +1289,11 @@ bool CDVPrivateVulkan::Close()
     m_outputMode = DVVK_OUTPUT_DV;
     m_outputHLG = false;
     m_outputBT2020 = false;
+    m_outputLLDV = {};
     DVBRIDGE::pictureSDRBT2020.store(false);
+    DVBRIDGE::pictureLLDV.store(false);
     CDVPlaybackInfo::upscaler.store(0);
+    CDVPlaybackInfo::SetTarget({});
     DVBRIDGE::PublishTunnelHDR10(nullptr);
     DVBRIDGE::PublishTunnelHDR10Plus({});
   }

@@ -24,6 +24,7 @@
 namespace DVBRIDGE
 {
 enum class OutputMode : int;
+struct LLDVTarget;
 }
 #endif
 
@@ -77,6 +78,12 @@ public:
    * plus linux-9932's HDR10PLUS_METADATA on this connector, an HDR10+ VSVDB in
    * the TV's EDID and the engine's HDR10+ output. */
   bool SupportsTunnelHDR10Plus();
+  /* Player-led Dolby Vision (OutputMode PlayerLed): the engine's DVVK_OUTPUT_LLDV, the
+   * connector's DVBRIDGE_TUNNEL_FORMAT lldv, progressive 3840x2160, and a Dolby Vision VSVDB
+   * with the low-latency interface from which the engine takes the TV's target (target: it,
+   * where wanted). Not after the kernel or the engine refused it (until Kodi restarts), nor
+   * with DV_LLDV_OUTPUT=0. The reason it is not offered is logged when it changes. */
+  bool SupportsTunnelLLDV(DVBRIDGE::LLDVTarget* target = nullptr);
   /* SDR output (OutputMode SDR, or the fallback to it): the Vulkan engine's SDR
    * output on the bridge's scanout as an ordinary RGB picture. Any connector,
    * any progressive mode of a size the engine takes; no kernel support needed.
@@ -174,6 +181,10 @@ private:
   bool DVQueueing() const;
   void TunnelHDR10Presented(bool presented);
   void TunnelHDR10PlusPresented(bool presented);
+  // A player-led picture committed (or refused): ten refused in a row withdraw it.
+  void TunnelLLDVPresented(bool presented);
+  unsigned m_dvTunnelLLDVFailures{0};
+  bool m_dvTunnelLLDVWarned{false};
   // The SDR output in BT.2020 (BT.2020 colours): asked for, and the engine, the driver and the
   // display have it; else BT.709. A link that refuses it falls back to BT.709 (Presented).
   bool SDRBT2020();

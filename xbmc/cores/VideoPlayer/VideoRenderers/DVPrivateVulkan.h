@@ -3,6 +3,7 @@
 #include "source_geometry.h"
 #include "source_input.h"
 #include "DVPrivateOverlay.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <gbm.h>
@@ -47,6 +48,17 @@ public:
   static bool SDRDisplayUsable();
   /* The library has the upscaler (dvvk_set_scaler, an optional symbol). */
   static bool HasScaler();
+  /* The display-target flags the library takes (dvvk_target_flags, an optional
+   * symbol; 0 without it): DVVK_HDR10_TARGET, DVVK_LLDV_10BIT. */
+  static uint32_t TargetFlags();
+  /* ... and player-led Dolby Vision (DVVK_OUTPUT_LLDV among dvvk_output_modes(),
+   * dvvk_set_display_primaries and dvvk_lldv_display_from_vsvdb), with 10
+   * useful bits where tenBits. */
+  static bool HasLLDV(bool tenBits);
+  /* The TV's player-led target from its Dolby Vision VSVDB (from the header
+   * byte): dvvk_lldv_display_from_vsvdb's result (0: out is the target, -2:
+   * out->status says why there is none), -3 without the function. */
+  static int LLDVDisplay(const uint8_t* block, size_t size, dvvk_lldv_display& out);
   /* Enhancement layer upscaling Annex B (Master Reference), not Bilinear:
    * the setting as it is now. An engine keeps the value it started with
    * (CDVPrivateSource::MasterReference). */
@@ -135,6 +147,7 @@ private:
   decltype(&dvvk_output_signal) m_outputSignal{nullptr};       // optional (HDR10 output)
   decltype(&dvvk_hdr10plus_packet) m_hdr10PlusPacket{nullptr}; // optional (HDR10+ output)
   decltype(&dvvk_set_scaler) m_setScaler{nullptr};             // optional (the upscaler)
+  decltype(&dvvk_set_display_primaries) m_setDisplayPrimaries{nullptr}; // optional (LLDV)
   // Picture upscaling (DV_UPSCALER, DV_UPSCALER_SD): the method asked for sources of 1080p and
   // above and for smaller ones (DVVK_SCALER_*), and the one the engine has.
   uint32_t m_scalerLarge{DVVK_SCALER_BILINEAR}, m_scalerSmall{DVVK_SCALER_BILINEAR};
@@ -149,6 +162,9 @@ private:
   bool m_outputHLG{false};
   // ... and in BT.2020 (DVBRIDGE::playbackSDRBT2020, DVVK_SDR_BT2020).
   bool m_outputBT2020{false};
+  // Player-led Dolby Vision: the TV's target the mode was set for (DVBRIDGE::playbackTunnelLLDV).
+  DVBRIDGE::LLDVTarget m_outputLLDV{};
+  dvvk_hdr_signal m_loggedLLDVSignal{};
   uint32_t WantedOutputMode() const;
   void SelectOutputMode();
   void PublishSignal(int64_t pts);

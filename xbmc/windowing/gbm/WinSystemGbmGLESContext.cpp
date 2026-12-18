@@ -299,8 +299,17 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
       DVBRIDGE::TunnelHDR10PlusPacket packet;
       if (hdr10plus)
         packet = DVBRIDGE::CurrentTunnelHDR10Plus();
+      // Player-led Dolby Vision: the picture the engine made so (DVBRIDGE_TUNNEL_FORMAT lldv).
+      const bool lldvOutput = DVBRIDGE::playbackTunnelLLDV.load();
+      const bool lldv = lldvOutput && DVBRIDGE::pictureLLDV.load();
+      if (lldvOutput && !lldv && !m_dvTunnelLLDVWarned)
+      {
+        m_dvTunnelLLDVWarned = true;
+        CLog::Log(LOGWARNING, "DVBridge: player-led Dolby Vision asked for, but the engine made a "
+                  "Dolby Vision picture; sent as Dolby Vision");
+      }
       bool toggled = false;
-      presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr) &&
+      presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr, lldv) &&
                   m_dvState.SetHDR10Plus(*drm, hdr10plus ? &packet : nullptr, toggled);
       const bool packetStaged = presented && m_dvState.HDR10PlusStaged();
       if (presented && toggled)
@@ -327,6 +336,8 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
         TunnelHDR10PlusPresented(presented);
       else if (hdr10)
         TunnelHDR10Presented(presented);
+      else if (lldvOutput)
+        TunnelLLDVPresented(presented && lldv);
       else if (sdrBT2020)
         SDRBT2020Presented(presented);
     }
@@ -1230,6 +1241,84 @@ bool CWinSystemGbmGLESContext::SupportsTunnelHDR10Plus()
   return connector && CDVBridgeState::SupportsHDR10Plus(*connector) && CDVPrivateVulkan::HasHDR10Plus();
 }
 
+bool CWinSystemGbmGLESContext::SupportsTunnelLLDV(DVBRIDGE::LLDVTarget* target)
+{
+  // DV_LLDV_BITS (native-dv.env): 12 useful bits (the default) or 10 in the 12-bit carrier.
+  const char* bits = std::getenv("DV_LLDV_BITS");
+  const bool tenBits = bits && std::strcmp(bits, "10") == 0;
+  const char* enabled = std::getenv("DV_LLDV_OUTPUT");
+  const auto* mode = m_DRM ? m_DRM->GetSelectedMode() : nullptr;
+  auto* connector = m_DRM ? m_DRM->GetConnector() : nullptr;
+  dvvk_lldv_display display{};
+  std::string missing;
+  if (enabled && std::strcmp(enabled, "0") == 0)
+    missing = "DV_LLDV_OUTPUT=0";
+  else if (DVBRIDGE::lldvUnavailable.load())
+    missing = "refused before in this Kodi run";
+  else if (!std::dynamic_pointer_cast<CDRMAtomic>(m_DRM) || !connector || !connector->IsConnected())
+    missing = "no connected atomic DRM output";
+  else if (!CDVBridgeState::SupportsLLDV(*connector))
+    missing = "the connector has no DVBRIDGE_TUNNEL_FORMAT lldv";
+  else if (!mode || mode->hdisplay != 3840 || mode->vdisplay != 2160 ||
+           (mode->flags & DRM_MODE_FLAG_INTERLACE))
+    missing = "the display mode is not progressive 3840x2160";
+  else if (!CDVPrivateVulkan::HasLLDV(tenBits))
+    missing = tenBits ? "the engine library has no player-led output with 10 useful bits"
+                      : "the engine library has no player-led output";
+  else if (!DisplayLowLatencyDolbyVision())
+    missing = "the TV's EDID has no Dolby Vision block with the low-latency interface";
+  else
+  {
+    const auto block = DisplayDolbyVisionBlock();
+    if (CDVPrivateVulkan::LLDVDisplay(block.data(), block.size(), display) != 0)
+    {
+      static constexpr const char* reasons[] = {
+          "", "not a Dolby Vision VSVDB the engine reads", "its version has no player-led target",
+          "the TV does not take low-latency 4:2:2", "its luminance is invalid",
+          "its primaries are invalid", "its primaries are outside BT.2020"};
+      missing = StringUtils::Format("the TV's Dolby Vision block gives no target: {} (status {})",
+                                    display.status < 7 ? reasons[display.status] : "unknown",
+                                    display.status);
+    }
+  }
+  DVBRIDGE::LLDVTarget lldv;
+  if (missing.empty())
+  {
+    lldv.peakNits = static_cast<float>(display.peak_nits);
+    lldv.minNits = static_cast<float>(display.min_nits);
+    for (unsigned i = 0; i < 3; ++i)
+      for (unsigned j = 0; j < 2; ++j)
+        lldv.primaries[i][j] = static_cast<float>(display.primaries[i][j]);
+    lldv.edidVersion = display.version;
+    lldv.bits = tenBits ? 10 : 12;
+  }
+  // Asked often (the settings, the OSD, each picture's output): said when it changes.
+  static std::mutex lock;
+  static std::string reported;
+  const std::string now = missing.empty()
+      ? StringUtils::Format("available: the TV's target {:.0f} / {:.4f} cd/m2, primaries "
+                            "R {:.4f},{:.4f} G {:.4f},{:.4f} B {:.4f},{:.4f}, VSVDB version {}, "
+                            "{} useful bits (the block says {} for its low-latency 4:2:2)",
+                            lldv.peakNits, lldv.minNits, lldv.primaries[0][0],
+                            lldv.primaries[0][1], lldv.primaries[1][0], lldv.primaries[1][1],
+                            lldv.primaries[2][0], lldv.primaries[2][1], lldv.edidVersion,
+                            lldv.bits, display.flags & DVVK_VSVDB_422_12 ? 12 : 10)
+      : "not available: " + missing;
+  {
+    std::lock_guard guard(lock);
+    if (reported != now)
+    {
+      reported = now;
+      CLog::Log(LOGINFO, "DVBridge output: player-led Dolby Vision {}", now);
+    }
+  }
+  if (!missing.empty())
+    return false;
+  if (target)
+    *target = lldv;
+  return true;
+}
+
 bool CWinSystemGbmGLESContext::TunnelHDR10Selected()
 {
   const auto mode = DVOutput();
@@ -1387,14 +1476,19 @@ DVBRIDGE::OutputMode CWinSystemGbmGLESContext::DVOutput()
   using Mode = DVBRIDGE::OutputMode;
   const Mode selected = DVBRIDGE::playbackMode.load();
   const bool fallback = DVBRIDGE::playbackFallback.load();
+  // Player-led Dolby Vision only where selected; where it is not here, the fallback goes on as
+  // for Dolby Vision on a TV without it (the HDR10 conversion, then SDR).
+  const bool playerLed = selected == Mode::PlayerLed;
+  if (playerLed && SupportsTunnelLLDV())
+    return selected;
   if (selected == Mode::Disabled || (selected == Mode::Standard && SupportsNativeDVOutput()))
     return selected;
   if (selected != Mode::SDR)
   {
     // The HDR10 conversion: selected (HDR10+ is HDR10 where the TV has no HDR10+), or in
     // place of Dolby Vision on a TV without it.
-    if ((selected != Mode::Standard || fallback) && SupportsTunnelHDR10())
-      return selected == Mode::Standard ? Mode::HDR10 : selected;
+    if (((selected != Mode::Standard && !playerLed) || fallback) && SupportsTunnelHDR10())
+      return selected == Mode::Standard || playerLed ? Mode::HDR10 : selected;
     if (!fallback)
       return Mode::Disabled;
     // A display that shows HDR gets an HDR base layer from Kodi as it is: more of the
@@ -1409,15 +1503,17 @@ void CWinSystemGbmGLESContext::ReportFallback(DVBRIDGE::OutputMode selected,
                                               DVBRIDGE::OutputMode output)
 {
   static std::atomic<unsigned> reported{0};
-  const unsigned bit = 1u << static_cast<unsigned>(output);
+  const bool playerLed = selected == DVBRIDGE::OutputMode::PlayerLed;
+  const unsigned bit = 1u << (static_cast<unsigned>(output) + (playerLed ? 8 : 0));
   CLog::Log(LOGINFO, "DVBridge output: mode {} is not available on this display; using {} "
             "(Automatic fallback)", static_cast<int>(selected), static_cast<int>(output));
   if (reported.fetch_or(bit) & bit)
     return;
   auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  const bool sdr = output == DVBRIDGE::OutputMode::SDR;
   CGUIDialogKaiToast::QueueNotification(
       CGUIDialogKaiToast::Info, strings.Get(45010),
-      strings.Get(output == DVBRIDGE::OutputMode::SDR ? 45136 : 45137));
+      strings.Get(playerLed ? (sdr ? 45169 : 45168) : (sdr ? 45136 : 45137)));
 }
 
 void CWinSystemGbmGLESContext::TunnelHDR10PlusPresented(bool presented)
@@ -1467,6 +1563,28 @@ void CWinSystemGbmGLESContext::TunnelHDR10Presented(bool presented)
   CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
 }
 
+void CWinSystemGbmGLESContext::TunnelLLDVPresented(bool presented)
+{
+  if (presented)
+  {
+    m_dvTunnelLLDVFailures = 0;
+    return;
+  }
+  // The kernel refuses the format here (its own test of the TV's Dolby block, the link), or the
+  // picture is not player-led. Ten attempted commits in a row, so that the link settling does
+  // not count (frames held back by the HDMI recovery are not attempted); then the title
+  // restarts with the fallback's output and player-led is not offered until Kodi restarts.
+  if (++m_dvTunnelLLDVFailures < 10 || DVBRIDGE::lldvUnavailable.exchange(true))
+    return;
+  CLog::Log(LOGERROR, "DVBridge: {} player-led Dolby Vision commits in a row refused on this "
+            "connection (DVBRIDGE_TUNNEL_FORMAT lldv); not offered again until Kodi restarts, "
+            "the title restarts with the Automatic fallback's output", m_dvTunnelLLDVFailures);
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
+                                        strings.Get(45170));
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+}
+
 void DVBRIDGE::OutputModeOptions(const std::shared_ptr<const CSetting>& setting,
                                  IntegerSettingOptions& list, int& current)
 {
@@ -1474,6 +1592,8 @@ void DVBRIDGE::OutputModeOptions(const std::shared_ptr<const CSetting>& setting,
   auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
   auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
   list.emplace_back(strings.Get(45012), static_cast<int>(OutputMode::Standard));
+  if (window && window->SupportsTunnelLLDV())
+    list.emplace_back(strings.Get(45167), static_cast<int>(OutputMode::PlayerLed));
   if (window && window->SupportsTunnelHDR10())
     list.emplace_back(strings.Get(45013), static_cast<int>(OutputMode::HDR10));
   if (window && window->SupportsTunnelHDR10Plus())
@@ -1546,6 +1666,8 @@ TitleChoices PlayingTitleChoices()
     // The Output mode setting's outputs (OutputModeOptions), Dolby Vision where the TV has it.
     if (dolbyVision)
       choices.offered.push_back(TitleOutput::DolbyVision);
+    if (engine && window->SupportsTunnelLLDV())
+      choices.offered.push_back(TitleOutput::PlayerLed);
     if (window->SupportsTunnelHDR10())
       choices.offered.push_back(TitleOutput::HDR10);
     if (window->SupportsTunnelHDR10Plus())
@@ -1558,6 +1680,9 @@ TitleChoices PlayingTitleChoices()
     {
       case DVBRIDGE::OutputMode::Standard:
         choices.current = TitleOutput::DolbyVision;
+        break;
+      case DVBRIDGE::OutputMode::PlayerLed:
+        choices.current = TitleOutput::PlayerLed;
         break;
       case DVBRIDGE::OutputMode::HDR10:
         choices.current = TitleOutput::HDR10;
@@ -1638,6 +1763,9 @@ void DVBRIDGE::TitleOutputOptions(const std::shared_ptr<const CSetting>& /*setti
       case TitleOutput::HLG:
         label = 45144; // HLG (original)
         break;
+      case TitleOutput::PlayerLed:
+        label = 45167; // Dolby Vision (player-led)
+        break;
       default:
         break;
     }
@@ -1658,6 +1786,7 @@ bool DVBRIDGE::SelectTitleOutput(int value)
     title.mode = output == TitleOutput::HDR10       ? OutputMode::HDR10
                  : output == TitleOutput::HDR10Plus ? OutputMode::HDR10Plus
                  : output == TitleOutput::SDR       ? OutputMode::SDR
+                 : output == TitleOutput::PlayerLed ? OutputMode::PlayerLed
                                                     : OutputMode::Standard;
   else
   {
@@ -1744,6 +1873,16 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
     CLog::Log(LOGINFO, "DVBridge output: SDR (Vulkan engine, an ordinary RGB picture, {}x{}{}{})",
               m_nWidth, m_nHeight, bt2020 ? ", BT.2020 (Colorspace BT2020_RGB)" : "",
               m_dvPlainVideo ? "; a video without Dolby Vision" : "");
+  // Player-led Dolby Vision: the tunnel with the engine mapping to the TV's own target.
+  DVBRIDGE::LLDVTarget lldvTarget;
+  const bool tunnelLLDV =
+      !sdr && output == DVBRIDGE::OutputMode::PlayerLed && SupportsTunnelLLDV(&lldvTarget);
+  if (tunnelLLDV)
+    DVBRIDGE::SetLLDVTarget(lldvTarget);
+  m_dvTunnelLLDVFailures = 0;
+  if (DVBRIDGE::playbackTunnelLLDV.exchange(tunnelLLDV) != tunnelLLDV && tunnelLLDV)
+    CLog::Log(LOGINFO, "DVBridge output: player-led Dolby Vision through the tunnel (Vulkan "
+              "engine, DVBRIDGE_TUNNEL_FORMAT lldv, {} useful bits)", lldvTarget.bits);
   // HDR10 through the tunnel is the tunnel's output with the engine in HDR10.
   const bool tunnelHDR10 = !sdr && TunnelHDR10Selected();
   // HDR10+ on top where asked for and the TV has it (else HDR10), with the TV's version.
@@ -1886,6 +2025,10 @@ bool CWinSystemGbmGLESContext::EndDVBridge()
   m_dvTunnelHDR10PlusFailures = 0;
   m_dvTunnelHDR10Warned = false;
   m_dvTunnelHDR10Failures = 0;
+  DVBRIDGE::playbackTunnelLLDV.store(false);
+  DVBRIDGE::pictureLLDV.store(false);
+  m_dvTunnelLLDVFailures = 0;
+  m_dvTunnelLLDVWarned = false;
   m_dvStartup = false;
   m_dvExitPending = false;
   m_dvMenu = false;

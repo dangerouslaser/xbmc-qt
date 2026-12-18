@@ -936,6 +936,16 @@ int CWinSystemGbm::DisplayHDR10PlusVersion() const
   return m_info ? m_info->GetHDR10PlusVersion() : -1;
 }
 
+std::vector<uint8_t> CWinSystemGbm::DisplayDolbyVisionBlock() const
+{
+  return m_info ? m_info->GetDolbyVisionBlock() : std::vector<uint8_t>{};
+}
+
+bool CWinSystemGbm::DisplayLowLatencyDolbyVision() const
+{
+  return m_info && m_info->SupportsLowLatencyDolbyVision();
+}
+
 bool CWinSystemGbm::DisplayBT2020RGB() const
 {
   return m_info && m_info->SupportsColorimetry(UTILS::Colorimetry::BT2020_RGB);

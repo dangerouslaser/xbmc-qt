@@ -102,12 +102,18 @@ void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegion
     SetProperty("DV.Mode", active & CDVPlaybackInfo::SDR ? "SDR conversion (Vulkan engine)" :
         active & CDVPlaybackInfo::HDR10
         ? (hdr10plus ? "HDR10+ conversion (Master Reference)" : "HDR10 conversion (Master Reference)") :
+        active & CDVPlaybackInfo::LLDV ? "Dolby Vision (player-led)" :
         active & CDVPlaybackInfo::HDMI ? "Dolby Vision (TV-Led)" : "Kodi default");
     SetProperty("DV.Transport", active & CDVPlaybackInfo::HDMI ? "RGB 8-bit (DV tunnel)" :
         active & CDVPlaybackInfo::HDR10 ? "PQ / BT.2020, YCbCr 4:2:2 12-bit (tunnel)" :
+        active & CDVPlaybackInfo::LLDV
+        ? "PQ / BT.2020, YCbCr 4:2:2 12-bit, Dolby Vision low latency (tunnel)" :
         active & CDVPlaybackInfo::SDR
         ? (active & CDVPlaybackInfo::BT2020 ? "SDR / BT.2020, RGB 8-bit" : "SDR / BT.709, RGB 8-bit")
         : "N/A");
+    // The display the engine maps to (player-led Dolby Vision), shown only for that output.
+    const std::string target = active ? CDVPlaybackInfo::Target() : std::string();
+    SetProperty("DV.Target", target.empty() ? "N/A" : target);
     // The engine's upscaler, shown only while it enlarges the picture.
     SetProperty("DV.Upscaler", !(active & CDVPlaybackInfo::ENLARGED) ? "N/A" :
         active & CDVPlaybackInfo::RCAS ? "FSR 1 + sharpening" :
