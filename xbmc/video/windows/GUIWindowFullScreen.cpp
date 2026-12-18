@@ -382,7 +382,8 @@ void CGUIWindowFullScreen::Process(unsigned int currentTime, CDirtyRegionList &d
   // Single-plane: MarkDirtyRegion every frame so the render pass keeps
   // running and draws the next video frame. D2P video plane updates
   // independently.
-  if (!appPlayer->IsRenderingVideoLayer())
+  if (!appPlayer->IsRenderingVideoLayer() &&
+      !CServiceBroker::GetWinSystem()->CanReuseGuiComposite())
     MarkDirtyRegion();
 
   m_controlStats->Reset();

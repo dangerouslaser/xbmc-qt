@@ -115,6 +115,7 @@ namespace OVERLAY {
 
     // render overlays already in HDR (not sRGB)
     void RenderHDROverlays(int idx);
+    bool HasHDROverlay(int idx) const;
 
     /*!
      * \brief Pre-walk hook: render libass output for the present slot.

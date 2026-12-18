@@ -1548,6 +1548,8 @@ void CApplication::UnlockFrameMoveGuard()
 void CApplication::FrameMove(bool processEvents, bool processGUI)
 {
   const auto appPlayer = GetComponent<CApplicationPlayer>();
+  bool nativeGuiSkip = false;
+  uint64_t nativeGuiGeneration = 0;
   bool renderGUI = GetComponent<CApplicationPowerHandling>()->GetRenderGUI();
   if (processEvents)
   {
@@ -1641,10 +1643,26 @@ void CApplication::FrameMove(bool processEvents, bool processGUI)
     if (!m_skipGuiRender && appPlayer->IsRenderingVideoLayer() &&
         !CServiceBroker::GetGUI()->GetWindowManager().HasDirtyRegions())
       m_skipGuiRender = true;
+    const char* homeCache = std::getenv("DV_PRIVATE_GUI_CACHE_HOME");
+    if (!m_skipGuiRender &&
+        (CServiceBroker::GetWinSystem()->GetGfxContext().IsFullScreenVideo() ||
+         (homeCache && std::strcmp(homeCache, "1") == 0)) &&
+        CServiceBroker::GetWinSystem()->CanReuseGuiComposite() &&
+        !CServiceBroker::GetGUI()->GetWindowManager().HasDirtyRegions())
+    {
+      nativeGuiSkip = true;
+      m_skipGuiRender = true;
+      nativeGuiGeneration = CServiceBroker::GetGUI()->GetWindowManager().GetDirtyGeneration();
+    }
     CServiceBroker::GetGUI()->GetWindowManager().FrameMove();
   }
 
   appPlayer->FrameMove();
+  // Subtitle preparation can invalidate the GUI after its Process pass.
+  if (nativeGuiSkip &&
+      (!CServiceBroker::GetWinSystem()->CanReuseGuiComposite() ||
+       nativeGuiGeneration != CServiceBroker::GetGUI()->GetWindowManager().GetDirtyGeneration()))
+    m_skipGuiRender = false;
 
   // this will go away when render systems gets its own thread
   CServiceBroker::GetWinSystem()->DriveRenderLoop();

@@ -16,6 +16,8 @@
 #include "messaging/IMessageTarget.h"
 
 #include <list>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -106,6 +108,7 @@ public:
    *   (currently gated to D2P plane and HDR GUI compositing FBO contexts).
    */
   bool HasDirtyRegions() const { return !m_dirtyregions.empty(); }
+  uint64_t GetDirtyGeneration() const { return m_dirtyGeneration.load(); }
 
   /*! \brief Rendering of the current window and any dialogs
    Render is called every frame to draw the current window and any dialogs.
@@ -305,6 +308,7 @@ private:
   mutable bool m_inhibitTouchGestureEvents{false};
 
   CDirtyRegionList m_dirtyregions;
+  std::atomic<uint64_t> m_dirtyGeneration{0};
   CDirtyRegionTracker m_tracker;
   bool m_presentedFrame{false};
 };

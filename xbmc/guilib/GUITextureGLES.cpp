@@ -287,7 +287,9 @@ void CGUITextureGLES::DrawQuad(const CRect& rect,
 
   if (blending)
   {
-    if (CServiceBroker::GetWinSystem()->IsHdrComposite())
+    if (CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage())
+      glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    else if (CServiceBroker::GetWinSystem()->IsHdrComposite())
       glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_ONE);
     else
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

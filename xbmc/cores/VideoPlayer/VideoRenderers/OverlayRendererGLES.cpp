@@ -182,6 +182,7 @@ COverlayTextureGLES::COverlayTextureGLES(const CDVDOverlayImage& o, CRect& rSour
     //! full-range GUI shader variants are kept compiled in parallel and
     //! selectable per draw; then this draw selects the limited variant.
     if (m_isHDROverlay && CServiceBroker::GetWinSystem()->IsHdrComposite() &&
+        !CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage() &&
         CServiceBroker::GetWinSystem()->UseLimitedColor())
     {
       for (uint32_t& px : rgba)

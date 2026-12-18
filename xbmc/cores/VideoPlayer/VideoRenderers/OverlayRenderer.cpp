@@ -152,8 +152,11 @@ void CRenderer::Render(int idx, float depth)
   std::unique_lock lock(m_section);
 
   // during HDR composite the m_isHDROverlay overlays render via
-  // RenderHDROverlays instead
-  const bool hdrComposite = CServiceBroker::GetWinSystem()->IsHdrComposite();
+  // RenderHDROverlays instead, except with native Dolby Vision GUI coverage:
+  // there the GUI layer is composited by the engine, so PGS subtitles are drawn
+  // into it like other subtitles (palette converted to sRGB)
+  const bool hdrComposite = CServiceBroker::GetWinSystem()->IsHdrComposite() &&
+                            !CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage();
   const RenderStereoView stereoView =
       CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoView();
 
@@ -182,7 +185,8 @@ void CRenderer::Render(int idx, float depth)
 // FBO's sRGB->HDR conversion
 void CRenderer::RenderHDROverlays(int idx)
 {
-  if (!CServiceBroker::GetWinSystem()->IsHdrComposite())
+  if (!CServiceBroker::GetWinSystem()->IsHdrComposite() ||
+      CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage())
     return;
 
   std::unique_lock lock(m_section);
@@ -297,6 +301,18 @@ void CRenderer::Render(COverlay* o)
   state.x += GetStereoscopicDepth();
 
   o->Render(state);
+}
+
+bool CRenderer::HasHDROverlay(int idx) const
+{
+  std::unique_lock lock(m_section);
+  if (idx < 0 || idx >= NUM_BUFFERS)
+    return false;
+  for (const auto& e : m_buffers[idx])
+    if (e.overlay_dvd && e.overlay_dvd->IsOverlayType(DVDOVERLAY_TYPE_IMAGE) &&
+        static_cast<const CDVDOverlayImage&>(*e.overlay_dvd).m_isHDROverlay)
+      return true;
+  return false;
 }
 
 bool CRenderer::HasVisibleOverlay(int idx) const

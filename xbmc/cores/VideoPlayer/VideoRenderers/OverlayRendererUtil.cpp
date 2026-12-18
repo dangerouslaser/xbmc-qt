@@ -371,8 +371,11 @@ bool ShouldConvertPQPaletteToSRGB(bool isHDROverlay)
     return false;
 
   // Convert to sRGB unless the overlay is going to a PQ destination: the HDR
-  // composite, or a GUI layer that is output as an HDR signal.
+  // composite, or a GUI layer that is output as an HDR signal. The native Dolby
+  // Vision engine converts its sRGB GUI layer itself, so it always gets sRGB.
   const CWinSystemBase* winSystem = CServiceBroker::GetWinSystem();
+  if (winSystem->UsesNativeGuiCoverage())
+    return true;
   const bool destinationIsPQ =
       winSystem->IsHdrComposite() || winSystem->GetEotf() != KODI::UTILS::Eotf::TRADITIONAL_SDR;
   return !destinationIsPQ;

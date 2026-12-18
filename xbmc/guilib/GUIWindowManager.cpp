@@ -1333,6 +1333,7 @@ void CGUIWindowManager::MarkDirty()
 
 void CGUIWindowManager::MarkDirty(const CRect& rect)
 {
+  ++m_dirtyGeneration;
   m_tracker.MarkDirtyRegion(CDirtyRegion(rect));
 
   CGUIWindow* pWindow = GetWindow(GetActiveWindow());
@@ -1432,6 +1433,10 @@ bool CGUIWindowManager::Render()
   CSingleExit lock(CServiceBroker::GetWinSystem()->GetGfxContext());
 
   int bufferAge = CServiceBroker::GetWinSystem()->GetBufferAge();
+  // Native DV clears its GUI FBO before this pass; swapchain age cannot
+  // preserve unchanged controls in that separate target.
+  if (CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage())
+    bufferAge = 0;
   bool visualizeDirtyRegions =
       CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_guiVisualizeDirtyRegions;
   if (visualizeDirtyRegions)

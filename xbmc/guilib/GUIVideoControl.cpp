@@ -42,7 +42,8 @@ void CGUIVideoControl::Process(unsigned int currentTime, CDirtyRegionList &dirty
   const bool renderingInGui = renderingVideo && !appPlayer->IsRenderingVideoLayer();
   // Also once whenever the video starts, stops or changes layer, so its area
   // is redrawn: on its own layer that opens or closes the hole for it
-  if (renderingInGui || renderingVideo != m_renderingVideo || renderingInGui != m_renderingInGui)
+  if ((renderingInGui && !CServiceBroker::GetWinSystem()->CanReuseGuiComposite()) ||
+      renderingVideo != m_renderingVideo || renderingInGui != m_renderingInGui)
     MarkDirtyRegion();
   m_renderingVideo = renderingVideo;
   m_renderingInGui = renderingInGui;

@@ -291,6 +291,8 @@ public:
   // yields wrong transparency. The composite shader compensates by squaring
   // the GUI coverage (see gles_gui_composite.frag).
   virtual bool IsHdrComposite() const { return false; }
+  virtual bool UsesNativeGuiCoverage() const { return false; }
+  virtual bool CanReuseGuiComposite() const { return false; }
 
   /*!
    * \brief Gets debug info from video renderer for use in "Debug Info OSD" (Alt + O)
