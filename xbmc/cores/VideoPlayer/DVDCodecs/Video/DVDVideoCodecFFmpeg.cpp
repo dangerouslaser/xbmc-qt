@@ -398,8 +398,7 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
   // HDR10+ -> Dolby Vision: an HDR10 stream (no Dolby Vision of its own) whose pictures carry
   // HDR10+, with the setting on, the Dolby Vision output and the engine's converter. Whether a
   // picture is shown as Dolby Vision is then decided as for any Dolby Vision picture.
-  m_dvHDR10Plus = DVBRIDGE::playbackHDR10PlusToDV.load() &&
-                          DVBRIDGE::playbackMode.load() == DVBRIDGE::OutputMode::Standard &&
+  m_dvHDR10Plus = DVBRIDGE::playbackHDR10PlusToDV.load() && DVBRIDGE::DolbyVisionOutput() &&
                           hints.dovi.dv_profile == 0 && DVHDR10PlusToDovi::Available()
                       ? HDR10PlusToDV::Untried
                       : HDR10PlusToDV::Off;

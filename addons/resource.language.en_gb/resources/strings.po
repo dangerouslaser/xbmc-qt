@@ -26028,7 +26028,7 @@ msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#45015"
-msgid "Dolby Vision (TV-led): the TV maps the picture with its own Dolby Vision processing. Convert to HDR10: YBLOD converts Dolby Vision to HDR10 (the Master Reference conversion), for TVs without Dolby Vision. Convert to HDR10+: YBLOD sends the Master Reference picture with HDR10+ metadata made for each picture from its Dolby Vision metadata and the picture itself, and the TV applies its HDR10+ tone mapping; the HDR10+ curve is an approximation of the Dolby Vision trims by design, and a film whose metadata cannot be represented continues as HDR10. The conversions are shown only on HDMI outputs that carry them (Intel gen12 and later, AMD), not on DisplayPort or converter outputs; HDR10+ only with a TV that reports HDR10+. Off: Kodi plays the HDR10 or SDR base layer itself, without the enhancement layer (Profile 5 colours are wrong). Applies to the next video."
+msgid "Dolby Vision (TV-led): the TV maps the picture with its own Dolby Vision processing. Convert to HDR10: YBLOD converts Dolby Vision to HDR10 (the Master Reference conversion), for TVs without Dolby Vision. Convert to HDR10+: YBLOD sends the Master Reference picture with HDR10+ metadata made for each picture from its Dolby Vision metadata and the picture itself, and the TV applies its HDR10+ tone mapping; the HDR10+ curve is an approximation of the Dolby Vision trims by design, and a film whose metadata cannot be represented continues as HDR10. The HDR conversions are shown only on HDMI outputs that carry them (Intel gen12 and later, AMD), not on DisplayPort or converter outputs; HDR10+ only with a TV that reports HDR10+. Convert to SDR: YBLOD converts Dolby Vision to an ordinary picture, scene by scene from the Dolby Vision metadata, for TVs and projectors without HDR (or with HDR that looks worse than this); it is YBLOD's conversion, not Dolby's. Off: Kodi plays the HDR10 or SDR base layer itself, without the enhancement layer (Profile 5 colours are wrong). Applies to the next video."
 msgstr ""
 
 #: system/settings/settings.xml
@@ -26394,4 +26394,64 @@ msgstr ""
 #: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
 msgctxt "#45125"
 msgid "This connection does not take HDR10+ packets. The video continues as HDR10."
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45126"
+msgid "Convert to SDR"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45127"
+msgid "Automatic fallback"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45128"
+msgid "When the display does not have the selected output mode, use the next one it has instead of playing the base layer: Dolby Vision, then the HDR10 conversion, then the SDR conversion. A display with HDR but without the HDR10 conversion still gets an HDR10 or HLG base layer from Kodi as it is (not Profile 5, whose base layer has no usable colours). With this off, a video whose output mode is missing plays as its base layer, as with Off. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45129"
+msgid "SDR display brightness"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45130"
+msgid "Convert to SDR only. The brightness of white on the display the picture is converted for. 203 nits is the reference for a TV in a lit room and keeps more of the highlights apart; 100 nits is the classic reference for a dark room and is the value for a projector (brighter mid-tones, highlights closer together). Choose the value nearest to what the display really shows; the display's own brightness setting stays as it is. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45131"
+msgid "100 nits (projector)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45132"
+msgid "150 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45133"
+msgid "SDR gamma"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45134"
+msgid "Convert to SDR only. The curve of the display the picture is converted for. BT.1886 (2.4) is the standard for video on a TV or projector in a dim room. 2.2 suits a display set up like a computer monitor or a bright room; choose it if shadows look too dark with BT.1886. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45135"
+msgid "BT.1886 (2.4)"
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45136"
+msgid "This display has no Dolby Vision or HDR for this video. It is converted to SDR."
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45137"
+msgid "This display has no Dolby Vision. The video is converted to HDR10."
 msgstr ""

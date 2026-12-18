@@ -20,6 +20,11 @@
 #ifdef HAVE_DVBRIDGE
 #include "cores/VideoPlayer/VideoRenderers/DVBridgeGLES.h"
 #include "drm/DVBridgeState.h"
+
+namespace DVBRIDGE
+{
+enum class OutputMode : int;
+}
 #endif
 
 class CGuiCompositeShaderGLES;
@@ -72,6 +77,21 @@ public:
    * plus linux-9932's HDR10PLUS_METADATA on this connector, an HDR10+ VSVDB in
    * the TV's EDID and the engine's HDR10+ output. */
   bool SupportsTunnelHDR10Plus();
+  /* SDR output (OutputMode SDR, or the fallback to it): the Vulkan engine's SDR
+   * output on the bridge's scanout as an ordinary RGB picture. Any connector,
+   * any progressive mode of a size the engine takes; no kernel support needed. */
+  bool SupportsSDROutput();
+  /* Kodi sends a PQ (or HLG) video to this display as HDR instead of tone
+   * mapping it: CWinSystemGbm::SetHDR's conditions (the display's HDR setting,
+   * the connector's HDR metadata, the EDID's static metadata and that EOTF). */
+  bool ShowsHDR(bool hlg);
+  /* The output a Dolby Vision video gets (DVBRIDGE::playbackMode is what was
+   * selected): the selected one where this connection has it; else, with
+   * Automatic fallback, the next one it has: Dolby Vision, the HDR10
+   * conversion, then nothing (Disabled: Kodi plays the base layer) on a
+   * display that shows HDR when the base layer is HDR, else the SDR
+   * conversion. */
+  DVBRIDGE::OutputMode DVOutput();
   bool TunnelHDR10Selected();  void SetDVBridgeOverlays(bool visible, bool hdr, bool debug)
   {
     m_dvOverlays = visible;
@@ -148,6 +168,8 @@ private:
   bool DVQueueing() const;
   void TunnelHDR10Presented(bool presented);
   void TunnelHDR10PlusPresented(bool presented);
+  // The output in use differs from the selected one (DVOutput): said once per kind.
+  void ReportFallback(DVBRIDGE::OutputMode selected, DVBRIDGE::OutputMode output);
   unsigned m_dvTunnelHDR10PlusFailures{0};
   bool m_dvTunnelHDR10Warned{false};
   unsigned m_dvTunnelHDR10Failures{0};

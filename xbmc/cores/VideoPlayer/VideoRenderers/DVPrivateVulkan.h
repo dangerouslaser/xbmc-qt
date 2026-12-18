@@ -36,6 +36,9 @@ public:
   static bool HasHDR10();
   /* ... and HDR10+ output (dvvk_hdr10plus_packet, optional symbol). */
   static bool HasHDR10Plus();
+  /* ... and SDR output (DVVK_OUTPUT_SDR among dvvk_output_modes(), an optional
+   * symbol, and dvvk_create_canvas for displays that are not 3840x2160). */
+  static bool HasSDR();
   /* Enhancement layer upscaling Annex B (Master Reference), not Bilinear:
    * the setting as it is now. An engine keeps the value it started with
    * (CDVPrivateSource::MasterReference). */
@@ -118,8 +121,8 @@ private:
   decltype(&dvvk_set_output_mode) m_setOutputMode{nullptr};    // optional (HDR10 output)
   decltype(&dvvk_output_signal) m_outputSignal{nullptr};       // optional (HDR10 output)
   decltype(&dvvk_hdr10plus_packet) m_hdr10PlusPacket{nullptr}; // optional (HDR10+ output)
-  // The output mode the engine has (DVVK_OUTPUT_*): DVBRIDGE::playbackTunnelHDR10
-  // for each frame, and the last HDR10 signal logged.
+  // The output mode the engine has (DVVK_OUTPUT_*): DVBRIDGE::playbackSDR and
+  // playbackTunnelHDR10 for each frame, and the last HDR10 signal logged.
   uint32_t m_outputMode{DVVK_OUTPUT_DV};
   uint32_t WantedOutputMode() const;
   void SelectOutputMode();

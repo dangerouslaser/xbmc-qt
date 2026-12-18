@@ -8,7 +8,7 @@
 
 using namespace KODI::WINDOWING::GBM;
 
-bool CDVBridgeState::Capture(CDRMAtomic& drm)
+bool CDVBridgeState::Capture(CDRMAtomic& drm, bool tunnel)
 {
   if (Captured())
     return false;
@@ -17,7 +17,9 @@ bool CDVBridgeState::Capture(CDRMAtomic& drm)
   auto* plane = drm.GetGuiPlane() ? drm.GetGuiPlane() : drm.GetVideoPlane();
   if (!connector || !crtc || !plane || (drm.GetGuiPlane() && drm.GetVideoPlane()))
     return false;
-  if (connector->GetPropertyValue("DVBRIDGE_DV_STANDARD_LAB") != 0)
+  // The tunnel is off now (it is this state's to turn on); without one, nothing to be off.
+  if (const auto lab = connector->GetPropertyValue("DVBRIDGE_DV_STANDARD_LAB");
+      tunnel ? lab != 0 : lab.value_or(0) != 0)
     return false;
 
   std::vector<Property> saved;
@@ -56,11 +58,19 @@ bool CDVBridgeState::Capture(CDRMAtomic& drm)
   // (the GUI never sends HDR10+, and a stale blob id may be gone).
   if (!save(connector, "HDR10PLUS_METADATA", 0, false, false))
     return false;
-  if (!save(connector, "DVBRIDGE_DV_STANDARD_LAB", 1, true, false) ||
-      !save(connector, "HDR_OUTPUT_METADATA", 0, true, true) ||
-      !save(connector, "max bpc", 8, true, false) ||
-      !save(connector, "Broadcast RGB", 0, true, false, "Full") ||
-      !save(connector, "Colorspace", 0, true, false, "Default") ||
+  // The tunnel: on, 8 bits a channel, full range (its bytes must arrive as they are). An
+  // ordinary picture (SDR output): the tunnel off where there is one, and the link's depth
+  // and RGB range as the desktop has them (Kodi's limited range setting is the engine's
+  // too). Both: no HDR metadata, default colorimetry.
+  if (!(tunnel ? save(connector, "DVBRIDGE_DV_STANDARD_LAB", 1, true, false) &&
+                     save(connector, "HDR_OUTPUT_METADATA", 0, true, true) &&
+                     save(connector, "max bpc", 8, true, false) &&
+                     save(connector, "Broadcast RGB", 0, true, false, "Full") &&
+                     save(connector, "Colorspace", 0, true, false, "Default")
+               : save(connector, "DVBRIDGE_DV_STANDARD_LAB", 0, false, false) &&
+                     save(connector, "HDR_OUTPUT_METADATA", 0, false, true) &&
+                     (!connector->SupportsProperty("Colorspace") ||
+                      save(connector, "Colorspace", 0, false, false, "Default"))) ||
       !save(crtc, "CTM", 0, false, true) ||
       !save(crtc, "GAMMA_LUT", 0, false, true) ||
       !save(crtc, "DEGAMMA_LUT", 0, false, true) ||
@@ -90,8 +100,13 @@ bool CDVBridgeState::Capture(CDRMAtomic& drm)
   drmModeFreePlaneResources(planes);
   if (!safe)
     return false;
+  // (an ordinary output on a connector with none of these properties still has the plane's)
+  if (saved.empty())
+    return false;
   m_saved = std::move(saved);
   m_owner = &drm;
+  m_connector = connector;
+  m_tunnel = tunnel;
   m_hdr10.reset();
   m_hdr10Blob = CDRMPropertyBlob();
   m_hdr10PlusBlob = CDRMPropertyBlob();
@@ -118,6 +133,9 @@ bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signa
 {
   if (!Captured() || m_owner != &drm)
     return false;
+  // An ordinary picture has no tunnel format and no HDR metadata to change.
+  if (!m_tunnel)
+    return !hdr10;
   auto* format = Find("DVBRIDGE_TUNNEL_FORMAT");
   auto* metadata = Find("HDR_OUTPUT_METADATA");
   if (!format)
@@ -223,7 +241,7 @@ void CDVBridgeState::RestoreSDR()
 
 bool CDVBridgeState::Stage(CDRMAtomic& drm, bool restore)
 {
-  if (!Captured() || m_owner != &drm || m_saved.front().object != drm.GetConnector())
+  if (!Captured() || m_owner != &drm || m_connector != drm.GetConnector())
     return false;
   bool valid = true;
   for (const auto& property : m_saved)

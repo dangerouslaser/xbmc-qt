@@ -21,10 +21,16 @@ class CDRMAtomic;
 class CDVBridgeState
 {
 public:
-  bool Capture(CDRMAtomic& drm);
+  /* tunnel: the output is the Dolby Vision tunnel (also with its HDR10 formats). Without
+   * it (SDR output) the frames are ordinary RGB pictures on an ordinary signal: the
+   * connector needs none of the tunnel's properties, the tunnel is staged off where there
+   * is one, HDR metadata and colorimetry to none, and the link's depth and RGB range stay
+   * the desktop's. */
+  bool Capture(CDRMAtomic& drm, bool tunnel = true);
+  bool Tunnel() const { return m_tunnel; }
   bool Stage(CDRMAtomic& drm, bool restore);
   void RestoreSDR();
-  void Restored() { m_saved.clear(); m_owner = nullptr; }
+  void Restored() { m_saved.clear(); m_owner = nullptr; m_connector = nullptr; }
   bool Captured() const { return !m_saved.empty(); }
   /* What the tunnel's pictures are, from the next Stage: Dolby Vision
    * (nullptr), or HDR10 with its static metadata (DVBRIDGE_TUNNEL_FORMAT
@@ -57,6 +63,8 @@ private:
   Property* Find(const char* name);
   std::vector<Property> m_saved;
   CDRMAtomic* m_owner = nullptr;
+  CDRMObject* m_connector = nullptr;
+  bool m_tunnel = true;
   // the HDR10 signal staged, and its blob (kept until the next one: the
   // kernel holds its own reference once a commit uses it)
   std::optional<std::array<uint16_t, 12>> m_hdr10;

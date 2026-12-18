@@ -78,6 +78,16 @@ inline const std::vector<Mapping>& Mappings()
          return {{"DV_VULKAN_TV_PEAK",
                   std::to_string(nits > 0 && nits <= 10000 ? nits : 0)}};
        }},
+      // SDR output's display (DVPrivateVulkan SdrMode): its white, and BT.1886 or a 2.2 power.
+      {"dvbridge.sdrbrightness",
+       [](const Settings& s) -> Values {
+         const int nits = s->GetInt("dvbridge.sdrbrightness");
+         return {{"DV_SDR_WHITE", std::to_string(nits >= 40 && nits <= 1000 ? nits : 203)}};
+       }},
+      {"dvbridge.sdrgamma",
+       [](const Settings& s) -> Values {
+         return {{"DV_SDR_GAMMA", s->GetInt("dvbridge.sdrgamma") == 1 ? "2.2" : "bt1886"}};
+       }},
       // Performance (Kodi's GUI composition over the video)
       {"dvbridge.guicache",
        [](const Settings& s) { return Bool(s, "dvbridge.guicache", {{"DV_PRIVATE_GUI_CACHE", "1"}},

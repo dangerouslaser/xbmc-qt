@@ -538,13 +538,13 @@ bool CWinSystemGbm::FlipDVBridgePage(CDVBridgeState& state, bool restore, gbm_bo
   bool valid = bo != nullptr;
   if (valid && !restore)
   {
-    const auto mode = drm->GetSelectedMode();
+    const auto mode = drm->GetSelectedMode(); // the buffer's size; the tunnel's is 3840x2160
     const auto format = gbm_bo_get_format(bo);
-    valid = gbm_bo_get_width(bo) == 3840 && gbm_bo_get_height(bo) == 2160 &&
-            (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888) &&
-            mode && mode->hdisplay == 3840 && mode->vdisplay == 2160 &&
+    valid = (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888) && mode &&
+            gbm_bo_get_width(bo) == mode->hdisplay && gbm_bo_get_height(bo) == mode->vdisplay &&
+            (!state.Tunnel() || (mode->hdisplay == 3840 && mode->vdisplay == 2160)) &&
             !(mode->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN));
-    if (valid)
+    if (valid && state.Tunnel()) // at a CTA-861 rate; an ordinary picture at the mode's own
     {
       const double rate = mode->htotal && mode->vtotal
                               ? mode->clock * 1000.0 / mode->htotal / mode->vtotal : 0.0;

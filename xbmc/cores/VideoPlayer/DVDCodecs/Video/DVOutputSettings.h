@@ -15,11 +15,30 @@ namespace DVBRIDGE
 // Settings > Player > Dolby Vision > Output mode (dvbridge.outputmode). The values are stored in
 // guisettings.xml, so they keep their meaning: a new output takes the next free value, is offered
 // by OutputModeOptions where the connection has it, and is accepted by SelectOutputSettings below.
-enum class OutputMode : int { Standard = 0, HDR10 = 1, Disabled = 2, HDR10Plus = 3 };
+enum class OutputMode : int { Standard = 0, HDR10 = 1, Disabled = 2, HDR10Plus = 3, SDR = 4 };
 
 // Playback preparation latches the preferences. An open settings dialog must not
 // change the output encoding of an already running playback session.
 inline std::atomic<OutputMode> playbackMode{OutputMode::Standard};
+
+// Settings > Player > Dolby Vision > Automatic fallback (dvbridge.outputfallback), latched
+// per video: where the display does not have the selected output, the next one it has is
+// used instead (Dolby Vision, the HDR10 conversion, the SDR conversion; the window's
+// DVOutput()), so a display without Dolby Vision or HDR shows a Dolby Vision video rightly
+// without a visit to the settings.
+inline std::atomic<bool> playbackFallback{true};
+// The video's base layer is one Kodi itself shows as HDR on an HDR display: 1 HDR10, 2 HLG
+// (every profile but 5, whose base layer has Dolby's own colours, and the SDR-compatible
+// ones: 0). The stream probe sets it; with it and a display Kodi sends that to as HDR, a
+// video whose selected output is missing plays as its base layer rather than converted to
+// SDR.
+inline std::atomic<int> playbackBaseLayerHDR{1};
+
+// SDR output (OutputMode SDR, or the fallback to it): the Vulkan engine converts to the
+// picture of an SDR display (DVVK_OUTPUT_SDR), shown by the bridge's direct scanout as an
+// ordinary RGB framebuffer with no tunnel and no HDR signalling. The window sets it for
+// the output it begins and clears it at the end; the engine reads it for every frame.
+inline std::atomic<bool> playbackSDR{false};
 
 // HDR10 output through the tunnel: the Vulkan engine's HDR10 (the Master
 // Reference conversion, dvvk_set_output_mode) sent as the tunnel's 12-bit
@@ -129,6 +148,17 @@ bool HDR10PlusToDVAvailable(const std::string& condition,
                             const std::string& value,
                             const std::shared_ptr<const CSetting>& setting);
 
+// A Dolby Vision video's output here is Dolby Vision itself (the window's DVOutput): not
+// one of the conversions the fallback puts in its place, which an HDR10+ video played as
+// Dolby Vision (dvbridge.hdr10plussources) must not get instead of its own HDR10+.
+bool DolbyVisionOutput();
+
+// The SDR output's settings are shown: this connection and the engine have it (settings
+// condition "dvbridgesdroutput", WinSystemGbmGLESContext).
+bool SDROutputAvailable(const std::string& condition,
+                        const std::string& value,
+                        const std::shared_ptr<const CSetting>& setting);
+
 inline void SelectOutputSettings()
 {
   const auto component = CServiceBroker::GetSettingsComponent();
@@ -140,12 +170,14 @@ inline void SelectOutputSettings()
     case OutputMode::HDR10:
     case OutputMode::Disabled:
     case OutputMode::HDR10Plus:
+    case OutputMode::SDR:
       playbackMode.store(static_cast<OutputMode>(mode));
       break;
     default:
       playbackMode.store(OutputMode::Standard);
       break;
   }
+  playbackFallback.store(!settings || settings->GetBool("dvbridge.outputfallback"));
   playbackHDR10PlusToDV.store(settings && settings->GetInt("dvbridge.hdr10plussources") == 1);
 }
 

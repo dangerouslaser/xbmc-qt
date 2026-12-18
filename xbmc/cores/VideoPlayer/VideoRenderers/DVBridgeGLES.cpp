@@ -189,9 +189,10 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
       m_sourceFrame = m_wasSource = m_prepared = true;
       m_packed = false;
       const bool fel = enhancement && dvbridge_fel_active(metadata.Data(), metadata.Size());
-      // The engine's HDR10 through the tunnel (DV -> HDR10), or Dolby Vision.
-      m_pendingInfo = (DVBRIDGE::playbackTunnelHDR10.load() ? CDVPlaybackInfo::HDR10
-                                                             : CDVPlaybackInfo::HDMI) |
+      // The engine's SDR picture, its HDR10 through the tunnel (DV -> HDR10), or Dolby Vision.
+      m_pendingInfo = (DVBRIDGE::playbackSDR.load() ? CDVPlaybackInfo::SDR
+                       : DVBRIDGE::playbackTunnelHDR10.load() ? CDVPlaybackInfo::HDR10
+                                                              : CDVPlaybackInfo::HDMI) |
                       (fel ? CDVPlaybackInfo::FEL : 0u);
       const char* trace = std::getenv("DV_PRIVATE_ROUTE_TRACE");
       if (entering && trace && std::strcmp(trace, "1") == 0)

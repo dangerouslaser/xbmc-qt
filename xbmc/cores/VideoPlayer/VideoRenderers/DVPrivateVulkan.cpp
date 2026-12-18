@@ -6,6 +6,7 @@
 #include "messaging/ApplicationMessenger.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
+#include "utils/StringUtils.h"
 #include "utils/log.h"
 #include "windowing/gbm/WinSystemGbm.h"
 #include <GLES3/gl3.h>
@@ -211,8 +212,65 @@ bool CDVPrivateVulkan::HasHDR10Plus()
   return has;
 }
 
+bool CDVPrivateVulkan::HasSDR()
+{
+  static std::once_flag probed;
+  static bool has = false;
+  if (!HasHDR10())
+    return false;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    auto modes = reinterpret_cast<decltype(&dvvk_output_modes)>(dlsym(handle, "dvvk_output_modes"));
+    has = modes && (modes() & (1u << DVVK_OUTPUT_SDR)) && dlsym(handle, "dvvk_create_canvas");
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: SDR output {}", library, has ? "available" : "not available");
+  });
+  return has;
+}
+
+namespace
+{
+// SDR output's display (DVVK_OUTPUT_SDR's dvvk_output_mode), from the environment that
+// Settings > Player > Dolby Vision and native-dv.env set (DVEngineSettings.h):
+//   DV_SDR_WHITE   the display's white in cd/m2 (203; 100 for a projector)
+//   DV_SDR_GAMMA   2.2 for a pure 2.2 power, anything else BT.1886 (gamma 2.4)
+//   DV_SDR_RANGE   full or limited; auto (the default) follows Kodi's
+//                  "Use limited colour range" (videoscreen.limitedrange)
+//   DV_SDR_DITHER  0: rounded codes instead of the dither pattern
+//   DV_SDR_BLACK   the display's black in cd/m2 (0: white / 1000)
+dvvk_output_mode SdrMode()
+{
+  dvvk_output_mode mode{};
+  mode.mode = DVVK_OUTPUT_SDR;
+  const unsigned white = EnvNumber("DV_SDR_WHITE", 203, 1000);
+  mode.peak_nits = white >= 40 ? static_cast<float>(white) : 203.0f;
+  if (const char* black = std::getenv("DV_SDR_BLACK"); black && black[0])
+  {
+    const float nits = std::strtof(black, nullptr);
+    if (nits > 0.0f && nits < mode.peak_nits / 20.0f)
+      mode.min_nits = nits;
+  }
+  if (EnvIs("DV_SDR_GAMMA", "2.2"))
+    mode.flags |= DVVK_SDR_GAMMA22;
+  auto* window = CServiceBroker::GetWinSystem();
+  if (EnvIs("DV_SDR_RANGE", "limited") ||
+      (!EnvIs("DV_SDR_RANGE", "full") && window && window->UseLimitedColor()))
+    mode.flags |= DVVK_SDR_LIMITED;
+  if (EnvIs("DV_SDR_DITHER", "0"))
+    mode.flags |= DVVK_SDR_NO_DITHER;
+  return mode;
+}
+} // namespace
+
 uint32_t CDVPrivateVulkan::WantedOutputMode() const
 {
+  // SDR when the window began an SDR output (an ordinary picture, no tunnel).
+  if (DVBRIDGE::playbackSDR.load())
+    return DVVK_OUTPUT_SDR;
   // HDR10 when the window asks for it (the tunnel's format follows the
   // signal this publishes), HDR10+ when it asks for that too, until a picture
   // could not be represented as HDR10+ (then HDR10 for the rest of the
@@ -241,13 +299,27 @@ void CDVPrivateVulkan::SelectOutputMode()
   }
   dvvk_output_mode mode{};
   mode.mode = want;
+  if (want == DVVK_OUTPUT_SDR)
+    mode = SdrMode();
   const int result = m_setOutputMode(m_engine, &mode);
   if (result != 0)
   {
-    CLog::Log(LOGERROR, "Vulkan engine refused output mode {} ({})", want, result);
+    // (an SDR picture never goes out as the tunnel's: the frames fail until the mode is taken)
+    if (m_reports < 16)
+    {
+      ++m_reports;
+      CLog::Log(LOGERROR, "Vulkan engine refused output mode {} ({})", want, result);
+    }
     return;
   }
   m_outputMode = want;
+  if (want == DVVK_OUTPUT_SDR)
+    CLog::Log(LOGINFO, "Vulkan engine output: SDR (BT.709, {}, white {:.0f} cd/m2{}, {} range, {})",
+              mode.flags & DVVK_SDR_GAMMA22 ? "gamma 2.2" : "BT.1886", mode.peak_nits,
+              mode.min_nits > 0.0f ? StringUtils::Format(", black {:.3f}", mode.min_nits) : "",
+              mode.flags & DVVK_SDR_LIMITED ? "limited" : "full",
+              mode.flags & DVVK_SDR_NO_DITHER ? "rounded" : "dithered");
+  else
   CLog::Log(LOGINFO, "Vulkan engine output: {}", want == DVVK_OUTPUT_HDR10PLUS
             ? "HDR10+, the Master Reference reconstruction with per-picture HDR10+ metadata "
               "(BT.2020 PQ, 12-bit 4:2:2 through the tunnel)"
@@ -259,9 +331,9 @@ void CDVPrivateVulkan::SelectOutputMode()
 void CDVPrivateVulkan::PublishSignal(int64_t pts)
 {
   dvvk_hdr_signal signal{};
-  // HDR10 and HDR10+ pictures carry the same static metadata.
-  if (m_outputMode == DVVK_OUTPUT_DV || !m_outputSignal || m_outputSignal(m_engine, &signal) != 0 ||
-      signal.mode != m_outputMode)
+  // HDR10 and HDR10+ pictures carry the same static metadata; an SDR picture has none.
+  if (m_outputMode == DVVK_OUTPUT_DV || m_outputMode == DVVK_OUTPUT_SDR || !m_outputSignal ||
+      m_outputSignal(m_engine, &signal) != 0 || signal.mode != m_outputMode)
   {
     DVBRIDGE::PublishTunnelHDR10(nullptr);
     return;
@@ -685,6 +757,10 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
     m_cb1Refresh = frame.plan.refresh != 0;
   uint64_t ticket = 0;
   SelectOutputMode();
+  // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
+  // picture of the other kind is never written, whatever kept the engine from changing.
+  if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR))
+    return -1;
   const int result = m_submit(m_engine, &frame, &ticket);
   if (result == 0)
   {

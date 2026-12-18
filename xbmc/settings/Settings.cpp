@@ -540,6 +540,8 @@ void CSettings::InitializeConditions()
   // Settings > Player > Dolby Vision > HDR10+ videos
   GetSettingsManager()->AddDynamicCondition("dvbridgehdr10plustodv",
                                             DVBRIDGE::HDR10PlusToDVAvailable);
+  // Settings > Player > Dolby Vision > SDR display brightness, SDR gamma
+  GetSettingsManager()->AddDynamicCondition("dvbridgesdroutput", DVBRIDGE::SDROutputAvailable);
 #endif
 }
 
