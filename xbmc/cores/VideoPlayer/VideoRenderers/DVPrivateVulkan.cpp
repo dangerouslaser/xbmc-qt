@@ -162,6 +162,16 @@ void CDVPrivateVulkan::StartFailed()
   CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
 }
 
+void CDVPrivateVulkan::TitleRefused(unsigned pictures)
+{
+  int none = 0;
+  if (!titleWithout.compare_exchange_strong(none, 1))
+    return;
+  CLog::Log(LOGWARNING, "Dolby Vision: the Vulkan engine does not take this video's pictures ({} in a "
+            "row); it plays as plain base-layer video from here, the next one tries again", pictures);
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+}
+
 void CDVPrivateVulkan::VideoConfigured()
 {
   int restarting = 1;

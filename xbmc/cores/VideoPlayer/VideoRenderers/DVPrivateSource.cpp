@@ -412,6 +412,24 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
     m_unsafe = true;
     return -1;
   }
+  // A picture the engine does not take is not shown (the last one stays). Now and then that
+  // passes unseen, and so does a FEL picture shown without its enhancement layer until the
+  // next key frame (a pairing resync); a run over 3 s of the video would leave a still
+  // picture for the rest of the title, which then plays as the base layer.
+  static constexpr unsigned kRefusedLimit = 24;
+  static constexpr int64_t kRefusedSpan = 3000000;
+  if (result == 0)
+    m_refused = 0;
+  else if (result == -2)
+  {
+    if (!m_refused++)
+      m_refusedFrom = pts;
+    if (m_refused >= kRefusedLimit && std::llabs(pts - m_refusedFrom) >= kRefusedSpan)
+    {
+      CDVPrivateVulkan::TitleRefused(m_refused);
+      m_refused = 0;
+    }
+  }
   if (result == -2 && !overlay)
     return 0;
   if (result != 0)

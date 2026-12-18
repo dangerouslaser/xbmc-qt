@@ -48,6 +48,11 @@ public:
    * next title tries the engine again. After three such titles in a Kodi run
    * the engine stays off until Kodi restarts, with one notification. */
   static void StartFailed();
+  /* The engine does not take this title's pictures (Render's -2, a run of
+   * them over 3 s of the video): the current title restarts as plain
+   * base-layer playback, as for StartFailed(), but nothing counts against
+   * the engine. Logged once. */
+  static void TitleRefused(unsigned pictures);
   /* The window's view of playback, for StartFailed(): a video configured its
    * output, and no video is playing any more. */
   static void VideoConfigured();

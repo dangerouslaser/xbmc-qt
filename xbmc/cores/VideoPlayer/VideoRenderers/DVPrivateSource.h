@@ -97,6 +97,10 @@ private:
     int slot{-1};
   } m_shown, m_preparing;
   uint64_t m_held{0};
+  // Pictures the engine did not take since it last took one, from the first one's pts
+  // (CDVPrivateVulkan::TitleRefused).
+  unsigned m_refused{0};
+  int64_t m_refusedFrom{0};
   // The number the DRM layer gave the flip the scanout slots hold as queued.
   uint64_t m_flip{0};
   uint64_t m_processed{0};
