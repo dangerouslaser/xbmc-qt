@@ -4713,7 +4713,7 @@ bool CVideoPlayer::OpenVideoStream(CDVDStreamInfo& hint, bool reset)
 
       bool nativeDV = false;
 #ifdef HAVE_DVBRIDGE
-      nativeDV = DVBRIDGE::WantsNativeOutput(hint);
+      nativeDV = DVBRIDGE::WantsNativeOutput(hint) || DVBRIDGE::ExpectsHDR10PlusOutput(hint);
 #endif
       RESOLUTION res = CResolutionUtils::ChooseBestResolution(static_cast<float>(framerate), hint.width, hint.height, !hint.stereo_mode.empty(), nativeDV);
 #ifdef HAVE_DVBRIDGE

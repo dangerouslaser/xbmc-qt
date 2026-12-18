@@ -1184,6 +1184,19 @@ bool DVBRIDGE::WantsNativeOutput(const CDVDStreamInfo& stream)
   return eligible;
 }
 
+bool DVBRIDGE::ConvertsHDR10Plus()
+{
+  return playbackHDR10PlusToDV.load() && DolbyVisionOutput() && DVHDR10PlusToDovi::Available();
+}
+
+bool DVBRIDGE::ExpectsHDR10PlusOutput(const CDVDStreamInfo& stream)
+{
+  return stream.dovi.dv_profile == 0 && stream.hdr10Plus && ConvertsHDR10Plus() &&
+         SourceSizeSupported(stream.width, stream.height, false) &&
+         NativeDVEligible(true, (stream.codecOptions & CODEC_FORCE_SOFTWARE) != 0,
+                          stream.interlaced, !stream.stereo_mode.empty());
+}
+
 namespace
 {
 std::atomic<bool> nativeOutputExpected{false};

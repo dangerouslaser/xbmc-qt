@@ -12,6 +12,7 @@
 #ifdef HAVE_DVBRIDGE
 #include "cores/VideoPlayer/DVDStreamInfo.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
+#include "utils/HevcSei.h"
 extern "C"
 {
 #include "dvbridge_fel_seek.h"
@@ -727,14 +728,143 @@ bool CDVDDemuxFFmpeg::Open(const std::shared_ptr<CDVDInputStream>& pInput, bool 
       return false;
     m_pFormatContext->duration = duration;
   }
+#ifdef HAVE_DVBRIDGE
+  else if (!fileinfo)
+    ProbeHDR10Plus();
+#endif
 
   return true;
 }
+
+#ifdef HAVE_DVBRIDGE
+namespace
+{
+// The HEVC access unit carries HDR10+: the container's copy of it, or a ST 2094-40 SEI message.
+bool CarriesHDR10Plus(const AVPacket& pkt, const AVCodecParameters& par)
+{
+  if (av_packet_get_side_data(&pkt, AV_PKT_DATA_DYNAMIC_HDR10_PLUS, nullptr))
+    return true;
+  const auto sei = [](const uint8_t* nal, size_t size) {
+    while (size && !nal[size - 1])
+      --size;
+    if (size < 3 || ((nal[0] >> 1) & 0x3f) != 39) // SEI_PREFIX
+      return false;
+    std::vector<uint8_t> buf;
+    const auto messages = CHevcSei::ParseSeiRbspUnclearedEmulation(nal, size, buf);
+    return CHevcSei::FindHdr10PlusSeiMessage(buf, messages).has_value();
+  };
+  const uint8_t* data = pkt.data;
+  const size_t size = pkt.size;
+  const uint8_t* extra = par.extradata;
+  // As FFmpeg tells them apart: hvcC extradata means NAL units with a length before each.
+  if (par.extradata_size >= 23 && (extra[0] || extra[1] || extra[2] > 1))
+  {
+    const size_t lengthSize = (extra[21] & 3) + 1;
+    for (size_t pos = 0; pos + lengthSize <= size;)
+    {
+      size_t length = 0;
+      for (size_t i = 0; i < lengthSize; ++i)
+        length = length << 8 | data[pos++];
+      if (length > size - pos)
+        break;
+      if (sei(data + pos, length))
+        return true;
+      pos += length;
+    }
+    return false;
+  }
+  // Annex B: a NAL unit runs from one start code to the next.
+  size_t start = size;
+  for (size_t pos = 0; pos + 3 <= size; ++pos)
+  {
+    if (data[pos] || data[pos + 1] || data[pos + 2] != 1)
+      continue;
+    if (start < size && sei(data + start, pos - start))
+      return true;
+    start = pos + 3;
+    pos += 2;
+  }
+  return start < size && sei(data + start, size - start);
+}
+} // namespace
+
+// HDR10+ is in the pictures, not in the stream's description. Where such a video plays as
+// Dolby Vision, the player has to know when it opens the stream, to start it as it starts a
+// Dolby Vision video (one HDMI change instead of two): so the first video packet is read
+// here, and it and the packets before it are kept for the reads that follow.
+void CDVDDemuxFFmpeg::ProbeHDR10Plus()
+{
+  if (!m_pFormatContext || !DVBRIDGE::ConvertsHDR10Plus() ||
+      std::dynamic_pointer_cast<CDVDInputStream::IMenus>(m_pInput))
+    return;
+  CDemuxStreamVideo* video = nullptr;
+  int index = -1;
+  for (const auto& [id, stream] : m_streams)
+  {
+    if (!stream || stream->type != StreamType::VIDEO)
+      continue;
+    auto* candidate = static_cast<CDemuxStreamVideo*>(stream);
+    if (candidate->codec == AV_CODEC_ID_HEVC &&
+        candidate->hdr_type == StreamHdrType::HDR_TYPE_HDR10 && candidate->dovi.dv_profile == 0)
+    {
+      video = candidate;
+      index = id;
+    }
+    break;
+  }
+  if (!video || index < 0 || index >= static_cast<int>(m_pFormatContext->nb_streams))
+    return;
+
+  std::unique_lock lock(m_critSection);
+  for (int packets = 0; packets < 100; ++packets)
+  {
+    AVPacket* pkt = av_packet_alloc();
+    if (!pkt)
+      break;
+    m_timeout.Set(20s);
+    const int result = av_read_frame(m_pFormatContext, pkt);
+    m_timeout.SetInfinite();
+    if (result < 0)
+    {
+      av_packet_free(&pkt);
+      break;
+    }
+    m_prefetched.push_back(pkt);
+    if (pkt->stream_index != index)
+      continue;
+    video->hdr10Plus = CarriesHDR10Plus(*pkt, *m_pFormatContext->streams[index]->codecpar);
+    break;
+  }
+  CLog::Log(LOGINFO, "CDVDDemuxFFmpeg: the first picture of video stream {} {} HDR10+ ({} "
+            "packets read ahead)", index, video->hdr10Plus ? "carries" : "has no",
+            m_prefetched.size());
+}
+
+bool CDVDDemuxFFmpeg::TakePrefetched(AVPacket* pkt)
+{
+  if (m_prefetched.empty())
+    return false;
+  av_packet_move_ref(pkt, m_prefetched.front());
+  av_packet_free(&m_prefetched.front());
+  m_prefetched.pop_front();
+  return true;
+}
+
+void CDVDDemuxFFmpeg::DropPrefetched()
+{
+  for (AVPacket*& pkt : m_prefetched)
+    av_packet_free(&pkt);
+  m_prefetched.clear();
+}
+#endif
 
 void CDVDDemuxFFmpeg::Dispose()
 {
   m_pkt.result = -1;
   av_packet_unref(&m_pkt.pkt);
+#ifdef HAVE_DVBRIDGE
+  DropPrefetched();
+#endif
 
   if (m_pFormatContext)
   {
@@ -781,6 +911,9 @@ void CDVDDemuxFFmpeg::Flush()
 
   m_pkt.result = -1;
   av_packet_unref(&m_pkt.pkt);
+#ifdef HAVE_DVBRIDGE
+  DropPrefetched();
+#endif
 
   m_displayTime = 0;
   m_dtsAtDisplayTime = DVD_NOPTS_VALUE;
@@ -1111,7 +1244,12 @@ DemuxPacket* CDVDDemuxFFmpeg::ReadInternal(bool keep)
 
         // timeout reads after 100ms
         m_timeout.Set(20s);
+#ifdef HAVE_DVBRIDGE
+        m_pkt.result =
+            TakePrefetched(&m_pkt.pkt) ? 0 : av_read_frame(m_pFormatContext, &m_pkt.pkt);
+#else
         m_pkt.result = av_read_frame(m_pFormatContext, &m_pkt.pkt);
+#endif
         m_timeout.SetInfinite();
       }
 
@@ -1336,6 +1474,9 @@ bool CDVDDemuxFFmpeg::SeekTime(double time, bool backwards, double* startpts)
 
   m_pkt.result = -1;
   av_packet_unref(&m_pkt.pkt);
+#ifdef HAVE_DVBRIDGE
+  DropPrefetched();
+#endif
 
   CDVDInputStream::IPosTime* ist = m_pInput->GetIPosTime();
   if (ist)
@@ -1539,6 +1680,9 @@ bool CDVDDemuxFFmpeg::SeekByte(int64_t pos)
 
   m_pkt.result = -1;
   av_packet_unref(&m_pkt.pkt);
+#ifdef HAVE_DVBRIDGE
+  DropPrefetched();
+#endif
 
   return (ret >= 0);
 }

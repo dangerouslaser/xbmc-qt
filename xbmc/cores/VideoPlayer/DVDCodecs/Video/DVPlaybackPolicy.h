@@ -16,6 +16,11 @@ constexpr bool Eligible(bool standardDVDisplay, bool transportAvailable,
 
 bool WantsNativeOutput(const CDVDStreamInfo& stream);
 bool WantsNativeOutput(const VideoPicture* picture);
+// HDR10+ videos play as Dolby Vision here: the setting, the Dolby Vision output and the
+// engine's converter (the decoder's terms for it).
+bool ConvertsHDR10Plus();
+// The stream is an HDR10+ one that will play as Dolby Vision: it starts as one that has it.
+bool ExpectsHDR10PlusOutput(const CDVDStreamInfo& stream);
 
 // VideoPicture::doviPlain: the picture's metadata was made for a video without Dolby Vision
 // that the SDR output shows (HDR10 or HDR10+, whose codes are PQ; or HLG).

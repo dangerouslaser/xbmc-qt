@@ -11,6 +11,9 @@
 #include "DVDDemux.h"
 #include "threads/CriticalSection.h"
 #include "threads/SystemClock.h"
+#ifdef HAVE_DVBRIDGE
+#include <deque>
+#endif
 #include <map>
 #include <memory>
 #include <vector>
@@ -148,6 +151,14 @@ protected:
   double SelectAspect(AVStream* st, bool& forced);
 
   StreamHdrType DetermineHdrType(AVStream* pStream);
+
+#ifdef HAVE_DVBRIDGE
+  void ProbeHDR10Plus();
+  bool TakePrefetched(AVPacket* pkt);
+  void DropPrefetched();
+  // The packets ProbeHDR10Plus() read at the start of the file, for the next reads in order.
+  std::deque<AVPacket*> m_prefetched;
+#endif
 
   CCriticalSection m_critSection;
   std::map<int, CDemuxStream*> m_streams;

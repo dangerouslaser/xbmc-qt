@@ -181,6 +181,8 @@ public:
   AVDOVIDecoderConfigurationRecord dovi{};
 #ifdef HAVE_DVBRIDGE
   FFmpegExtraData doviELConfig;
+  // The stream's first picture carries HDR10+ (looked for where it would play as Dolby Vision).
+  bool hdr10Plus{false};
 #endif
 };
 
