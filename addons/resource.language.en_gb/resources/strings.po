@@ -18266,7 +18266,6 @@ msgctxt "#34118"
 msgid "100%"
 msgstr ""
 
-
 #empty strings from id 34114 to 34119
 #34119 reserved for future use
 
@@ -25992,4 +25991,407 @@ msgstr ""
 #: system/settings/settings.xml
 msgctxt "#40804"
 msgid "{0:.1f} dB"
+msgstr ""
+
+#. Old id of #45018: the pre-installed skin.estuary.yblod uses $LOCALIZE[40818] and updates on its own schedule
+msgctxt "#40818"
+msgid "Player information"
+msgstr ""
+
+# YBLOD: the fork's strings use ids 45000 to 45999, a block Kodi does not use, so that
+# they cannot collide with strings Kodi adds.
+
+#: system/settings/settings.xml
+msgctxt "#45010"
+msgid "Dolby Vision"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45011"
+msgid "Output mode"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45012"
+msgid "Dolby Vision (TV-led)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45013"
+msgid "Convert to HDR10"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45014"
+msgid "Off"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45015"
+msgid "Dolby Vision (TV-led): the TV maps the picture with its own Dolby Vision processing. Convert to HDR10: YBLOD converts Dolby Vision to HDR10 (the Master Reference conversion), for TVs without Dolby Vision. Convert to HDR10+: YBLOD sends the Master Reference picture with HDR10+ metadata made for each picture from its Dolby Vision metadata and the picture itself, and the TV applies its HDR10+ tone mapping; the HDR10+ curve is an approximation of the Dolby Vision trims by design, and a film whose metadata cannot be represented continues as HDR10. The conversions are shown only on HDMI outputs that carry them (Intel gen12 and later, AMD), not on DisplayPort or converter outputs; HDR10+ only with a TV that reports HDR10+. Off: Kodi plays the HDR10 or SDR base layer itself, without the enhancement layer (Profile 5 colours are wrong). Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45016"
+msgid "Enhanced player information"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45017"
+msgid "Show video, audio, metadata and GPU render usage when pressing O. Disable to restore Kodi's original panel."
+msgstr ""
+
+#: addons/skin.estuary/xml/IncludesDVProcessInfo.xml
+msgctxt "#45018"
+msgid "Player information"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45037"
+msgid "Dolby Vision for the menu"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45038"
+msgid "Keep the Dolby Vision output on while the menu is shown, so Dolby Vision videos start without the TV switching picture format. Needs a 3840x2160 desktop resolution. Other videos switch the output back to their own format. The menu settings below change only how the menu looks."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45039"
+msgid "Menu brightness"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45040"
+msgid "Dolby Vision menu only: videos and the on-screen display over videos are not affected. Brightness of white in the menu. 203 nits is the HDR reference white the on-screen display uses over videos; Dolby Vision players use about 300 nits for their menus. Higher levels suit bright rooms."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45041"
+msgid "Reference (203 nits)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45042"
+msgid "300 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45043"
+msgid "400 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45044"
+msgid "500 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45045"
+msgid "600 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45046"
+msgid "800 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45047"
+msgid "Menu saturation"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45048"
+msgid "Dolby Vision menu only: videos and the on-screen display over videos are not affected. Colour saturation of the menu. 100% shows the skin's colours as authored."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45049"
+msgid "80%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45050"
+msgid "90%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45051"
+msgid "100%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45052"
+msgid "110%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45053"
+msgid "120%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45054"
+msgid "130%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45055"
+msgid "150%"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45056"
+msgid "Menu gamma"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45057"
+msgid "Dolby Vision menu only: videos and the on-screen display over videos are not affected. How dark the darker greys of the menu look. sRGB is the flattest; 2.4 gives the deepest shadows and the most contrast."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45058"
+msgid "sRGB"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45059"
+msgid "2.2"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45060"
+msgid "2.4"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45061"
+msgid "Menu wide colour"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45062"
+msgid "Dolby Vision menu only: videos and the on-screen display over videos are not affected. Show the menu's colours on the TV's full wide colour range instead of accurate standard colours, like a TV's vivid colour mode."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45067"
+msgid "Dolby Vision output for videos and the menu, on YBLOD's Vulkan engine."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45068"
+msgid "Video"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45069"
+msgid "Menu output"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45070"
+msgid "Performance"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45071"
+msgid "Diagnostics"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45080"
+msgid "Reuse unchanged controls"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45081"
+msgid "Reuse the drawn playback controls and menus while they do not change instead of drawing them again for every video frame. Dolby Vision and HDR10 outputs."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45082"
+msgid "Reuse the home screen over video"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45083"
+msgid "Also reuse an unchanged home screen while a video plays in the background. Dolby Vision and HDR10 outputs."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45086"
+msgid "Half-resolution menus"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45087"
+msgid "Draw the menus and playback controls over videos at 1920x1080 and upscale them. Faster with controls open, especially for 4K 50/60 fps video, but menu text is softer. The video itself is not affected. Dolby Vision and HDR10 outputs."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45088"
+msgid "Verify output"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45089"
+msgid "Render every 60th frame again with the engine's reference route and compare the two; differences are written to the log. For troubleshooting: costs GPU time. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45090"
+msgid "Frame timing log"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45091"
+msgid "Write Kodi's startup timing for the first frames and the engine's per-frame timing to the log. For troubleshooting only. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45092"
+msgid "GPU timing log"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45093"
+msgid "Write the GPU time of each engine pass (averaged over 120 frames) to the log. For troubleshooting only. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45094"
+msgid "YBLOD build"
+msgstr ""
+
+#: xbmc/cores/VideoPlayer/VideoRenderers/DVPrivateVulkan.cpp
+msgctxt "#45100"
+msgid "The Dolby Vision engine (Vulkan) could not start. Dolby Vision videos play without Dolby Vision until Kodi restarts."
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45101"
+msgid "This connection does not take HDR10 from Dolby Vision. Videos play without conversion until Kodi restarts."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45102"
+msgid "Enhancement layer upscaling"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45103"
+msgid "How a Profile 7 full enhancement layer is upscaled to the picture. Annex B (Master Reference): the filters of Dolby's published reference (ETSI CCM Annex B), with CB1 Master Reference's processing for pictures shown at their own size. Bilinear: YBLOD's own processing with a bilinear upscale for every picture. Dolby Vision and HDR10 outputs. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45104"
+msgid "Annex B (Master Reference)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45105"
+msgid "Bilinear"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45106"
+msgid "Dolby Vision metadata"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45107"
+msgid "What the TV's Dolby Vision processing gets with each picture. Original: the film's metadata as it is. CM4.0 auto: neutral CM4.0 levels added to CM2.9 films where CroqueMr's CB1 rules call for it: scenes within the TV's peak brightness (below), or, when the TV's peak is unknown, films mastered at up to 1000 nits. CM4.0 always: added to every CM2.9 film. No trims are made up. Dolby Vision output only. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45108"
+msgid "Original"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45109"
+msgid "CM4.0 auto"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45110"
+msgid "CM4.0 always"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45111"
+msgid "Remove L2 trims"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45112"
+msgid "Leave the film's CM2.9 trims (L2) out of the metadata, so the TV maps those scenes with its own processing. Dolby Vision output only. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45113"
+msgid "TV peak brightness"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45114"
+msgid "The TV's peak brightness, for CM4.0 auto. From the TV: the peak the TV reports in its EDID; if it reports none, CM4.0 auto decides by the film's mastering instead. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45115"
+msgid "From the TV"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45116"
+msgid "1000 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45117"
+msgid "1500 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45118"
+msgid "2000 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45119"
+msgid "4000 nits"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45120"
+msgid "Convert to HDR10+"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45121"
+msgid "HDR10+ videos"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45122"
+msgid "How videos with HDR10+ are played. Native HDR10+: as Kodi plays them (HDR10; YBLOD does not pass HDR10+ through in this release). Dolby Vision: the TV gets them as Dolby Vision Profile 8.1, with Dolby Vision metadata made for each picture from its HDR10+ (brightness levels L1 and L6; the HDR10+ curve and its trims are not translated, so the TV's own Dolby Vision mapping replaces them). A video whose HDR10+ cannot be represented (several processing windows) plays as HDR10. Dolby Vision output only. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45123"
+msgid "Native HDR10+"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45124"
+msgid "Dolby Vision"
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45125"
+msgid "This connection does not take HDR10+ packets. The video continues as HDR10."
 msgstr ""

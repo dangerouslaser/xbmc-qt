@@ -1,0 +1,211 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "ServiceBroker.h"
+#include "settings/Settings.h"
+#include "settings/SettingsComponent.h"
+#include "settings/lib/SettingDefinitions.h"
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+namespace DVBRIDGE
+{
+// Settings > Player > Dolby Vision > Output mode (dvbridge.outputmode). The values are stored in
+// guisettings.xml, so they keep their meaning: a new output takes the next free value, is offered
+// by OutputModeOptions where the connection has it, and is accepted by SelectOutputSettings below.
+enum class OutputMode : int { Standard = 0, HDR10 = 1, Disabled = 2, HDR10Plus = 3 };
+
+// Playback preparation latches the preferences. An open settings dialog must not
+// change the output encoding of an already running playback session.
+inline std::atomic<OutputMode> playbackMode{OutputMode::Standard};
+
+// HDR10 output through the tunnel: the Vulkan engine's HDR10 (the Master
+// Reference conversion, dvvk_set_output_mode) sent as the tunnel's 12-bit
+// YCbCr 4:2:2 with DVBRIDGE_TUNNEL_FORMAT hdr10 (linux-9928). The window sets
+// it for the output it begins (OutputMode HDR10 where the connector has it)
+// and clears it at the end; the engine reads it for every frame.
+inline std::atomic<bool> playbackTunnelHDR10{false};
+
+// Dolby Vision -> HDR10+ (OutputMode HDR10Plus): the tunnel's HDR10 output
+// (playbackTunnelHDR10 is set too) with the engine in DVVK_OUTPUT_HDR10PLUS and
+// each picture's HDR10+ vendor InfoFrame in the connector's HDR10PLUS_METADATA
+// (linux-9932), committed with that picture. The window sets it with
+// playbackTunnelHDR10 where the TV and the connector have HDR10+, and
+// playbackHDR10PlusFlags (DVVK_HDR10PLUS_*) from the TV's HDR10+ VSVDB.
+inline std::atomic<bool> playbackTunnelHDR10Plus{false};
+inline std::atomic<uint32_t> playbackHDR10PlusFlags{0};
+// Set once the engine could not represent a picture as HDR10+ (or the kernel
+// refused the packets): the rest of the title is HDR10 (the Master Reference
+// conversion) and the property is cleared. Cleared when the output ends.
+inline std::atomic<bool> playbackHDR10PlusFallback{false};
+
+// Settings > Player > Dolby Vision > HDR10+ videos (dvbridge.hdr10plussources), latched per
+// video: 1 plays HDR10+ titles as Dolby Vision (Profile 8.1 with metadata made from each
+// picture's HDR10+, dvvk_hdr10plus_to_dovi), 0 as Kodi plays them today.
+inline std::atomic<bool> playbackHDR10PlusToDV{false};
+
+// The HDR static metadata (CTA-861.3 type 1 units) of the last tunnel picture
+// the engine made in HDR10, for the HDR_OUTPUT_METADATA the tunnel's link
+// carries. The film's (L6 or its source peak, L9's primaries), so it changes
+// with the film, not the scene.
+struct TunnelHDR10Signal
+{
+  uint16_t primaries[3][2]{}; // R, G, B x, y in 0.00002
+  uint16_t white[2]{};
+  uint16_t maxLuminance{0};   // cd/m2
+  uint16_t minLuminance{0};   // 0.0001 cd/m2
+  uint16_t maxCll{0}, maxFall{0};
+  bool operator==(const TunnelHDR10Signal&) const = default;
+};
+
+namespace detail
+{
+inline std::mutex tunnelSignalLock;
+inline TunnelHDR10Signal tunnelSignal;
+inline bool tunnelSignalValid{false};
+} // namespace detail
+
+// The engine, after each frame: the picture's signal, or nullptr (a Dolby Vision picture).
+inline void PublishTunnelHDR10(const TunnelHDR10Signal* signal)
+{
+  std::lock_guard lock(detail::tunnelSignalLock);
+  detail::tunnelSignalValid = signal != nullptr;
+  detail::tunnelSignal = signal ? *signal : TunnelHDR10Signal{};
+}
+
+// The window, at the flip: whether the last picture is HDR10, and its signal.
+inline bool CurrentTunnelHDR10(TunnelHDR10Signal& signal)
+{
+  std::lock_guard lock(detail::tunnelSignalLock);
+  signal = detail::tunnelSignal;
+  return detail::tunnelSignalValid;
+}
+
+// The HDR10+ packet of the last tunnel picture (DVVK_OUTPUT_HDR10PLUS), for the
+// HDR10PLUS_METADATA of the commit that shows it.
+struct TunnelHDR10PlusPacket
+{
+  enum class State
+  {
+    None, // no HDR10+ (not an HDR10+ picture, or the fallback to HDR10): the property is 0
+    Keep, // no statistics for this picture yet: the property stays as it is
+    Send, // vsif: the picture's 31-byte HDR10+ vendor InfoFrame
+  };
+  State state{State::None};
+  uint8_t vsif[31]{};
+};
+
+namespace detail
+{
+inline TunnelHDR10PlusPacket tunnelPacket;
+} // namespace detail
+
+// The engine, after each frame.
+inline void PublishTunnelHDR10Plus(const TunnelHDR10PlusPacket& packet)
+{
+  std::lock_guard lock(detail::tunnelSignalLock);
+  detail::tunnelPacket = packet;
+}
+
+// The window, at the flip.
+inline TunnelHDR10PlusPacket CurrentTunnelHDR10Plus()
+{
+  std::lock_guard lock(detail::tunnelSignalLock);
+  return detail::tunnelPacket;
+}
+
+// Settings > Player > Dolby Vision > Output mode: the values this connection
+// has (settings.xml's "dvbridgeoutputmodes" filler, WinSystemGbmGLESContext).
+void OutputModeOptions(const std::shared_ptr<const CSetting>& setting,
+                       IntegerSettingOptions& list,
+                       int& current);
+
+// Settings > Player > Dolby Vision > HDR10+ videos is shown: a Dolby Vision TV on this
+// connection and an engine that converts HDR10+ (settings condition "dvbridgehdr10plustodv",
+// WinSystemGbmGLESContext).
+bool HDR10PlusToDVAvailable(const std::string& condition,
+                            const std::string& value,
+                            const std::shared_ptr<const CSetting>& setting);
+
+inline void SelectOutputSettings()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  const int mode = settings ? settings->GetInt("dvbridge.outputmode") : 0;
+  switch (static_cast<OutputMode>(mode))
+  {
+    case OutputMode::Standard:
+    case OutputMode::HDR10:
+    case OutputMode::Disabled:
+    case OutputMode::HDR10Plus:
+      playbackMode.store(static_cast<OutputMode>(mode));
+      break;
+    default:
+      playbackMode.store(OutputMode::Standard);
+      break;
+  }
+  playbackHDR10PlusToDV.store(settings && settings->GetInt("dvbridge.hdr10plussources") == 1);
+}
+
+// GUI white in the menu output (dvbridge.menubrightness). Read live, as the setting can change while
+// the menu is shown.
+inline float MenuWhiteNits()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  const int nits = settings ? settings->GetInt("dvbridge.menubrightness") : 400;
+  switch (nits)
+  {
+    case 203:
+    case 300:
+    case 500:
+    case 600:
+    case 800:
+      return static_cast<float>(nits);
+    default:
+      return 400.0f;
+  }
+}
+
+// Read live: the menu output follows the settings without a playback.
+inline bool MenuModeEnabled()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  return settings && settings->GetBool("dvbridge.menumode") &&
+         settings->GetInt("dvbridge.outputmode") == static_cast<int>(OutputMode::Standard);
+}
+
+// Menu look (Dolby Vision menu only), read live like the brightness.
+inline float MenuSaturation()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  const int percent = settings ? settings->GetInt("dvbridge.menusaturation") : 100;
+  return percent >= 50 && percent <= 200 ? percent / 100.0f : 1.0f;
+}
+
+inline unsigned MenuGamma()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  const int gamma = settings ? settings->GetInt("dvbridge.menugamma") : 0;
+  return gamma >= 0 && gamma <= 2 ? static_cast<unsigned>(gamma) : 0u;
+}
+
+inline bool MenuWideColour()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  return settings && settings->GetBool("dvbridge.menuwidecolour");
+}
+
+inline bool EnhancedInfoEnabled()
+{
+  const auto component = CServiceBroker::GetSettingsComponent();
+  const auto settings = component ? component->GetSettings() : nullptr;
+  return settings && settings->GetBool("dvbridge.enhancedinfo");
+}
+} // namespace DVBRIDGE

@@ -15,6 +15,9 @@
 #include "addons/Skin.h"
 #include "application/AppParams.h"
 #include "cores/VideoPlayer/VideoRenderers/BaseRenderer.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#endif
 #include "filesystem/File.h"
 #include "guilib/GUIFontManager.h"
 #include "guilib/StereoscopicsManager.h"
@@ -377,6 +380,10 @@ void CSettings::InitializeOptionFillers()
   GetSettingsManager()->RegisterSettingOptionsFiller(
       "videodiscactions", MEDIA_DETECT::CAutorun::SettingOptionVideoDiscActionsFiller);
 #endif
+#ifdef HAVE_DVBRIDGE
+  GetSettingsManager()->RegisterSettingOptionsFiller("dvbridgeoutputmodes",
+                                                     DVBRIDGE::OutputModeOptions);
+#endif
   GetSettingsManager()->RegisterSettingOptionsFiller("charsets", CCharsetConverter::SettingOptionsCharsetsFiller);
   GetSettingsManager()->RegisterSettingOptionsFiller("fonts", GUIFontManager::SettingOptionsFontsFiller);
   GetSettingsManager()->RegisterSettingOptionsFiller(
@@ -460,6 +467,9 @@ void CSettings::UninitializeOptionFillers()
   GetSettingsManager()->UnregisterSettingOptionsFiller("audiocdactions");
   GetSettingsManager()->UnregisterSettingOptionsFiller("videodiscactions");
   GetSettingsManager()->UnregisterSettingOptionsFiller("audiocdencoders");
+#ifdef HAVE_DVBRIDGE
+  GetSettingsManager()->UnregisterSettingOptionsFiller("dvbridgeoutputmodes");
+#endif
   GetSettingsManager()->UnregisterSettingOptionsFiller("charsets");
   GetSettingsManager()->UnregisterSettingOptionsFiller("fontheights");
   GetSettingsManager()->UnregisterSettingOptionsFiller("fonts");
@@ -526,6 +536,11 @@ void CSettings::InitializeConditions()
       CSettingConditions::GetComplexConditions();
   for (const auto& [identifier, condition] : complexConditions)
     GetSettingsManager()->AddDynamicCondition(identifier, condition);
+#ifdef HAVE_DVBRIDGE
+  // Settings > Player > Dolby Vision > HDR10+ videos
+  GetSettingsManager()->AddDynamicCondition("dvbridgehdr10plustodv",
+                                            DVBRIDGE::HDR10PlusToDVAvailable);
+#endif
 }
 
 void CSettings::UninitializeConditions()

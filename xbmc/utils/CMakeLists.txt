@@ -258,6 +258,11 @@ if("gbm" IN_LIST CORE_PLATFORM_NAME_LC OR "wayland" IN_LIST CORE_PLATFORM_NAME_L
   endif()
 endif()
 
+if(ENABLE_DVBRIDGE)
+  list(APPEND SOURCES DVRenderUsage.cpp)
+  list(APPEND HEADERS DVRenderUsage.h)
+endif()
+
 core_add_library(utils)
 
 if(NOT CORE_SYSTEM_NAME STREQUAL windows AND NOT CORE_SYSTEM_NAME STREQUAL windowsstore)

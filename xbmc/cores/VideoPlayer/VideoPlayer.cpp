@@ -7,6 +7,9 @@
  */
 
 #include "VideoPlayer.h"
+#ifdef HAVE_DVBRIDGE
+#include "DVDCodecs/Video/DVOutputSettings.h"
+#endif
 
 #include "DVDCodecs/DVDCodecUtils.h"
 #include "DVDDemuxers/DVDDemux.h"
@@ -1435,6 +1438,9 @@ void CVideoPlayer::CheckBetterStream(CCurrentStream& current, CDemuxStream* stre
 
 void CVideoPlayer::Prepare()
 {
+#ifdef HAVE_DVBRIDGE
+  DVBRIDGE::SelectOutputSettings();
+#endif
   CFFmpegLog::SetLogLevel(1);
   SetPlaySpeed(DVD_PLAYSPEED_NORMAL);
   m_processInfo->SetSpeed(1.0);

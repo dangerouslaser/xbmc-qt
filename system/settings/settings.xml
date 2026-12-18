@@ -331,6 +331,239 @@
         </setting>
       </group>
     </category>
+    <category id="dolbyvision" label="45010" help="45067">
+      <group id="1" label="45068">
+        <setting id="dvbridge.outputmode" type="integer" label="45011" help="45015">
+          <level>0</level>
+          <default>0</default>
+          <constraints>
+            <options>dvbridgeoutputmodes</options>
+          </constraints>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.hdr10plussources" type="integer" label="45121" help="45122">
+          <level>0</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45123">0</option>
+              <option label="45124">1</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" on="property" name="dvbridgehdr10plustodv" />
+            <dependency type="enable" setting="dvbridge.outputmode" operator="is">0</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.elupscaler" type="integer" label="45102" help="45103">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45104">0</option>
+              <option label="45105">1</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.dvmetadata" type="integer" label="45106" help="45107">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45108">0</option>
+              <option label="45109">1</option>
+              <option label="45110">2</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="is">0</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.tvpeak" type="integer" parent="dvbridge.dvmetadata" label="45113" help="45114">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45115">0</option>
+              <option label="45043">400</option>
+              <option label="45045">600</option>
+              <option label="45046">800</option>
+              <option label="45116">1000</option>
+              <option label="45117">1500</option>
+              <option label="45118">2000</option>
+              <option label="45119">4000</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" setting="dvbridge.dvmetadata" operator="is">1</dependency>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="is">0</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.removel2" type="boolean" label="45111" help="45112">
+          <level>1</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="is">0</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+        <setting id="dvbridge.enhancedinfo" type="boolean" label="45016" help="45017">
+          <level>0</level>
+          <default>true</default>
+          <control type="toggle" />
+        </setting>
+      </group>
+      <group id="2" label="45069">
+        <setting id="dvbridge.menumode" type="boolean" label="45037" help="45038">
+          <level>0</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="is">0</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+        <setting id="dvbridge.menubrightness" type="integer" label="45039" help="45040">
+          <level>0</level>
+          <default>400</default>
+          <constraints>
+            <options>
+              <option label="45041">203</option>
+              <option label="45042">300</option>
+              <option label="45043">400</option>
+              <option label="45044">500</option>
+              <option label="45045">600</option>
+              <option label="45046">800</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.menumode">true</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.menusaturation" type="integer" label="45047" help="45048">
+          <level>0</level>
+          <default>100</default>
+          <constraints>
+            <options>
+              <option label="45049">80</option>
+              <option label="45050">90</option>
+              <option label="45051">100</option>
+              <option label="45052">110</option>
+              <option label="45053">120</option>
+              <option label="45054">130</option>
+              <option label="45055">150</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.menumode">true</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.menugamma" type="integer" label="45056" help="45057">
+          <level>0</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45058">0</option>
+              <option label="45059">1</option>
+              <option label="45060">2</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.menumode">true</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.menuwidecolour" type="boolean" label="45061" help="45062">
+          <level>0</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.menumode">true</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+      </group>
+      <group id="3" label="45070">
+        <setting id="dvbridge.guicache" type="boolean" label="45080" help="45081">
+          <level>3</level>
+          <default>true</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+        <setting id="dvbridge.homecache" type="boolean" parent="dvbridge.guicache" label="45082" help="45083">
+          <level>3</level>
+          <default>true</default>
+          <dependencies>
+            <dependency type="enable">
+              <and>
+                <condition setting="dvbridge.outputmode" operator="!is">2</condition>
+                <condition setting="dvbridge.guicache">true</condition>
+              </and>
+            </dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+        <setting id="dvbridge.halfgui" type="boolean" label="45086" help="45087">
+          <level>3</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+      </group>
+      <group id="4" label="45071">
+        <setting id="dvbridge.verify" type="boolean" label="45088" help="45089">
+          <level>3</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+        <setting id="dvbridge.frametrace" type="boolean" label="45090" help="45091">
+          <level>3</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+        <setting id="dvbridge.gputiming" type="boolean" label="45092" help="45093">
+          <level>3</level>
+          <default>false</default>
+          <dependencies>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="toggle" />
+        </setting>
+      </group>
+      <group id="5">
+        <!-- Lets skins detect YBLOD: System.GetBool(yblod.build) is false on other Kodi builds. -->
+        <setting id="yblod.build" type="boolean" label="45094">
+          <level>4</level>
+          <default>true</default>
+          <visible>false</visible>
+          <control type="toggle" />
+        </setting>
+        <!-- Settings migrations done (DVEngineSettings.h kSettingsVersion). -->
+        <setting id="dvbridge.settingsversion" type="integer" label="45094">
+          <level>4</level>
+          <default>0</default>
+          <visible>false</visible>
+          <control type="edit" format="integer" />
+        </setting>
+      </group>
+    </category>
     <category id="musicplayer" label="14216" help="38104">
       <group id="1" label="14230">
         <setting id="musicplayer.autoplaynextitem" type="boolean" label="489" help="36265">
