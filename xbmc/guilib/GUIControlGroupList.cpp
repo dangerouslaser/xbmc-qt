@@ -624,19 +624,22 @@ EVENT_RESULT CGUIControlGroupList::OnMouseEvent(const CPoint& point,
 {
   if (event.m_id == ACTION_MOUSE_WHEEL_UP || event.m_id == ACTION_MOUSE_WHEEL_DOWN)
   {
-    // find the current control and move to the next or previous
+    // find the current control and move to the next or previous. Step from where a scroll
+    // in progress is heading, not from where it is now, so that notches arriving during the
+    // scroll add up (as they do in lists) instead of aiming at the same control again.
+    const float position = m_scroller.GetDestination();
     float offset = 0;
     for (ciControls it = m_children.begin(); it != m_children.end(); ++it)
     {
       CGUIControl *control = *it;
       if (!control->IsVisible()) continue;
       float nextOffset = offset + Size(control) + m_itemGap;
-      if (event.m_id == ACTION_MOUSE_WHEEL_DOWN && nextOffset > m_scroller.GetValue() && m_scroller.GetValue() < m_totalSize - Size()) // past our current offset
+      if (event.m_id == ACTION_MOUSE_WHEEL_DOWN && nextOffset > position && position < m_totalSize - Size()) // past our current offset
       {
         ScrollTo(nextOffset);
         return EVENT_RESULT_HANDLED;
       }
-      else if (event.m_id == ACTION_MOUSE_WHEEL_UP && nextOffset >= m_scroller.GetValue() && m_scroller.GetValue() > 0) // at least at our current offset
+      else if (event.m_id == ACTION_MOUSE_WHEEL_UP && nextOffset >= position && position > 0) // at least at our current offset
       {
         ScrollTo(offset);
         return EVENT_RESULT_HANDLED;

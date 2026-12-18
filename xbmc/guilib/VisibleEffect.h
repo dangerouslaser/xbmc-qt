@@ -247,6 +247,8 @@ public:
    * Value of scroll
    */
   float GetValue() const { return m_scrollValue; }
+  /*! \brief Where the scroll in progress ends (the current value when not scrolling) */
+  float GetDestination() const { return m_delta != 0 ? m_startPosition + m_delta : m_scrollValue; }
   void SetValue(float scrollValue) { m_scrollValue = scrollValue; }
 
   bool IsScrolling() const { return m_delta != 0; }
