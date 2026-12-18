@@ -9,6 +9,7 @@
 #pragma once
 
 #include "DVDResource.h"
+#include "DVMetadataBuffer.h"
 #include "cores/VideoPlayer/Buffers/VideoBuffer.h"
 #include "cores/VideoPlayer/Interface/DemuxPacket.h"
 #include "cores/VideoPlayer/Process/ProcessInfo.h"
@@ -78,6 +79,13 @@ public:
   StreamHdrType hdrTypeAlt;
   std::string strDVELType;
   std::shared_ptr<const DoviRpu> doviRpu;
+  CDVMetadataBuffer doviMetadata;
+  int64_t doviSourcePts = AV_NOPTS_VALUE;
+#ifdef HAVE_DVBRIDGE
+  std::shared_ptr<AVFrame> doviEnhancement;
+  // Profile 7 MEL whose enhancement layer was not decoded: render it as if paired.
+  bool doviElSkipped = false;
+#endif
 
   bool hasDisplayMetadata = false;
   AVMasteringDisplayMetadata displayMetadata;

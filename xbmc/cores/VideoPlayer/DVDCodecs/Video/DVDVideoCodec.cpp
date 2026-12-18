@@ -50,6 +50,12 @@ void VideoPicture::Reset()
 
   hdrType = StreamHdrType::HDR_TYPE_NONE;
   doviRpu.reset();
+  doviMetadata.Reset();
+  doviSourcePts = AV_NOPTS_VALUE;
+#ifdef HAVE_DVBRIDGE
+  doviEnhancement.reset();
+  doviElSkipped = false;
+#endif
 
   hasDisplayMetadata = false;
   hasLightMetadata = false;
