@@ -17,6 +17,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+#ifdef HAVE_DVBRIDGE
+#include <deque>
+struct dvbridge_fel;
+#endif
 
 extern "C"
 {
@@ -47,8 +51,62 @@ public:
 
   IHardwareDecoder* GetHWAccel() override;
   bool GetPictureCommon(VideoPicture* pVideoPicture) override;
+#ifdef HAVE_DVBRIDGE
+  bool NeedsDVEnhancement() const
+  {
+    return m_dvNativeOutput && m_hints.dovi.dv_profile == 7 && m_hints.dovi.el_present_flag;
+  }
+#endif
 
 protected:
+  CDVDVideoCodec::VCReturn GetBasePicture(VideoPicture* picture);
+#ifdef HAVE_DVBRIDGE
+  std::shared_ptr<dvbridge_fel> m_dvFel;
+  std::deque<std::shared_ptr<VideoPicture>> m_dvPending;
+  // A pairing fault (a packet without a time, a parser miss, a missing enhancement picture...)
+  // restarts the pairing at the next common key frame; meanwhile the pictures play as a MEL's do,
+  // base layer and metadata. After DV_FEL_RESYNCS restarts the enhancement layer is not decoded
+  // until the next seek.
+  static constexpr unsigned DV_FEL_RESYNCS = 3;
+  void DVFelFault(const char* reason);
+  VCReturn DVEmitUnpaired(VideoPicture* picture);
+  // Pending pictures are reused rather than allocated per frame.
+  std::vector<std::shared_ptr<VideoPicture>> m_dvSpare;
+  std::shared_ptr<VideoPicture> DVTakePicture();
+  void DVRecycle(std::shared_ptr<VideoPicture> picture);
+  void DVPopPending();
+  unsigned m_dvFelFaults{0};
+  bool m_dvFelResyncing{false};
+  bool m_dvFelBypass{false};
+  bool m_dvFelWarned{false};
+  bool m_dvFelUnavailable{false}; // the enhancement-layer decoder could not be created
+  // Profile 7: the first RPU decides whether the stream is a MEL (Dolby: a
+  // bitstream is MEL or non-MEL throughout); a MEL's EL is not decoded.
+  bool m_dvLayerChecked{false};
+  bool m_dvMel{false};
+  bool m_dvNativeOutput{false};
+  // Last in-band HDR10 static metadata of this stream (see GetPictureCommon).
+  bool m_dvHasStreamDisplayMetadata{false};
+  AVMasteringDisplayMetadata m_dvStreamDisplayMetadata{};
+  bool m_dvHasStreamLightMetadata{false};
+  AVContentLightMetadata m_dvStreamLightMetadata{};
+  // HDR10+ -> Dolby Vision (dvbridge.hdr10plussources): each HDR10+ picture
+  // gets Profile 8.1 metadata made from its HDR10+ (DVHDR10PlusToDovi.h).
+  enum class HDR10PlusToDV
+  {
+    Off,        // not asked for, or not possible here
+    Untried,    // no HDR10+ picture yet
+    Converting, // the title plays as Dolby Vision
+    Plain,      // its first HDR10+ picture could not be represented: plain HDR10
+  };
+  HDR10PlusToDV m_dvHDR10Plus{HDR10PlusToDV::Off};
+  std::vector<uint64_t> m_dvHDR10PlusPrevious; // the previous picture's AVDynamicHDRPlus
+  size_t m_dvHDR10PlusPreviousSize{0};
+  std::vector<uint64_t> m_dvHDR10PlusDovi;     // the conversion's output (8-aligned)
+  CDVMetadataBuffer m_dvHDR10PlusLast;         // the last picture's metadata
+  bool m_dvHDR10PlusReported{false};
+  void ConvertHDR10Plus(VideoPicture* picture, const AVFrameSideData* hdr10plus);
+#endif
   void Dispose();
   CDVDVideoCodec::VCReturn HandleHwFatal();
   static enum AVPixelFormat GetFormat(struct AVCodecContext * avctx, const AVPixelFormat * fmt);

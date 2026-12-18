@@ -29,6 +29,9 @@
 
 #include <mutex>
 #include <utility>
+#ifdef HAVE_DVBRIDGE
+#include "Video/DVPlaybackPolicy.h"
+#endif
 
 //------------------------------------------------------------------------------
 // Video
@@ -68,6 +71,16 @@ std::unique_ptr<CDVDVideoCodec> CDVDFactoryCodec::CreateVideoCodec(CDVDStreamInf
     return nullptr;
   }
 
+  // DVBridge carries metadata and paired hardware surfaces through the VAAPI adapter.
+#ifdef HAVE_DVBRIDGE
+  if (DVBRIDGE::WantsNativeOutput(hint))
+  {
+    pCodec = std::make_unique<CDVDVideoCodecFFmpeg>(processInfo);
+    if (pCodec->Open(hint, options))
+      return pCodec;
+    CLog::Log(LOGWARNING, "Dolby Vision: the native decoder could not open; trying the others");
+  }
+#endif
   // platform specific video decoders
   if (!(hint.codecOptions & CODEC_FORCE_SOFTWARE))
   {
@@ -287,4 +300,3 @@ std::unique_ptr<CDVDOverlayCodec> CDVDFactoryCodec::CreateOverlayCodec(CDVDStrea
 
   return nullptr;
 }
-

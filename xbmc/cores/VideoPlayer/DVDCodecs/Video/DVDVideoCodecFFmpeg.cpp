@@ -31,6 +31,43 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#ifdef HAVE_DVBRIDGE
+#include "DVPlaybackPolicy.h"
+#include "DVOutputSettings.h"
+#include "DVHDR10PlusToDovi.h"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+extern "C"
+{
+#include "dvbridge_fel.h"
+#include <libavutil/dovi_meta.h>
+#include <libavutil/hwcontext.h>
+}
+
+namespace
+{
+// yblod-engine's dv_metadata_no_residual() (dv_nlq_metadata.h): the RPU adds no
+// residual (disable_residual_flag, or the MEL values of Dolby's Profile 7 Annex II
+// on all three channels), so the engine never reads the enhancement layer.
+bool DVNoResidual(const AVDOVIRpuDataHeader* h, const AVDOVIDataMapping* m)
+{
+  if (h->disable_residual_flag == 1)
+    return true;
+  if (h->disable_residual_flag || h->coef_data_type || h->coef_log2_denom > 32 ||
+      h->bl_bit_depth != 10 || h->el_bit_depth != 10 || h->vdr_bit_depth != 12 ||
+      m->nlq_method_idc != AV_DOVI_NLQ_LINEAR_DZ)
+    return false;
+  const uint64_t maximum = UINT64_C(1) << h->coef_log2_denom;
+  for (const auto& n : m->nlq)
+    if (n.nlq_offset || n.vdr_in_max != maximum || n.linear_deadzone_slope ||
+        n.linear_deadzone_threshold)
+      return false;
+  return true;
+}
+} // namespace
+#endif
 
 extern "C" {
 #include <libavcodec/defs.h>
@@ -347,6 +384,29 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
 
   m_hints = hints;
   m_options = options;
+#ifdef HAVE_DVBRIDGE
+  m_dvNativeOutput = DVBRIDGE::WantsNativeOutput(hints);
+  m_dvLayerChecked = false;
+  m_dvMel = false;
+  m_dvFelFaults = 0;
+  m_dvFelResyncing = false;
+  m_dvFelBypass = false;
+  m_dvFelWarned = false;
+  m_dvFelUnavailable = false;
+  m_dvHasStreamDisplayMetadata = false;
+  m_dvHasStreamLightMetadata = false;
+  // HDR10+ -> Dolby Vision: an HDR10 stream (no Dolby Vision of its own) whose pictures carry
+  // HDR10+, with the setting on, the Dolby Vision output and the engine's converter. Whether a
+  // picture is shown as Dolby Vision is then decided as for any Dolby Vision picture.
+  m_dvHDR10Plus = DVBRIDGE::playbackHDR10PlusToDV.load() &&
+                          DVBRIDGE::playbackMode.load() == DVBRIDGE::OutputMode::Standard &&
+                          hints.dovi.dv_profile == 0 && DVHDR10PlusToDovi::Available()
+                      ? HDR10PlusToDV::Untried
+                      : HDR10PlusToDV::Off;
+  m_dvHDR10PlusPreviousSize = 0;
+  m_dvHDR10PlusLast.Reset();
+  m_dvHDR10PlusReported = false;
+#endif
 
   const int doviProfile = hints.dovi.dv_profile;
   m_exportDoviRpu =
@@ -438,6 +498,26 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
     }
   }
 
+  if (hints.hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION)
+  {
+    size_t configSize = 0;
+    AVDOVIDecoderConfigurationRecord* config = av_dovi_alloc(&configSize);
+    if (!config)
+    {
+      avcodec_free_context(&m_pCodecContext);
+      return false;
+    }
+    *config = hints.dovi;
+    if (!av_packet_side_data_add(&m_pCodecContext->coded_side_data,
+                                 &m_pCodecContext->nb_coded_side_data, AV_PKT_DATA_DOVI_CONF,
+                                 config, configSize, 0))
+    {
+      av_free(config);
+      avcodec_free_context(&m_pCodecContext);
+      return false;
+    }
+  }
+
   // advanced setting override for skip loop filter (see avcodec.h for valid options)
   //! @todo allow per video setting?
   int iSkipLoopFilter = CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_iSkipLoopFilter;
@@ -490,11 +570,49 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
 
   m_dropCtrl.Reset(true);
   m_eof = false;
+#ifdef HAVE_DVBRIDGE
+  if (NeedsDVEnhancement())
+  {
+    AVCodecParameters* parameters = avcodec_parameters_alloc();
+    int result = parameters ? avcodec_parameters_from_context(parameters, m_pCodecContext)
+                            : AVERROR(ENOMEM);
+    if (result >= 0 && hints.doviELConfig)
+    {
+      AVPacketSideData* side = av_packet_side_data_new(&parameters->coded_side_data,
+          &parameters->nb_coded_side_data, AV_PKT_DATA_HEVC_CONF, hints.doviELConfig.GetSize(), 0);
+      if (side)
+        std::memcpy(side->data, hints.doviELConfig.GetData(), hints.doviELConfig.GetSize());
+      else
+        result = AVERROR(ENOMEM);
+    }
+    if (result >= 0)
+      m_dvFel = {dvbridge_fel_create(parameters, AVRational{1, AV_TIME_BASE}), dvbridge_fel_destroy};
+    avcodec_parameters_free(&parameters);
+    // The base layer and its metadata still play, as a MEL's do.
+    if (!m_dvFel)
+    {
+      CLog::Log(LOGWARNING, "Dolby Vision FEL: the enhancement-layer decoder could not be created; "
+                            "showing the base layer and metadata");
+      m_dvFelUnavailable = true;
+    }
+  }
+#endif
   return true;
 }
 
 void CDVDVideoCodecFFmpeg::Dispose()
 {
+#ifdef HAVE_DVBRIDGE
+  m_dvPending.clear();
+  m_dvFel.reset();
+  m_dvFelFaults = 0;
+  m_dvFelResyncing = false;
+  m_dvFelBypass = false;
+  m_dvFelUnavailable = false;
+  m_dvNativeOutput = false;
+  m_dvLayerChecked = false;
+  m_dvMel = false;
+#endif
   av_frame_free(&m_pFrame);
   av_frame_free(&m_pDecodedFrame);
   av_frame_free(&m_pFilterFrame);
@@ -649,6 +767,11 @@ bool CDVDVideoCodecFFmpeg::AddData(const DemuxPacket &packet)
   }
 
   int ret = avcodec_send_packet(m_pCodecContext, avpkt);
+#ifdef HAVE_DVBRIDGE
+  // Submit once, only after BL accepted the packet (Kodi retries EAGAIN).
+  if (ret == 0 && m_dvFel && !m_dvFelBypass && !dvbridge_fel_submit(m_dvFel.get(), avpkt))
+    DVFelFault(dvbridge_fel_error(m_dvFel.get()));
+#endif
 
   //! @todo: properly handle avpkt side_data. this works around our improper use of the side_data
   // as we pass pointers to ffmpeg allocated memory for the side_data. we should really be allocating
@@ -685,7 +808,188 @@ bool CDVDVideoCodecFFmpeg::AddData(const DemuxPacket &packet)
   return true;
 }
 
+#ifdef HAVE_DVBRIDGE
+void CDVDVideoCodecFFmpeg::DVFelFault(const char* reason)
+{
+  ++m_dvFelFaults;
+  if (!m_dvFelWarned)
+  {
+    m_dvFelWarned = true;
+    CLog::Log(LOGWARNING,
+              "Dolby Vision FEL: the enhancement layer lost its pairing ({}); showing the base "
+              "layer and metadata until the next common key frame (logged once per title)",
+              reason);
+  }
+  else
+    CLog::Log(LOGDEBUG, "Dolby Vision FEL: pairing fault {} since the last seek: {}",
+              m_dvFelFaults, reason);
+  dvbridge_fel_reset(m_dvFel.get());
+  m_dvFelResyncing = true;
+  if (m_dvFelFaults > DV_FEL_RESYNCS && !m_dvFelBypass)
+  {
+    m_dvFelBypass = true;
+    CLog::Log(LOGWARNING,
+              "Dolby Vision FEL: {} pairing faults since the last seek; the enhancement layer is "
+              "not decoded until the next seek",
+              m_dvFelFaults);
+  }
+}
+
+CDVDVideoCodec::VCReturn CDVDVideoCodecFFmpeg::DVEmitUnpaired(VideoPicture* picture)
+{
+  m_dvPending.front()->doviElSkipped = true;
+  picture->CopyRef(*m_dvPending.front());
+  DVPopPending();
+  return VC_PICTURE;
+}
+
+std::shared_ptr<VideoPicture> CDVDVideoCodecFFmpeg::DVTakePicture()
+{
+  if (m_dvSpare.empty())
+  {
+    auto picture = std::make_shared<VideoPicture>();
+    picture->Reset();
+    return picture;
+  }
+  auto picture = std::move(m_dvSpare.back());
+  m_dvSpare.pop_back();
+  return picture;
+}
+
+void CDVDVideoCodecFFmpeg::DVRecycle(std::shared_ptr<VideoPicture> picture)
+{
+  // Releases its surface and enhancement picture, as destroying it would.
+  picture->Reset();
+  if (m_dvSpare.size() < 4)
+    m_dvSpare.push_back(std::move(picture));
+}
+
+void CDVDVideoCodecFFmpeg::DVPopPending()
+{
+  auto picture = std::move(m_dvPending.front());
+  m_dvPending.pop_front();
+  DVRecycle(std::move(picture));
+}
+#endif
+
 CDVDVideoCodec::VCReturn CDVDVideoCodecFFmpeg::GetPicture(VideoPicture* pVideoPicture)
+{
+#ifdef HAVE_DVBRIDGE
+  if (m_dvFel && !m_dvFelBypass && dvbridge_fel_failed(m_dvFel.get()))
+    DVFelFault(dvbridge_fel_error(m_dvFel.get()));
+  if (m_dvFel && !m_dvFelBypass)
+  {
+    auto emit = [&]() -> VCReturn
+    {
+      if (m_dvPending.empty())
+        return VC_NONE;
+      if (m_dvFelBypass)
+        return DVEmitUnpaired(pVideoPicture);
+      auto& base = m_dvPending.front();
+      if (base->doviSourcePts == AV_NOPTS_VALUE)
+      {
+        DVFelFault("a base picture has no time");
+        return DVEmitUnpaired(pVideoPicture);
+      }
+      AVFrame* enhancement = nullptr;
+      int result = dvbridge_fel_take(m_dvFel.get(), base->doviSourcePts,
+                                     &enhancement);
+      if (result == 2)
+      {
+        // Before the first common key frame: Kodi's preroll after a seek, but shown while the
+        // pairing restarts after a fault.
+        if (m_dvFelResyncing)
+          return DVEmitUnpaired(pVideoPicture);
+        DVPopPending();
+        return VC_BUFFER;
+      }
+      if (result < 0)
+      {
+        if (dvbridge_fel_exhausted(m_dvFel.get()))
+        {
+          CLog::Log(LOGWARNING, "DV FEL: enhancement EOF with {} unpaired base pictures; "
+                               "ending video without substituting enhancement frames",
+                    m_dvPending.size());
+          m_dvPending.clear();
+          return VC_EOF;
+        }
+        DVFelFault(dvbridge_fel_failed(m_dvFel.get()) ? dvbridge_fel_error(m_dvFel.get())
+                                                     : "an enhancement picture is missing");
+        return DVEmitUnpaired(pVideoPicture);
+      }
+      if (!result)
+        return VC_NONE;
+      if (m_dvFelResyncing)
+      {
+        m_dvFelResyncing = false;
+        CLog::Log(LOGDEBUG, "Dolby Vision FEL: the enhancement layer is paired again");
+      }
+      base->doviEnhancement = {enhancement, [](AVFrame* f) { av_frame_free(&f); }};
+      pVideoPicture->CopyRef(*base);
+      DVPopPending();
+      return VC_PICTURE;
+    };
+    VCReturn paired = emit();
+    if (paired != VC_NONE)
+      return paired;
+    if (m_dvPending.size() >= 16)
+    {
+      DVFelFault("16 base pictures wait for their enhancement pictures");
+      return DVEmitUnpaired(pVideoPicture);
+    }
+    auto base = DVTakePicture();
+    VCReturn result = GetBasePicture(base.get());
+    if (m_dvMel)
+    {
+      // Decided on this picture: stop decoding and feeding the EL.
+      CLog::Log(LOGINFO, "Dolby Vision MEL: the enhancement layer adds nothing; not decoding it");
+      m_dvFel.reset();
+      if (result == VC_PICTURE)
+        m_dvPending.push_back(std::move(base));
+      for (auto& picture : m_dvPending)
+        picture->doviElSkipped = true;
+      if (m_dvPending.empty())
+        return result;
+      pVideoPicture->CopyRef(*m_dvPending.front());
+      DVPopPending();
+      return VC_PICTURE;
+    }
+    if (result == VC_PICTURE)
+      m_dvPending.push_back(std::move(base));
+    else
+      DVRecycle(std::move(base));
+    if (m_pCodecContext->hw_frames_ctx)
+    {
+      auto* frames = reinterpret_cast<AVHWFramesContext*>(m_pCodecContext->hw_frames_ctx->data);
+      if (!dvbridge_fel_device(m_dvFel.get(), frames->device_ref))
+        DVFelFault(dvbridge_fel_error(m_dvFel.get()));
+    }
+    // While the pairing restarts there is nothing to drain: its pictures are shown unpaired.
+    if ((result == VC_EOF || (m_codecControlFlags & DVD_CODEC_CTRL_DRAIN)) && !m_dvFelResyncing &&
+        !dvbridge_fel_drain(m_dvFel.get()))
+      DVFelFault(dvbridge_fel_error(m_dvFel.get()));
+    paired = emit();
+    if (paired != VC_NONE)
+      return paired;
+    // The base layer ended: nothing is left to pair the rest with.
+    if (result == VC_EOF && !m_dvPending.empty())
+      return DVEmitUnpaired(pVideoPicture);
+    return result == VC_PICTURE ? VC_BUFFER : result;
+  }
+  // Pictures that waited for an EL partner before the stream turned out a MEL, or before the
+  // pairing was given up.
+  if (!m_dvPending.empty())
+    return DVEmitUnpaired(pVideoPicture);
+  VCReturn result = GetBasePicture(pVideoPicture);
+  if (result == VC_PICTURE && (m_dvMel || m_dvFelBypass || m_dvFelUnavailable))
+    pVideoPicture->doviElSkipped = true;
+  return result;
+#else
+  return GetBasePicture(pVideoPicture);
+#endif
+}
+
+CDVDVideoCodec::VCReturn CDVDVideoCodecFFmpeg::GetBasePicture(VideoPicture* pVideoPicture)
 {
   if (!m_startedInput)
   {
@@ -986,8 +1290,82 @@ bool CDVDVideoCodecFFmpeg::SetPictureParams(VideoPicture* pVideoPicture)
   return true;
 }
 
+#ifdef HAVE_DVBRIDGE
+void CDVDVideoCodecFFmpeg::ConvertHDR10Plus(VideoPicture* picture,
+                                           const AVFrameSideData* hdr10plus)
+{
+  const auto convert = DVHDR10PlusToDovi::Function();
+  if (!convert || !hdr10plus->data || !hdr10plus->size)
+    return;
+  // The stream's static HDR10 metadata (L6, and the source range), as the picture has it.
+  dvvk_hdr10_static hdr10{};
+  if (picture->hasDisplayMetadata && picture->displayMetadata.has_luminance)
+  {
+    hdr10.max_luminance = static_cast<float>(av_q2d(picture->displayMetadata.max_luminance));
+    hdr10.min_luminance = static_cast<float>(av_q2d(picture->displayMetadata.min_luminance));
+  }
+  if (picture->hasLightMetadata)
+  {
+    hdr10.max_cll = static_cast<uint16_t>(std::min(picture->lightMetadata.MaxCLL, 65535u));
+    hdr10.max_fall = static_cast<uint16_t>(std::min(picture->lightMetadata.MaxFALL, 65535u));
+  }
+  if (m_dvHDR10PlusDovi.empty())
+    m_dvHDR10PlusDovi.resize(DVVK_HDR10PLUS_DOVI_BYTES / sizeof(uint64_t));
+  size_t size = 0;
+  dvvk_hdr10plus_dovi_info info{};
+  const int result = convert(hdr10plus->data, hdr10plus->size, &hdr10,
+                             m_dvHDR10PlusPreviousSize ? m_dvHDR10PlusPrevious.data() : nullptr,
+                             m_dvHDR10PlusDovi.data(), DVVK_HDR10PLUS_DOVI_BYTES, &size, &info);
+  // The next picture's scene comparison is against this one.
+  m_dvHDR10PlusPrevious.resize((hdr10plus->size + sizeof(uint64_t) - 1) / sizeof(uint64_t));
+  std::memcpy(m_dvHDR10PlusPrevious.data(), hdr10plus->data, hdr10plus->size);
+  m_dvHDR10PlusPreviousSize = hdr10plus->size;
+  if (result == 0 && picture->doviMetadata.Assign(
+                         reinterpret_cast<const uint8_t*>(m_dvHDR10PlusDovi.data()), size))
+  {
+    if (m_dvHDR10Plus == HDR10PlusToDV::Untried)
+      CLog::Log(LOGINFO, "HDR10+ to Dolby Vision: the title plays as Dolby Vision Profile 8.1 "
+                "(L1 {}/{}/{}, source {}..{} PQ{}{})", info.l1_min, info.l1_max, info.l1_avg,
+                info.source_min_pq, info.source_max_pq,
+                info.estimated_fields ? ", L1 partly estimated" : "",
+                info.untranslated_curve || info.untranslated_saturation
+                    ? ", the HDR10+ curve/saturation are not translated" : "");
+    m_dvHDR10Plus = HDR10PlusToDV::Converting;
+    m_dvHDR10PlusLast = picture->doviMetadata;
+    return;
+  }
+  if (m_dvHDR10Plus == HDR10PlusToDV::Untried)
+  {
+    // Not representable (several windows) or malformed: plain HDR10 for the title.
+    m_dvHDR10Plus = HDR10PlusToDV::Plain;
+    picture->doviMetadata.Reset();
+    CLog::Log(LOGWARNING, "HDR10+ to Dolby Vision: not possible for this title ({}); it plays as HDR10",
+              result == -2 ? "not representable" : "invalid HDR10+");
+    return;
+  }
+  // Already shown as Dolby Vision: switching outputs mid-title would blank the screen, so this
+  // picture keeps the previous picture's metadata.
+  picture->doviMetadata = m_dvHDR10PlusLast;
+  if (!m_dvHDR10PlusReported)
+  {
+    m_dvHDR10PlusReported = true;
+    CLog::Log(LOGWARNING, "HDR10+ to Dolby Vision: a picture could not be converted ({}); it keeps "
+              "the previous picture's metadata (logged once)", result);
+  }
+}
+#endif
+
 void CDVDVideoCodecFFmpeg::Reset()
 {
+#ifdef HAVE_DVBRIDGE
+  m_dvPending.clear();
+  dvbridge_fel_reset(m_dvFel.get());
+  m_dvFelFaults = 0;
+  m_dvFelResyncing = false;
+  m_dvFelBypass = false;
+  // After a seek the next HDR10+ picture starts a scene.
+  m_dvHDR10PlusPreviousSize = 0;
+#endif
   m_started = false;
   m_startedInput = false;
   m_interlaced = false;
@@ -1202,7 +1580,23 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
   {
     pVideoPicture->displayMetadata = *(AVMasteringDisplayMetadata *)sd->data;
     pVideoPicture->hasDisplayMetadata = true;
+#ifdef HAVE_DVBRIDGE
+    m_dvStreamDisplayMetadata = pVideoPicture->displayMetadata;
+    m_dvHasStreamDisplayMetadata = true;
+#endif
   }
+#ifdef HAVE_DVBRIDGE
+  // HDR10 static metadata describes the whole stream, but encoders may carry
+  // its SEI only on the first IRAP. Without it a later frame compares as a
+  // format change, the renderer is rebuilt and native DV output is restarted
+  // (two full HDMI modesets mid-playback). Keep the last in-band values for
+  // the rest of this DV stream; a new SEI still replaces them.
+  else if (m_dvNativeOutput && m_dvHasStreamDisplayMetadata)
+  {
+    pVideoPicture->displayMetadata = m_dvStreamDisplayMetadata;
+    pVideoPicture->hasDisplayMetadata = true;
+  }
+#endif
   else if (m_hints.masteringMetadata)
   {
     pVideoPicture->displayMetadata = *m_hints.masteringMetadata.get();
@@ -1213,7 +1607,18 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
   {
     pVideoPicture->lightMetadata = *(AVContentLightMetadata *)sd->data;
     pVideoPicture->hasLightMetadata = true;
+#ifdef HAVE_DVBRIDGE
+    m_dvStreamLightMetadata = pVideoPicture->lightMetadata;
+    m_dvHasStreamLightMetadata = true;
+#endif
   }
+#ifdef HAVE_DVBRIDGE
+  else if (m_dvNativeOutput && m_dvHasStreamLightMetadata)
+  {
+    pVideoPicture->lightMetadata = m_dvStreamLightMetadata;
+    pVideoPicture->hasLightMetadata = true;
+  }
+#endif
   else if (m_hints.contentLightMetadata)
   {
     pVideoPicture->lightMetadata = *m_hints.contentLightMetadata.get();
@@ -1245,14 +1650,26 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
           m_hints.dovi.dv_profile, m_hints.dovi.dv_bl_signal_compatibility_id, std::move(rpu)});
   }
 
+  pVideoPicture->doviMetadata.Reset();
+  pVideoPicture->doviSourcePts = m_pFrame->best_effort_timestamp;
   if (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_DOLBYVISION)
   {
     sd = av_frame_get_side_data(m_pFrame, AV_FRAME_DATA_DOVI_METADATA);
     if (sd)
     {
+      if (!pVideoPicture->doviMetadata.Share(sd->buf, sd->data, sd->size))
+        CLog::Log(LOGWARNING, "Unable to retain Dolby Vision picture metadata");
       AVDOVIMetadata* dovi = (AVDOVIMetadata*)sd->data;
       const AVDOVIRpuDataHeader* hdr = av_dovi_get_header(dovi);
       const AVDOVIDataMapping* mapping = av_dovi_get_mapping(dovi);
+#ifdef HAVE_DVBRIDGE
+      if (m_dvFel && !m_dvLayerChecked && hdr && mapping)
+      {
+        m_dvLayerChecked = true;
+        const char* el = std::getenv("DV_MEL_EL");
+        m_dvMel = DVNoResidual(hdr, mapping) && !(el && std::strcmp(el, "decode") == 0);
+      }
+#endif
 
       if (hdr != nullptr && hdr->el_spatial_resampling_filter_flag == 1 &&
           hdr->disable_residual_flag == 0)
@@ -1283,8 +1700,19 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
         pVideoPicture->hdrType = StreamHdrType::HDR_TYPE_HDR10PLUS;
       else
         pVideoPicture->hdrTypeAlt = StreamHdrType::HDR_TYPE_HDR10PLUS;
+#ifdef HAVE_DVBRIDGE
+      if (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS &&
+          m_dvHDR10Plus != HDR10PlusToDV::Off && m_dvHDR10Plus != HDR10PlusToDV::Plain)
+        ConvertHDR10Plus(pVideoPicture, sd);
+#endif
     }
   }
+#ifdef HAVE_DVBRIDGE
+  // A picture of a converted title without HDR10+ of its own keeps the last picture's metadata.
+  if (m_dvHDR10Plus == HDR10PlusToDV::Converting && !pVideoPicture->doviMetadata.Data() &&
+      pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10)
+    pVideoPicture->doviMetadata = m_dvHDR10PlusLast;
+#endif
 
   if (pVideoPicture->iRepeatPicture)
     pVideoPicture->dts = DVD_NOPTS_VALUE;
@@ -1590,4 +2018,3 @@ IHardwareDecoder* CDVDVideoCodecFFmpeg::GetHWAccel()
 {
   return m_pHardware;
 }
-
