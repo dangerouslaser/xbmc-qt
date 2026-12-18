@@ -24,3 +24,6 @@ if(TARGET ${APP_NAME_LC}::OpenGLES)
 endif()
 
 core_add_library(windowing_gbm)
+if(ENABLE_DVBRIDGE)
+  target_link_libraries(${CORE_LIBRARY} PRIVATE dvbridge_core)
+endif()

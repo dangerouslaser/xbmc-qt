@@ -7,6 +7,9 @@
  */
 
 #include "RenderManager.h"
+#ifdef HAVE_DVBRIDGE
+#include "DVPrivateDrain.h"
+#endif
 
 /* to use the same as player */
 #include "../VideoPlayer/DVDClock.h"
@@ -30,6 +33,14 @@
 
 #include <memory>
 #include <mutex>
+#ifdef HAVE_DVBRIDGE
+#include "guilib/GUIComponent.h"
+#include "guilib/GUIWindowManager.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
+#include "windowing/gbm/WinSystemGbmGLESContext.h"
+#include <cstdlib>
+#include <cstring>
+#endif
 
 using namespace std::chrono_literals;
 
@@ -141,6 +152,10 @@ bool CRenderManager::Configure(const VideoPicture& picture, float fps, unsigned 
   {
     std::unique_lock lock(m_statelock);
     m_picture.SetParams(picture);
+    m_nativeDVRate = false;
+#ifdef HAVE_DVBRIDGE
+    m_nativeDVRate = DVBRIDGE::WantsNativeOutput(&picture);
+#endif
     m_fps = fps;
     m_orientation = orientation;
     m_NumberBuffers  = buffers;
@@ -264,6 +279,10 @@ bool CRenderManager::IsConfigured() const
 
 void CRenderManager::ShowVideo(bool enable)
 {
+#ifdef HAVE_DVBRIDGE
+  if (!enable && CDVPrivateDrain::Enabled())
+    CDVPrivateDrain::Get().Cancel();
+#endif
   m_showVideo = enable;
   if (!enable)
     DiscardBuffer();
@@ -304,6 +323,12 @@ void CRenderManager::FrameMove()
       lock.unlock();
       if (!Configure())
         return;
+#ifdef HAVE_DVBRIDGE
+      // Carry the renderer's queued HDR state in the refresh commit, before
+      // presenting a frame at the previous refresh rate. Native DV owns its handoff.
+      if (!m_nativeDVRate)
+        UpdateResolution();
+#endif
       UpdateLatencyTweak();
       firstFrame = true;
       FrameWait(50ms);
@@ -358,6 +383,24 @@ void CRenderManager::FrameMove()
   // to use during the render pass. PrepareOverlays MarkDirty's on libass
   // changes and on PGS/DVB/SPU arrival/disappearance.
   m_overlays.PrepareOverlays(m_presentsource);
+#ifdef HAVE_DVBRIDGE
+  const char* earlyProbe = std::getenv("DV_PRIVATE_EARLY_PROBE");
+  if (earlyProbe && std::strcmp(earlyProbe, "1") == 0)
+  {
+    const bool controls = CServiceBroker::GetGUI()->GetWindowManager().HasVisibleControls();
+    if (m_probeControls && !controls) m_probeFrames = 3;
+    m_probeControls = controls;
+    if (!controls && m_probeFrames)
+    {
+      std::unique_lock lock(m_presentlock);
+      const auto now = std::chrono::steady_clock::now().time_since_epoch();
+      CLog::Log(LOGINFO, "Private source early probe: pts={} steady_ns={} subtitles={} remaining={}",
+          m_Queue[m_presentsource].pts, std::chrono::duration_cast<std::chrono::nanoseconds>(now).count(),
+          m_overlays.HasVisibleOverlay(m_presentsource), m_probeFrames);
+      --m_probeFrames;
+    }
+  }
+#endif
 }
 
 void CRenderManager::PreInit()
@@ -397,6 +440,10 @@ void CRenderManager::PreInit()
 
 void CRenderManager::UnInit()
 {
+#ifdef HAVE_DVBRIDGE
+  if (CDVPrivateDrain::Enabled())
+    CDVPrivateDrain::Get().Cancel();
+#endif
   if (!CServiceBroker::GetAppMessenger()->IsProcessThread())
   {
     m_initEvent.Reset();
@@ -417,6 +464,7 @@ void CRenderManager::UnInit()
 
   m_renderState = STATE_UNCONFIGURED;
   m_picture.Reset();
+  m_nativeDVRate = false;
   m_bRenderGUI = false;
 
   m_initEvent.Set();
@@ -424,6 +472,10 @@ void CRenderManager::UnInit()
 
 bool CRenderManager::Flush(bool wait, bool saveBuffers)
 {
+#ifdef HAVE_DVBRIDGE
+  if (CDVPrivateDrain::Enabled())
+    CDVPrivateDrain::Get().Cancel();
+#endif
   if (!m_pRenderer)
     return true;
 
@@ -609,8 +661,10 @@ RESOLUTION CRenderManager::GetResolution()
     return res;
 
   if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF)
+  {
     res = CResolutionUtils::ChooseBestResolution(m_fps, m_picture.iWidth, m_picture.iHeight,
-                                                 !m_picture.stereoMode.empty());
+                                                 !m_picture.stereoMode.empty(), m_nativeDVRate);
+  }
 
   return res;
 }
@@ -631,6 +685,11 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
   bool presented = false;
   if (!gui || m_pRenderer->IsGuiLayer())
   {
+#ifdef HAVE_DVBRIDGE
+    if (auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem()))
+      window->SetDVBridgeOverlays(m_renderDebug || m_overlays.HasVisibleOverlay(m_presentsource),
+                                  m_overlays.HasHDROverlay(m_presentsource), m_renderDebug);
+#endif
     SPresent& m = m_Queue[m_presentsource];
 
     if( m.presentmethod == PRESENT_METHOD_BOB )
@@ -817,8 +876,16 @@ void CRenderManager::UpdateResolution()
       if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF && m_fps > 0.0f)
       {
         RESOLUTION res = CResolutionUtils::ChooseBestResolution(
-            m_fps, m_picture.iWidth, m_picture.iHeight, !m_picture.stereoMode.empty());
+            m_fps, m_picture.iWidth, m_picture.iHeight, !m_picture.stereoMode.empty(), m_nativeDVRate);
+#ifdef HAVE_DVBRIDGE
+        DVBRIDGE::ExpectNativeOutput(m_nativeDVRate);
+        DVBRIDGE::ExpectVideoModeset(true);
+#endif
         CServiceBroker::GetWinSystem()->GetGfxContext().SetVideoResolution(res, false);
+#ifdef HAVE_DVBRIDGE
+        DVBRIDGE::ExpectNativeOutput(false);
+        DVBRIDGE::ExpectVideoModeset(false);
+#endif
         UpdateLatencyTweak();
         if (m_pRenderer)
           m_pRenderer->Update();
@@ -829,10 +896,14 @@ void CRenderManager::UpdateResolution()
   }
 }
 
-void CRenderManager::TriggerUpdateResolution(float fps, int width, int height, std::string &stereomode)
+void CRenderManager::TriggerUpdateResolution(float fps, int width, int height, std::string &stereomode,
+                                             bool nativeDV)
 {
   if (width)
   {
+    // Carry the stream's intent until the first decoded picture replaces it.
+    // Otherwise startup briefly reverts DV 25 Hz to vanilla 50 Hz, then back.
+    m_nativeDVRate = nativeDV;
     m_fps = fps;
     m_picture.iWidth = width;
     m_picture.iHeight = height;
@@ -852,6 +923,8 @@ void CRenderManager::ToggleDebug()
   m_renderDebug = isEnabled;
   m_debugTimer.SetExpired();
   m_renderDebugVideo = false;
+  if (CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage())
+    CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
 }
 
 void CRenderManager::ToggleDebugVideo()
@@ -865,6 +938,8 @@ void CRenderManager::ToggleDebugVideo()
   m_renderDebug = isEnabled;
   m_debugTimer.SetExpired();
   m_renderDebugVideo = true;
+  if (CServiceBroker::GetWinSystem()->UsesNativeGuiCoverage())
+    CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
 }
 
 void CRenderManager::SetSubtitleVerticalPosition(int value, bool save)
@@ -934,6 +1009,15 @@ bool CRenderManager::AddVideoPicture(const VideoPicture& picture, volatile std::
   m.presentfield = displayField;
   m.presentmethod = presentmethod;
   m.pts = picture.pts;
+#ifdef HAVE_DVBRIDGE
+  if (CDVPrivateDrain::Enabled())
+  {
+    if (m_nativeDVRate && picture.videoBuffer && picture.pts != DVD_NOPTS_VALUE)
+      CDVPrivateDrain::Get().Queue(picture.videoBuffer, static_cast<int64_t>(picture.pts));
+    else
+      CDVPrivateDrain::Get().Cancel();
+  }
+#endif
   m_queued.push_back(m_free.front());
   m_free.pop_front();
   m_playerPort->UpdateRenderBuffers(m_queued.size(), m_discard.size(), m_free.size());
@@ -962,6 +1046,22 @@ bool CRenderManager::AddVideoPicture(const VideoPicture& picture, volatile std::
       }
     }
     m_forceNext = false;
+#ifdef HAVE_DVBRIDGE
+    const char* firstCommit = std::getenv("DV_PRIVATE_STARTUP_COMMIT");
+    if (m_nativeDVRate && CDVPrivateDrain::Enabled() && firstCommit &&
+        std::strcmp(firstCommit, "1") == 0)
+    {
+      // Frame selection does not mean the native renderer has finished setup.
+      // Release the presentation lock so rendering and cancellation can proceed.
+      lock.unlock();
+      const auto started = std::chrono::steady_clock::now();
+      const auto result = CDVPrivateDrain::Get().Wait(bStop, 10s);
+      CLog::Log(LOGINFO, "Private source startup commit: pts={} result={} wait_ms={}",
+          picture.pts, static_cast<int>(result),
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - started).count());
+    }
+#endif
   }
 
   return true;
@@ -1138,6 +1238,15 @@ void CRenderManager::PrepareNextRender()
       ++iter;
     }
 
+#ifdef HAVE_DVBRIDGE
+    const char* startupTrace = std::getenv("DV_PRIVATE_FRAME_TIMING");
+    if (m_nativeDVRate && startupTrace && std::strcmp(startupTrace, "1") == 0 &&
+        m_Queue[idx].pts >= 0 && m_Queue[idx].pts < DVD_TIME_BASE)
+      CLog::Log(LOGINFO,
+          "Private source startup selection: front_pts={} selected_pts={} clock={} render_pts={} latency={} paused={} forced={} queued={}",
+          m_Queue[m_queued.front()].pts, m_Queue[idx].pts, frameOnScreen, renderPts,
+          m_displayLatency, isPaused, m_forceNext, m_queued.size());
+#endif
     // skip late frames
     while (m_queued.front() != idx)
     {
@@ -1145,6 +1254,14 @@ void CRenderManager::PrepareNextRender()
       {
         m_discard.push_back(m_presentsourcePast);
         m_QueueSkip++;
+#ifdef HAVE_DVBRIDGE
+        const char* trace = std::getenv("DV_PRIVATE_TRANSITION_TIMING");
+        if (trace && std::strcmp(trace, "1") == 0 && m_QueueSkip <= 32)
+          CLog::Log(LOGINFO,
+              "Private source queue skip: total={} discarded_pts={} selected_pts={} render_pts={} lateframes={} queued={}",
+              m_QueueSkip, m_Queue[m_presentsourcePast].pts, m_Queue[idx].pts,
+              renderPts, m_lateframes, m_queued.size());
+#endif
       }
       m_presentsourcePast = m_queued.front();
       m_queued.pop_front();

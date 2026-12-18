@@ -10,6 +10,7 @@
 #ifdef HAVE_DVBRIDGE
 #include "DVDCodecs/Video/DVStreamTelemetry.h"
 #include "DVDCodecs/Video/DVPlaybackInfo.h"
+#include "VideoRenderers/DVPrivateDrain.h"
 #include "utils/DVBridgeDiagnosticState.h"
 #include "utils/StringUtils.h"
 #endif
@@ -31,6 +32,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -268,6 +270,13 @@ void CVideoPlayerVideo::CloseStream(bool bWaitForBuffers)
   {
     SendMessage(std::make_shared<CDVDMsg>(CDVDMsg::VIDEO_DRAIN), 0);
     m_messageQueue.WaitUntilEmpty();
+#ifdef HAVE_DVBRIDGE
+    if (CDVPrivateDrain::Enabled())
+    {
+      const auto result = CDVPrivateDrain::Get().Wait(m_bAbortOutput, 1000ms);
+      CLog::Log(LOGINFO, "Private EOF presentation drain: result={}", static_cast<int>(result));
+    }
+#endif
   }
 
   m_messageQueue.Abort();
@@ -391,6 +400,17 @@ void CVideoPlayerVideo::Process()
     }
     else if (ret == MSGQ_TIMEOUT)
     {
+#ifdef HAVE_DVBRIDGE
+      const char* startupResync = std::getenv("DV_PRIVATE_STARTUP_RESYNC");
+      if (m_syncState == IDVDStreamPlayer::SYNC_WAITSYNC && startupResync &&
+          std::strcmp(startupResync, "1") == 0 && CDVPrivateDrain::Enabled() &&
+          CDVPrivateDrain::Get().Wait(m_bAbortOutput, 0ms) == CDVPrivateDrain::Result::Complete)
+      {
+        // A committed first frame is ready for sync. Filling the remaining
+        // renderer slots here can block delivery of GENERAL_RESYNC.
+        continue;
+      }
+#endif
       if (m_outputSate == OUTPUT_AGAIN &&
           m_picture.videoBuffer)
       {
@@ -675,6 +695,19 @@ void CVideoPlayerVideo::UpdatePlayerInfo()
 bool CVideoPlayerVideo::ProcessDecoderOutput(double &frametime, double &pts)
 {
   CDVDVideoCodec::VCReturn decoderState = m_pVideoCodec->GetPicture(&m_picture);
+#ifdef HAVE_DVBRIDGE
+  static const bool endpointTrace = [] {
+    const char* trace = std::getenv("DV_PRIVATE_ENDPOINT_TRACE");
+    return trace && trace[0] == '1' && trace[1] == '\0';
+  }();
+  if (endpointTrace)
+  {
+    if (decoderState == CDVDVideoCodec::VC_PICTURE)
+      CLog::Log(LOGINFO, "Private endpoint decoded: pts={}", m_picture.pts);
+    else if (decoderState == CDVDVideoCodec::VC_EOF)
+      CLog::Log(LOGINFO, "Private endpoint decoder EOF");
+  }
+#endif
 
   if (decoderState == CDVDVideoCodec::VC_BUFFER)
   {
@@ -857,6 +890,26 @@ bool CVideoPlayerVideo::ProcessDecoderOutput(double &frametime, double &pts)
       msg.cachetime = DVD_MSEC_TO_TIME(50); //! @todo implement
       msg.cachetotal = DVD_MSEC_TO_TIME(100); //! @todo implement
       msg.timestamp = hasTimestamp ? (pts + m_renderManager.GetDelay() * 1000) : DVD_NOPTS_VALUE;
+#ifdef HAVE_DVBRIDGE
+      const char* startupLatency = std::getenv("DV_PRIVATE_STARTUP_LATENCY");
+      if (startupLatency && std::strcmp(startupLatency, "1") == 0 &&
+          CDVPrivateDrain::Enabled() && msg.timestamp != DVD_NOPTS_VALUE && frametime > 0 &&
+          CDVPrivateDrain::Get().Wait(m_bAbortOutput, 0ms) == CDVPrivateDrain::Result::Complete)
+      {
+        int lateframes, queued, discarded;
+        double presented;
+        if (m_renderManager.GetStats(lateframes, presented, queued, discarded) &&
+            presented != DVD_NOPTS_VALUE)
+        {
+          // Allow one scheduling interval after the first committed frame's
+          // latency-adjusted presentation time before releasing the clock.
+          msg.cachetotal = std::max(msg.cachetotal, msg.timestamp - presented + frametime);
+          CLog::Log(LOGINFO,
+              "Private source startup latency: timestamp={} presented={} frame_us={} cachetotal={}",
+              msg.timestamp, presented, frametime, msg.cachetotal);
+        }
+      }
+#endif
       m_messageParent.Put(std::make_shared<CDVDMsgType<SStartMsg>>(CDVDMsg::PLAYER_STARTED, msg));
     }
 

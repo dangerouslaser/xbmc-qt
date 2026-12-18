@@ -9,11 +9,20 @@
 #pragma once
 
 #include "WinSystemGbmEGLContext.h"
-#include "rendering/gles/GuiCompositeGLES.h"
+#include "cores/VideoPlayer/VideoRenderers/FrameBufferObject.h"
 #include "rendering/gles/RenderSystemGLES.h"
 #include "utils/EGLUtils.h"
 
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <memory>
+#include <optional>
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/VideoRenderers/DVBridgeGLES.h"
+#include "drm/DVBridgeState.h"
+#endif
+
+class CGuiCompositeShaderGLES;
 
 class CVaapiProxy;
 
@@ -46,17 +55,132 @@ public:
   bool BeginGuiComposite(bool guiWillRender) override;
   void EndGuiComposite() override;
   void CompositeGui() override;
-  bool IsHdrComposite() const override { return m_guiComposite.IsActive(); }
+  bool IsHdrComposite() const override { return m_guiCompositing; }
+  bool UsesNativeGuiCoverage() const override { return m_nativeGuiCoverage; }
+  bool CanReuseGuiComposite() const override;
+  float GetFrameLatencyAdjustment() override;
+  void SetViewPort(const CRect& viewPort) override;
+  void SetScissors(const CRect& rect) override;
+#ifdef HAVE_DVBRIDGE
+  static bool DVBridgeRequested(const VideoPicture* picture);
+  bool BeginDVBridge();
+  /* HDR10 through the tunnel (OutputMode HDR10): the Vulkan engine's HDR10
+   * output and DVBRIDGE_TUNNEL_FORMAT hdr10 (linux-9928), on an HDR10 display.
+   * Not on the converter routes (no such property there). */
+  bool SupportsTunnelHDR10();
+  /* Dolby Vision -> HDR10+ (OutputMode HDR10Plus): the HDR10 tunnel output
+   * plus linux-9932's HDR10PLUS_METADATA on this connector, an HDR10+ VSVDB in
+   * the TV's EDID and the engine's HDR10+ output. */
+  bool SupportsTunnelHDR10Plus();
+  bool TunnelHDR10Selected();  void SetDVBridgeOverlays(bool visible, bool hdr, bool debug)
+  {
+    m_dvOverlays = visible;
+    m_dvHDROverlays = hdr;
+    m_dvDebugOverlay = debug;
+  }
+  bool RenderDVBridge(const CDVBridgeGLES::Layer& layer, const AVFrame* enhancement,
+                       const CDVMetadataBuffer& metadata,
+                       dvbridge_geometry geometry);
+  bool EndDVBridge();
+  // Renderer teardown: when a refresh-rate restore is about to follow, the DV signal is
+  // restored in that mode change instead of in a separate one.
+  bool EndDVBridgeAtStop();
+  bool SetVideoOutput(const VideoPicture* picture) override;
+  bool DestroyWindowSystem() override;
+#endif
 
 protected:
   void SetVSyncImpl(bool enable) override {}
   void PresentRenderImpl(bool rendered) override {};
   bool CreateContext() override;
+#ifdef HAVE_DVBRIDGE
+  int VideoOutputBitDepth(const VideoPicture* picture) const override;
+  bool CompleteModeset() override;
+#endif
 
 private:
-  CGuiCompositeGLES m_guiComposite;
+  void ScaleGuiRaster(bool viewport);
+  // The GUI framebuffer's texture on a GBM buffer, for the Vulkan engine to
+  // read in place: no per-frame copy.
+  bool ShareGuiFbo(int width, int height);
+  void CleanupGuiFbo();
+  struct gbm_bo* m_guiBo{nullptr};
+  EGLImageKHR m_guiImage{EGL_NO_IMAGE_KHR};
+  int m_guiBoFd{-1};
+  uint32_t m_guiBoStride{0};
+  uint32_t m_guiBoOffset{0};
+  uint64_t m_guiBoModifier{0};
+  bool m_guiShareFailed{false}; // not again: the engine copies the texture
+  bool m_guiCompositing{false};
+  CFrameBufferObject m_guiFbo;
+  CFrameBufferObject m_guiHalfFbo;
+  bool m_guiHalf{false};
+  bool m_guiHalfBound{false};
+  bool m_guiRasterReady{true};
+  uint64_t m_guiRevision{0};
+  // Counts every binding of the GUI framebuffer for drawing and every replacement of its
+  // storage (DVPrivateOverlay::writes).
+  uint64_t m_guiWrites{0};
+  unsigned m_guiReusedFrames{0};
+  GLint m_guiSavedViewport[4]{};
+  GLint m_guiSavedScissor[4]{};
+  int m_guiFboWidth{0};
+  int m_guiFboHeight{0};
+  bool m_guiFboAttachDepth{false};
+  // The transfer the compositing was last set for, and the range its shader was built for.
   int m_guiColorTransfer{0};
   bool m_compositeShaderLimited{false};
+  // True when the GUI FBO is empty (no draws this frame); CompositeGui skips composite when true.
+  bool m_guiFboClean{false};
+  // Whether the GUI render pass will run this frame; set by BeginGuiComposite.
+  bool m_guiWillRender{true};
+  bool m_nativeGuiCoverage{false};
+  // The EGL back buffer was cleared since native Dolby Vision output began (EndGuiComposite).
+  bool m_nativeBackBufferCleared{false};
+
+  std::unique_ptr<CGuiCompositeShaderGLES> m_compositeShader;
+#ifdef HAVE_DVBRIDGE
+  std::unique_ptr<CDVBridgeGLES> m_dvBridge;
+  CDVBridgeState m_dvState;
+  // Pictures of this video are queued, not waited for (DV_PRIVATE_NONBLOCK=1): native video
+  // output that is not HDR10+ (a picture's HDR10+ packet takes its statistics from the
+  // picture before it, which a blocking commit keeps one picture apart).
+  bool DVQueueing() const;
+  void TunnelHDR10Presented(bool presented);
+  void TunnelHDR10PlusPresented(bool presented);
+  unsigned m_dvTunnelHDR10PlusFailures{0};
+  bool m_dvTunnelHDR10Warned{false};
+  unsigned m_dvTunnelHDR10Failures{0};
+  DVBRIDGE::DiagnosticFailures m_dvSetupFailures;
+  bool m_dvFrame = false;
+  bool m_dvOverlays = true;
+  bool m_dvHDROverlays = false;
+  bool m_dvDebugOverlay = false;
+  // One HDMI change per transition: a refresh switch for native output leaves its mode set
+  // pending for the bridge's first commit (m_dvModesetDeferred), and a DV stop that a refresh
+  // restore will follow keeps the signal until that mode change (m_dvExitPending). Both give
+  // up at their deadline and fall back to separate commits.
+  bool m_dvModesetDeferred = false;
+  bool BeginDVStartup();
+  bool m_dvStartup = false;
+  XbmcThreads::EndTime<> m_dvModesetDeadline;
+  bool m_dvExitPending = false;
+  bool m_dvRestoreWithModeset = false;
+  // EndDVBridge() could not commit the ordinary display back: nothing owns the tunnel's
+  // output any more, and PresentRender() tries the restore again until it is taken.
+  bool m_dvRestorePending = false;
+  XbmcThreads::EndTime<> m_dvExitDeadline;
+  // Menu output (dvbridge.menumode): while no video is shown, the GUI is packed into the DV
+  // transport with static graphics metadata. Native DV video takes this output over and hands it
+  // back at its end; mode changes are carried by the next menu frame (m_dvMenuModeset).
+  void UpdateDVMenu();
+  bool BeginDVMenu();
+  void PresentDVMenu(bool rendered);
+  bool m_dvMenu = false;
+  bool m_dvMenuModeset = false;
+  bool m_dvMenuFailed = false;
+  bool m_dvVideo = false;
+#endif
 };
 
 } // namespace GBM

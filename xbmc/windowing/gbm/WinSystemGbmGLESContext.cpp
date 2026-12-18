@@ -7,6 +7,9 @@
  */
 
 #include "WinSystemGbmGLESContext.h"
+#include "cores/VideoPlayer/VideoRenderers/DVPrivateOverlay.h"
+#include "cores/VideoPlayer/VideoRenderers/DVEngineSettings.h"
+#include "cores/VideoPlayer/VideoRenderers/DVPrivateVulkan.h"
 
 #include "OptionalsReg.h"
 #include "ServiceBroker.h"
@@ -23,6 +26,7 @@
 #include "cores/VideoPlayer/VideoRenderers/RenderFactory.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
+#include "rendering/gles/GuiCompositeShaderGLES.h"
 #include "rendering/gles/ScreenshotSurfaceGLES.h"
 
 extern "C"
@@ -39,8 +43,39 @@ extern "C"
 #include "windowing/WindowSystemFactory.h"
 
 #include <mutex>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+#ifdef HAVE_DVBRIDGE
+#include "ServiceBroker.h"
+#include "application/ApplicationComponents.h"
+#include "application/ApplicationPlayer.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVStreamTelemetry.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVHDR10PlusToDovi.h"
+#if defined(HAVE_LIBVA)
+#include "cores/VideoPlayer/DVDCodecs/Video/VAAPI.h"
+#endif
+#include "cores/VideoPlayer/DVDStreamInfo.h"
+#include "drm/DRMAtomic.h"
+#include "dialogs/GUIDialogKaiToast.h"
+#include "messaging/ApplicationMessenger.h"
+#include "resources/LocalizeStrings.h"
+#include "resources/ResourcesComponent.h"
+#include "settings/DisplaySettings.h"
+#include "settings/Settings.h"
+#include "settings/SettingsComponent.h"
+#include "windowing/GraphicContext.h"
 
+#include <atomic>
+#include <chrono>
+#endif
+
+#include <drm_fourcc.h>
 #include <gbm.h>
+#include <unistd.h>
 
 using namespace KODI::WINDOWING::GBM;
 
@@ -63,6 +98,10 @@ std::unique_ptr<CWinSystemBase> CWinSystemGbmGLESContext::CreateWinSystem()
 
 bool CWinSystemGbmGLESContext::InitWindowSystem()
 {
+#ifdef HAVE_DVBRIDGE
+  // Settings > Player > Dolby Vision engine switches, before anything reads them.
+  DVEngineSettings::Register();
+#endif
   VIDEOPLAYER::CRendererFactory::ClearRenderer();
   CDVDFactoryCodec::ClearHWAccels();
   CLinuxRendererGLES::Register();
@@ -117,6 +156,33 @@ bool CWinSystemGbmGLESContext::SetFullScreen(bool fullScreen,
                                              RESOLUTION_INFO& res,
                                              bool blankOtherDisplays)
 {
+  bool swap = true;
+#ifdef HAVE_DVBRIDGE
+  // One HDMI change per transition, when the raster size stays the same: a DV stop held for
+  // this refresh restore restores its signal in this mode change, and a refresh switch for a
+  // stream that will use native output leaves the mode to the bridge's first commit. Both
+  // happen in CompleteModeset().
+  const bool sameSize = res.iWidth == m_nWidth && res.iHeight == m_nHeight;
+  // The menu output stays through a refresh change, except one for a video that will not use
+  // native output: that restores the signal in the mode change, as a held stop does.
+  const bool keepMenu = m_dvMenu && sameSize &&
+                        (DVBRIDGE::NativeOutputExpected() || !DVBRIDGE::VideoModesetExpected());
+  if (m_dvMenu && sameSize && !keepMenu)
+    m_dvExitPending = true;
+  m_dvMenuFailed = false;
+  m_dvRestoreWithModeset = m_dvExitPending && sameSize;
+  m_dvExitPending = false;
+  if (!m_dvRestoreWithModeset && !keepMenu)
+  {
+    if (!EndDVBridge())
+      return false;
+    m_dvBridge.reset();
+  }
+  m_dvMenuModeset = keepMenu;
+  m_dvModesetDeferred = !keepMenu && !m_dvRestoreWithModeset && sameSize && res.iWidth == 3840 &&
+                        res.iHeight == 2160 && DVBRIDGE::NativeOutputExpected();
+  swap = !m_dvRestoreWithModeset && !m_dvModesetDeferred && !keepMenu;
+#endif
   if (res.iWidth != m_nWidth || res.iHeight != m_nHeight)
   {
     CLog::Log(LOGDEBUG, "CWinSystemGbmGLESContext::{} - resolution changed, creating a new window",
@@ -124,7 +190,7 @@ bool CWinSystemGbmGLESContext::SetFullScreen(bool fullScreen,
     CreateNewWindow("", fullScreen, res);
   }
 
-  if (!m_eglContext.TrySwapBuffers())
+  if (swap && !m_eglContext.TrySwapBuffers())
   {
     CEGLUtils::Log(LOGERROR, "eglSwapBuffers failed");
     throw std::runtime_error("eglSwapBuffers failed");
@@ -140,6 +206,144 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 {
   if (!m_bRenderCreated)
     return;
+
+#ifdef HAVE_DVBRIDGE
+  // The bridge paths below return before the display reset at the end of this function. A
+  // pending reset is still due once its delay has passed: without it VideoPlayer and ActiveAE
+  // stay in their display-lost state while the bridge keeps presenting the held frame.
+  const auto sendPendingDisplayReset = [this]()
+  {
+    if (m_dispReset && m_dispResetTimer.IsTimePast())
+    {
+      CLog::Log(LOGDEBUG,
+                "CWinSystemGbmGLESContext::PresentRender - Sending display reset to all clients");
+      m_dispReset = false;
+      CWinSystemGbm::OnResetDisplay();
+    }
+  };
+
+  if (m_dvExitPending)
+  {
+    m_dvRestorePending = false;
+    if (!m_dvExitDeadline.IsTimePast())
+    {
+      // Hold the last DV frame until the refresh restore: GUI pixels must never be scanned
+      // out under the DV signal.
+      KODI::TIME::Sleep(10ms);
+      sendPendingDisplayReset();
+      return;
+    }
+    CLog::Log(LOGINFO, "DVBridge: no refresh restore followed the stop, restoring the signal alone");
+    if (EndDVBridge())
+      m_dvBridge.reset();
+    sendPendingDisplayReset();
+    return;
+  }
+
+  if (m_dvMenu)
+  {
+    m_dvRestorePending = false;
+    PresentDVMenu(rendered);
+    sendPendingDisplayReset();
+    return;
+  }
+  if (m_dvRestorePending && m_dvState.Captured())
+  {
+    // The signal is still the tunnel's and no GUI page is shown under it. The restore is
+    // tried again, spaced by the output's retry delay like any rejected commit.
+    auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+    if ((!drm || drm->DVRetryReady()) && EndDVBridge())
+    {
+      m_dvBridge.reset();
+      CLog::Log(LOGINFO, "DVBridge: normal display restored on a later attempt");
+    }
+    else
+      KODI::TIME::Sleep(10ms);
+    sendPendingDisplayReset();
+    return;
+  }
+  if (m_dvState.Captured())
+  {
+    bool presented = false;
+    // EGL's window framebuffer has a bottom-left GL origin, while transport
+    // metadata is indexed from the top-left of the HDMI raster.
+    auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+    bool queued = false;
+    if (m_dvFrame && m_dvBridge && m_dvBridge->Held())
+    {
+      // The picture on screen was asked for again: there is nothing to commit. The refresh
+      // still passes here, as it does inside a blocking commit, so the main loop keeps its pace.
+      if (drm)
+        drm->WaitDVRefresh();
+      presented = drm != nullptr;
+    }
+    else if (m_dvFrame && m_dvBridge && m_dvBridge->GetPrivateScanout())
+    {
+      // The engine's picture: HDR10 when it made one (its signal), else Dolby Vision.
+      DVBRIDGE::TunnelHDR10Signal signal;
+      const bool hdr10 = DVBRIDGE::playbackTunnelHDR10.load() && DVBRIDGE::CurrentTunnelHDR10(signal);
+      if (DVBRIDGE::playbackTunnelHDR10.load() && !hdr10 && !m_dvTunnelHDR10Warned)
+      {
+        m_dvTunnelHDR10Warned = true;
+        CLog::Log(LOGWARNING, "DVBridge: HDR10 asked for, but the engine made a Dolby Vision picture; sent as Dolby Vision");
+      }
+      // Dolby Vision -> HDR10+: the picture's HDR10+ packet in the same commit as the picture.
+      // Turning HDR10+ on or off is a modeset for the kernel.
+      const bool hdr10plus = hdr10 && DVBRIDGE::playbackTunnelHDR10Plus.load();
+      DVBRIDGE::TunnelHDR10PlusPacket packet;
+      if (hdr10plus)
+        packet = DVBRIDGE::CurrentTunnelHDR10Plus();
+      bool toggled = false;
+      presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr) &&
+                  m_dvState.SetHDR10Plus(*drm, hdr10plus ? &packet : nullptr, toggled);
+      const bool packetStaged = presented && m_dvState.HDR10PlusStaged();
+      if (presented && toggled)
+        drm->RequireDVModeset();
+      // DV_PRIVATE_NONBLOCK=1: a picture of a stable scanout is queued instead of waited for,
+      // so the next one is prepared while the GPU finishes this one. It is committed one
+      // refresh after its preparation began (the queued flip's completion is that refresh),
+      // always, so every picture takes the same two refreshes from the render manager's
+      // choice to the screen (GetFrameLatencyAdjustment). A mode or signal change and
+      // HDR10+ output commit blocking as ever, after the queued flip.
+      const bool queue = presented && DVQueueing() && drm->DVScanoutStable() && !packetStaged;
+      if (queue)
+        drm->WaitDVRefresh();
+      presented = presented && FlipDVBridgePage(m_dvState, false, m_dvBridge->GetPrivateScanout(),
+                                                queue ? &queued : nullptr);
+      if (packetStaged)
+        TunnelHDR10PlusPresented(presented);
+      else if (hdr10)
+        TunnelHDR10Presented(presented);
+    }
+    if (m_dvBridge)
+      m_dvBridge->Presented(presented, queued);
+    m_dvFrame = false;
+    if (presented)
+      m_dvModesetDeferred = false;
+    else
+    {
+      // No commit paced this pass (no picture yet, one the engine does not take, a rejected
+      // commit or its retry delay): without a pause the main loop would spin.
+      KODI::TIME::Sleep(10ms);
+    }
+    sendPendingDisplayReset();
+    return;
+  }
+
+  if (m_dvModesetDeferred)
+  {
+    if (!m_dvModesetDeadline.IsTimePast())
+    {
+      // The selected mode waits for the bridge's first commit; a GUI flip would commit it now
+      // and make the TV change mode twice.
+      KODI::TIME::Sleep(10ms);
+      sendPendingDisplayReset();
+      return;
+    }
+    m_dvModesetDeferred = false;
+    CLog::Log(LOGINFO, "DVBridge: native output did not start, committing the refresh change alone");
+  }
+#endif
 
   if (rendered || videoLayer)
   {
@@ -192,46 +396,1346 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
   }
 }
 
+#ifdef HAVE_DVBRIDGE
+bool CWinSystemGbmGLESContext::DVQueueing() const
+{
+  return CDRMAtomic::DVNonblock() && m_dvState.Captured() && m_dvVideo && !m_dvMenu &&
+         !m_dvStartup && !m_dvExitPending &&
+         !(DVBRIDGE::playbackTunnelHDR10Plus.load() && !DVBRIDGE::playbackHDR10PlusFallback.load());
+}
+#endif
+
+float CWinSystemGbmGLESContext::GetFrameLatencyAdjustment()
+{
+#ifdef HAVE_DVBRIDGE
+  // Queued flips put one refresh between a picture's preparation and its commit
+  // (PresentRender): the render manager chooses each picture that much earlier.
+  if (DVQueueing())
+  {
+    const float fps = GetGfxContext().GetFPS();
+    if (fps > 0.0f)
+      return -1000.0f / fps;
+  }
+#endif
+  return CWinSystemGbmEGLContext::GetFrameLatencyAdjustment();
+}
+
 bool CWinSystemGbmGLESContext::SetGuiCompositing(int colorTransfer)
 {
+#ifdef HAVE_DVBRIDGE
+  // Renderer teardown turns compositing off; held DV output still needs it.
+  if ((m_dvMenu || m_dvStartup) && colorTransfer == 0)
+    return m_guiCompositing;
+#endif
   m_guiColorTransfer = colorTransfer;
-  m_compositeShaderLimited = UseLimitedColor();
-  return m_guiComposite.Enable(colorTransfer, m_compositeShaderLimited);
+  m_guiCompositing = (colorTransfer != 0);
+
+  if (m_guiCompositing)
+  {
+    if (!m_compositeShader)
+    {
+      std::string defines;
+      m_compositeShaderLimited = UseLimitedColor()
+#ifdef HAVE_DVBRIDGE
+                                 && !m_dvState.Captured()
+#endif
+          ;
+      if (m_compositeShaderLimited)
+        defines += "#define KODI_LIMITED_RANGE 1\n";
+      m_compositeShader = std::make_unique<CGuiCompositeShaderGLES>(defines);
+      if (!m_compositeShader->CompileAndLink())
+      {
+        CLog::Log(LOGERROR, "CWinSystemGbmGLESContext: failed to compile GUI composite shader");
+        m_compositeShader.reset();
+        m_guiCompositing = false;
+        return false;
+      }
+    }
+
+    if (!m_compositeShader->CreateLUTs(colorTransfer))
+    {
+      CLog::Log(LOGERROR, "CWinSystemGbmGLESContext: failed to create LUTs");
+      m_compositeShader.reset();
+      m_guiCompositing = false;
+      return false;
+    }
+  }
+  else
+  {
+    CleanupGuiFbo();
+    m_guiHalfFbo.Cleanup();
+    m_guiHalf = false;
+    m_guiHalfBound = false;
+    m_guiRasterReady = true;
+    m_nativeGuiCoverage = false;
+    m_guiFboWidth = 0;
+    m_guiFboHeight = 0;
+    m_guiFboAttachDepth = false;
+    m_compositeShader.reset();
+  }
+
+  return m_guiCompositing;
+}
+
+void CWinSystemGbmGLESContext::ScaleGuiRaster(bool viewport)
+{
+  GLint box[4];
+  glGetIntegerv(viewport ? GL_VIEWPORT : GL_SCISSOR_BOX, box);
+  const GLint left = static_cast<GLint>(std::floor(box[0] / 2.0));
+  const GLint bottom = static_cast<GLint>(std::floor(box[1] / 2.0));
+  const GLint right = static_cast<GLint>(std::ceil((box[0] + box[2]) / 2.0));
+  const GLint top = static_cast<GLint>(std::ceil((box[1] + box[3]) / 2.0));
+  if (viewport)
+    glViewport(left, bottom, right - left, top - bottom);
+  else
+    glScissor(left, bottom, right - left, top - bottom);
+}
+
+void CWinSystemGbmGLESContext::SetViewPort(const CRect& viewPort)
+{
+  CRenderSystemGLES::SetViewPort(viewPort);
+  if (m_guiHalfBound)
+  {
+    ScaleGuiRaster(true);
+    ScaleGuiRaster(false);
+  }
+}
+
+void CWinSystemGbmGLESContext::SetScissors(const CRect& rect)
+{
+  CRenderSystemGLES::SetScissors(rect);
+  if (m_guiHalfBound)
+    ScaleGuiRaster(false);
+}
+
+bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height)
+{
+  auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
+  using Target = void (*)(GLenum, void*);
+  auto target = reinterpret_cast<Target>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+  gbm_device* device = GetGBMDevice().Get();
+  if (!create || !target || !device || !m_guiFbo.IsValid())
+    return false;
+  // The driver's layout if it names it in one plane, else linear.
+  const uint32_t layouts[] = {GBM_BO_USE_RENDERING, GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR};
+  for (const uint32_t flags : layouts)
+  {
+    m_guiBo = gbm_bo_create(device, width, height, GBM_FORMAT_ABGR8888, flags);
+    if (m_guiBo && gbm_bo_get_plane_count(m_guiBo) == 1 &&
+        ((flags & GBM_BO_USE_LINEAR) || gbm_bo_get_modifier(m_guiBo) != DRM_FORMAT_MOD_INVALID))
+      break;
+    if (m_guiBo)
+      gbm_bo_destroy(m_guiBo);
+    m_guiBo = nullptr;
+  }
+  if (!m_guiBo)
+    return false;
+  m_guiBoFd = gbm_bo_get_fd(m_guiBo);
+  m_guiBoStride = gbm_bo_get_stride(m_guiBo);
+  m_guiBoOffset = gbm_bo_get_offset(m_guiBo, 0);
+  m_guiBoModifier = gbm_bo_get_modifier(m_guiBo);
+  if (m_guiBoModifier == DRM_FORMAT_MOD_INVALID)
+    m_guiBoModifier = DRM_FORMAT_MOD_LINEAR;
+  if (m_guiBoFd < 0)
+    return false;
+  const EGLint attrs[] = {EGL_WIDTH, width, EGL_HEIGHT, height,
+      EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ABGR8888,
+      EGL_DMA_BUF_PLANE0_FD_EXT, m_guiBoFd,
+      EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(m_guiBoOffset),
+      EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(m_guiBoStride),
+      EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLint>(m_guiBoModifier & 0xffffffff),
+      EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, static_cast<EGLint>(m_guiBoModifier >> 32), EGL_NONE};
+  m_guiImage = create(m_eglContext.GetEGLDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
+  if (m_guiImage == EGL_NO_IMAGE_KHR)
+    return false;
+  // The FBO's texture takes the buffer as its storage (its sampling state stays).
+  GLint texture, framebuffer;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+  glBindTexture(GL_TEXTURE_2D, m_guiFbo.Texture());
+  target(GL_TEXTURE_2D, m_guiImage);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  bool complete = m_guiFbo.BeginRender();
+  if (complete)
+  {
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_guiFbo.Texture(), 0);
+    complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  if (!complete || glGetError() != GL_NO_ERROR)
+    return false;
+  CLog::Log(LOGINFO, "Private native GUI raster shared with the Vulkan engine: {}x{} modifier={:#x}",
+            width, height, m_guiBoModifier);
+  return true;
+}
+
+void CWinSystemGbmGLESContext::CleanupGuiFbo()
+{
+  ++m_guiWrites;
+  // The texture goes first, then its storage.
+  m_guiFbo.Cleanup();
+  if (m_guiImage != EGL_NO_IMAGE_KHR)
+  {
+    auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+    if (destroy)
+      destroy(m_eglContext.GetEGLDisplay(), m_guiImage);
+  }
+  if (m_guiBoFd >= 0)
+    close(m_guiBoFd);
+  if (m_guiBo)
+    gbm_bo_destroy(m_guiBo);
+  m_guiImage = EGL_NO_IMAGE_KHR;
+  m_guiBoFd = -1;
+  m_guiBo = nullptr;
+}
+
+bool CWinSystemGbmGLESContext::CanReuseGuiComposite() const
+{
+#ifdef HAVE_DVBRIDGE
+  const char* enabled = std::getenv("DV_PRIVATE_GUI_CACHE");
+  return enabled && std::strcmp(enabled, "1") == 0 && m_nativeGuiCoverage &&
+         m_dvState.Captured() && !m_dvMenu && !m_dvDebugOverlay && m_guiRasterReady &&
+         m_guiFbo.IsValid() && m_guiFboWidth == m_nWidth && m_guiFboHeight == m_nHeight;
+#else
+  return false;
+#endif
 }
 
 bool CWinSystemGbmGLESContext::BeginGuiComposite(bool guiWillRender)
 {
-  // the range is a compile time define, rebuild the shader when it changes
-  if (m_guiComposite.IsActive() && m_compositeShaderLimited != UseLimitedColor())
+#ifdef HAVE_DVBRIDGE
+  UpdateDVMenu();
+#endif
+  if (!m_guiCompositing)
+    return false;
+
+  bool nativeCoverage = false;
+  bool captured = false;
+#ifdef HAVE_DVBRIDGE
+  // The Vulkan engine composes the GUI over the video (native coverage alpha).
+  captured = m_dvState.Captured();
+  nativeCoverage = captured && !m_dvMenu;
+#endif
+  // the range is a compile time define, rebuild the shader when it changes (Dolby Vision
+  // output does not use the shader)
+  if (!captured && m_compositeShader && m_compositeShaderLimited != UseLimitedColor())
   {
-    m_guiComposite.Disable();
+    m_compositeShader.reset();
     if (!SetGuiCompositing(m_guiColorTransfer))
       return false;
     // a skipped GUI walk would leave the GUI plane with the old range
     if (!guiWillRender)
       CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
   }
+  if (nativeCoverage != m_nativeGuiCoverage)
+    m_guiFboClean = false;
+  m_nativeGuiCoverage = nativeCoverage;
+  m_guiWillRender = guiWillRender;
+  if (guiWillRender || m_dvOverlays)
+    ++m_guiRevision;
 
-  return m_guiComposite.Begin(guiWillRender, m_nWidth, m_nHeight, GetEnabledFrontToBackRendering());
+  int width = m_nWidth;
+  int height = m_nHeight;
+  const char* half = std::getenv("DV_PRIVATE_GUI_HALF");
+  const bool guiHalf = nativeCoverage && width == 3840 && height == 2160 && half &&
+                       std::strcmp(half, "1") == 0;
+  if (guiHalf != m_guiHalf)
+  {
+    m_guiFboClean = false;
+    m_guiRasterReady = false;
+    CLog::Log(LOGINFO, "Private native GUI raster: {}x{}; movie and output {}x{}",
+              guiHalf ? width / 2 : width, guiHalf ? height / 2 : height, width, height);
+  }
+  m_guiHalf = guiHalf;
+
+  // Shared with the Vulkan engine (a 4K GUI only); DV_VULKAN_GUI_COPY=1
+  // keeps the per-frame copy (for comparison).
+  const char* copy = std::getenv("DV_VULKAN_GUI_COPY");
+  const bool share = nativeCoverage && width == 3840 && height == 2160 &&
+                     !(copy && std::strcmp(copy, "1") == 0) && !m_guiShareFailed;
+  // create or recreate FBO if size or attachments changed
+  const bool attachDepth = GetEnabledFrontToBackRendering();
+  if (!m_guiFbo.IsValid() || m_guiFboWidth != width || m_guiFboHeight != height ||
+      m_guiFboAttachDepth != attachDepth || share != (m_guiBo != nullptr))
+  {
+    ++m_guiRevision;
+    CleanupGuiFbo();
+
+    if (!m_guiFbo.Initialize())
+    {
+      CLog::Log(LOGERROR, "CWinSystemGbmGLESContext: failed to initialize GUI FBO");
+      return false;
+    }
+
+    if (!m_guiFbo.CreateAndBindToTexture(GL_TEXTURE_2D, width, height, GL_RGBA))
+    {
+      CLog::Log(LOGERROR, "CWinSystemGbmGLESContext: failed to create GUI FBO texture {}x{}", width,
+                height);
+      CleanupGuiFbo();
+      return false;
+    }
+
+    if (attachDepth && !m_guiFbo.AttachDepthBuffer(width, height))
+    {
+      CLog::Log(LOGERROR,
+                "CWinSystemGbmGLESContext: failed to attach depth buffer to GUI FBO {}x{}", width,
+                height);
+      CleanupGuiFbo();
+      return false;
+    }
+
+    if (share && !ShareGuiFbo(width, height))
+    {
+      // The engine copies the texture instead.
+      CLog::Log(LOGWARNING, "Private native GUI raster: no shared buffer; the Vulkan engine copies it");
+      m_guiShareFailed = true;
+      CleanupGuiFbo();
+      if (!m_guiFbo.Initialize() || !m_guiFbo.CreateAndBindToTexture(GL_TEXTURE_2D, width, height, GL_RGBA) ||
+          (attachDepth && !m_guiFbo.AttachDepthBuffer(width, height)))
+      {
+        CleanupGuiFbo();
+        return false;
+      }
+    }
+
+    m_guiFboWidth = width;
+    m_guiFboHeight = height;
+    m_guiFboAttachDepth = attachDepth;
+    m_guiFboClean = false; // fresh FBO is undefined, force a clear
+    CLog::Log(LOGDEBUG, "CWinSystemGbmGLESContext: created GUI FBO {}x{}", width, height);
+  }
+
+  // When GUI render is being skipped, leave the FBO bind/clear out: nothing
+  // will draw into it this frame. The FBO's prior sRGB GUI content is
+  // implicitly preserved across the skipped frame as a side effect.
+  //! @todo The preserved sRGB FBO is currently not leveraged: D2P reuses the
+  //! post-PQ GUI plane back buffer directly via display HW, and single-plane
+  //! never reaches !guiWillRender (the dirty-driven skip is gated on
+  //! IsRenderingVideoLayer). Future single-plane "gate, don't move" work
+  //! lets the GUI walk skip while CompositeGui still runs each video frame,
+  //! re-using this cached sRGB FBO as the composite source.
+  if (!guiWillRender)
+  {
+    if (CanReuseGuiComposite() && (++m_guiReusedFrames <= 3 || m_guiReusedFrames % 120 == 0))
+      CLog::Log(LOGINFO, "Private native GUI cache: reused_frames={} empty={}",
+                m_guiReusedFrames, m_guiFboClean);
+    return true;
+  }
+
+  // From here GL draws into the GUI framebuffer: the clear below, the GUI pass (subtitles
+  // and the debug overlay included) and the half-resolution upscale in EndGuiComposite().
+  ++m_guiWrites;
+  m_guiRasterReady = false;
+  if (m_guiHalf && !m_guiHalfFbo.IsValid())
+  {
+    if (!m_guiHalfFbo.Initialize() ||
+        !m_guiHalfFbo.CreateAndBindToTexture(GL_TEXTURE_2D, width / 2, height / 2, GL_RGBA) ||
+        (GetEnabledFrontToBackRendering() &&
+         !m_guiHalfFbo.AttachDepthBuffer(width / 2, height / 2)))
+    {
+      m_guiHalfFbo.Cleanup();
+      CLog::Log(LOGERROR, "Private native GUI: failed to create half-resolution framebuffer");
+      return false;
+    }
+  }
+  if (!(m_guiHalf ? m_guiHalfFbo : m_guiFbo).BeginRender())
+    return false;
+  if (m_guiHalf)
+  {
+    glGetIntegerv(GL_VIEWPORT, m_guiSavedViewport);
+    glGetIntegerv(GL_SCISSOR_BOX, m_guiSavedScissor);
+    m_guiHalfBound = true;
+    ScaleGuiRaster(true);
+    ScaleGuiRaster(false);
+  }
+
+  // Clear only when the FBO holds stale content; idle frames are already clean.
+  if (!m_guiFboClean)
+  {
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    if (m_guiHalf)
+      glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (m_guiHalf && scissor)
+      glEnable(GL_SCISSOR_TEST);
+    m_guiFboClean = true;
+  }
+
+  return true;
 }
 
 void CWinSystemGbmGLESContext::EndGuiComposite()
 {
+  if (m_guiHalfBound)
+  {
+    GLint source = 0;
+    m_guiHalfFbo.BeginRender();
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &source);
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    if (m_guiFbo.BeginRender())
+    {
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+      glBlitFramebuffer(0, 0, m_guiFboWidth / 2, m_guiFboHeight / 2,
+                        0, 0, m_guiFboWidth, m_guiFboHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+      m_guiRasterReady = glGetError() == GL_NO_ERROR;
+      if (!m_guiRasterReady)
+        CLog::Log(LOGERROR, "Private native GUI: half-resolution upscale failed");
+    }
+    m_guiHalfBound = false;
+    glViewport(m_guiSavedViewport[0], m_guiSavedViewport[1],
+               m_guiSavedViewport[2], m_guiSavedViewport[3]);
+    glScissor(m_guiSavedScissor[0], m_guiSavedScissor[1],
+              m_guiSavedScissor[2], m_guiSavedScissor[3]);
+    if (scissor)
+      glEnable(GL_SCISSOR_TEST);
+  }
+  else if (m_guiWillRender)
+    m_guiRasterReady = true;
+  const char* coverage = std::getenv("DV_PRIVATE_GUI_COVERAGE");
+  if (coverage && std::strcmp(coverage, "1") == 0 && m_nativeGuiCoverage &&
+      m_guiWillRender && m_guiRasterReady && m_guiFboWidth > 0 && m_guiFboHeight > 0)
+  {
+    // Intrusive, bounded readback: never enable during performance measurements.
+    static unsigned samples = 0;
+    static unsigned rendered = 0;
+    if (samples < 3 && ++rendered % 30 == 0)
+    {
+      ++samples;
+      GLint buffer, alignment, rowLength, skipRows, skipPixels;
+      glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
+      glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+      glGetIntegerv(GL_PACK_ROW_LENGTH, &rowLength);
+      glGetIntegerv(GL_PACK_SKIP_ROWS, &skipRows);
+      glGetIntegerv(GL_PACK_SKIP_PIXELS, &skipPixels);
+      glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+      glPixelStorei(GL_PACK_ALIGNMENT, 1);
+      glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+      glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+      glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+      const int width = m_guiFboWidth, height = m_guiFboHeight;
+      std::vector<unsigned char> pixels(static_cast<size_t>(width) * height * 4);
+      glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+      const GLenum error = glGetError();
+      glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+      glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+      glPixelStorei(GL_PACK_ROW_LENGTH, rowLength);
+      glPixelStorei(GL_PACK_SKIP_ROWS, skipRows);
+      glPixelStorei(GL_PACK_SKIP_PIXELS, skipPixels);
+      const int columns = (width + 15) / 16, rows = (height + 15) / 16;
+      std::vector<unsigned char> tiles(static_cast<size_t>(columns) * rows);
+      unsigned occupied = 0, touched = 0;
+      int left = width, right = -1, bottom = height, top = -1;
+      for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+          if (pixels[(static_cast<size_t>(y) * width + x) * 4 + 3])
+          {
+            ++occupied;
+            left = std::min(left, x); right = std::max(right, x);
+            bottom = std::min(bottom, y); top = std::max(top, y);
+            for (int dx = -1; dx <= 1; ++dx)
+              tiles[(y / 16) * columns + std::clamp(x + dx, 0, width - 1) / 16] = 1;
+          }
+      for (const auto tile : tiles)
+        touched += tile;
+      CLog::Log(LOGINFO, "Private GUI coverage: sample={} size={}x{} alpha_pixels={} "
+                "bounds_gl={},{},{},{} halo_tiles={}/{} gl_error={}", samples,
+                width, height, occupied, left, bottom, right, top, touched,
+                columns * rows, error);
+    }
+  }
+  if (m_guiWillRender)
+    m_guiFbo.EndRender();
+
+  // When the GUI render is skipped this frame, Flip(hasRendered=false, ...)
+  // will skip eglSwapBuffers and the back-buffer contents never reach the
+  // screen. Clearing it is pure waste. Gate on D2P because single-plane
+  // never reaches !m_guiWillRender (the dirty-driven skip is gated on
+  // IsRenderingVideoLayer()), so this is the only path that triggers.
   const bool isD2P = m_DRM && m_DRM->GetVideoPlane() != nullptr && m_DRM->GetGuiPlane() != nullptr;
-  m_guiComposite.End(isD2P);
+  if (isD2P && !m_guiWillRender)
+    return;
+
+  // Native Dolby Vision output presents the engine's buffers: the back buffer is not swapped
+  // while it lasts and nothing draws into it (the GUI goes to its framebuffer, the video to
+  // the engine). One clear when it begins keeps it black for whatever reads it; EndDVBridge()
+  // clears it again before the swap that ends the output.
+  if (m_nativeGuiCoverage && m_nativeBackBufferCleared)
+    return;
+  m_nativeBackBufferCleared = m_nativeGuiCoverage;
+
+  // Clear the backbuffer before video renders. In the FBO compositing path,
+  // video renders in the RenderEx pass with clear=false, so DrawBlackBars is
+  // never called. Without this clear, letterbox areas retain stale content
+  // from the swap chain when the display resolution doesn't change between
+  // GUI and video playback.
+  glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
 }
 
+// CompositeGui is the last GL operation in the frame (called just before EndRender).
+// GL state (blend mode, active texture, vertex arrays) is not restored afterward;
+// the next frame's rendering sets its own state.
 void CWinSystemGbmGLESContext::CompositeGui()
 {
-  const bool isD2P = m_DRM && m_DRM->GetVideoPlane() != nullptr && m_DRM->GetGuiPlane() != nullptr;
-  m_guiComposite.Composite(isD2P, GetGUIElementCount());
+  if (!m_guiFbo.IsValid() || !m_guiFbo.IsBound() || !m_compositeShader)
+    return;
+
+  // Only update m_guiFboClean when GUI render fired this frame; otherwise the
+  // FBO is in the same state as the previous frame and the flag stays as-is.
+  // m_guiFboClean meaning depends on context:
+  //   single-plane: "FBO is empty/clean" (no composite work needed)
+  //   D2P:          "FBO is empty/clean AND back buffer cache is invalid"
+  if (m_guiWillRender)
+  {
+    const bool guiEmpty = (GetGUIElementCount() == 0)
+#ifdef HAVE_DVBRIDGE
+                         && !(m_nativeGuiCoverage && m_dvOverlays)
+#endif
+                         ;
+    m_guiFboClean = guiEmpty;
+    if (guiEmpty)
+      return;
+  }
+  else if (m_guiFboClean)
+  {
+    return;
+  }
+
+  // D2P with no new render: the cached PQ frame is already in the GUI plane
+  // back buffer from the prior composite. Skip the shader pass entirely; Flip
+  // will skip eglSwapBuffers too (hasRendered==false because Render was not
+  // called), and the display HW keeps scanning out the cached frame while the
+  // video plane updates independently via atomic commit.
+  if (!m_guiWillRender && m_DRM && m_DRM->GetVideoPlane() != nullptr &&
+      m_DRM->GetGuiPlane() != nullptr)
+    return;
+
+#ifdef HAVE_DVBRIDGE
+  // Dolby Vision output takes the GUI texture itself: the Vulkan engine composes it over the
+  // video, the menu output packs it.
+  if (m_nativeGuiCoverage || m_dvState.Captured())
+    return;
+#endif
+
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, m_guiFbo.Texture());
+
+  glEnable(GL_BLEND);
+
+  // In D2P, the GUI plane is composited against a separate video plane by
+  // the display HW. The default glBlendFunc also blends the alpha channel,
+  // leaving the GUI plane buffer with src.a^2; the hardware composite then
+  // reads that squared alpha and translucent GUI pixels render at the
+  // wrong opacity. Replace the stored alpha so the hardware sees src.a.
+  if (m_DRM->GetVideoPlane() && m_DRM->GetGuiPlane())
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO);
+  else
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+  // set up orthographic projection (screen coords, Y-down)
+  float w = static_cast<float>(m_guiFboWidth);
+  float h = static_cast<float>(m_guiFboHeight);
+
+  // BEGIN GUI target projection (also exercised by the GPU orientation regression).
+  GLfloat proj[16] = {2.0f / w, 0, 0, 0, 0, -2.0f / h, 0, 0, 0, 0, -1, 0, -1.0f, 1.0f, 0, 1};
+  // END GUI target projection
+
+  m_compositeShader->SetProjection(proj);
+  m_compositeShader->Enable();
+
+  GLint posLoc = m_compositeShader->GetPosLoc();
+  GLint texLoc = m_compositeShader->GetTexLoc();
+
+  GLfloat vert[4][2] = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+  GLfloat tex[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+  GLubyte idx[4] = {0, 1, 3, 2};
+
+  glVertexAttribPointer(posLoc, 2, GL_FLOAT, GL_FALSE, 0, vert);
+  glVertexAttribPointer(texLoc, 2, GL_FLOAT, GL_FALSE, 0, tex);
+  glEnableVertexAttribArray(posLoc);
+  glEnableVertexAttribArray(texLoc);
+
+  glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_BYTE, idx);
+
+  glDisableVertexAttribArray(posLoc);
+  glDisableVertexAttribArray(texLoc);
+
+  m_compositeShader->Disable();
 }
 
 bool CWinSystemGbmGLESContext::DestroyRenderSystem()
 {
-  m_guiComposite.Disable();
+  CleanupGuiFbo();
+  m_guiHalfFbo.Cleanup();
+  m_guiFboWidth = 0;
+  m_guiFboHeight = 0;
+  m_guiFboAttachDepth = false;
+  m_compositeShader.reset();
+  m_guiCompositing = false;
   return CRenderSystemGLES::DestroyRenderSystem();
 }
+
+#ifdef HAVE_DVBRIDGE
+namespace
+{
+bool NativeDVEligible(bool source, bool software, bool interlaced, bool stereo)
+{
+  if (!source || software)
+    return false;
+  auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
+  const auto mode = DVBRIDGE::playbackMode.load();
+  // The Vulkan engine is the only Dolby Vision renderer: without it (its library missing, or it
+  // did not start), Dolby Vision titles play as plain base-layer video.
+  bool available = false;
+  switch (mode)
+  {
+    case DVBRIDGE::OutputMode::Standard:
+      available = window && window->SupportsNativeDVOutput();
+      break;
+    case DVBRIDGE::OutputMode::HDR10:
+    case DVBRIDGE::OutputMode::HDR10Plus: // HDR10 where the TV has no HDR10+
+      available = window && window->SupportsTunnelHDR10();
+      break;
+    default:
+      break;
+  }
+  available = available && CDVPrivateVulkan::Usable();
+  return DVBRIDGE::Eligible(available, available, source, software, interlaced, stereo);
+}
+} // namespace
+
+namespace
+{
+// The picture sizes the Vulkan engine takes (CDVBridgeGLES::SourceEligible unscaled): decided
+// when the video opens, so another size plays as the base layer instead of not at all. An
+// unknown size is left to the per-picture check.
+bool SourceSizeSupported(unsigned width, unsigned height, bool enhancement)
+{
+  const unsigned align = enhancement ? 4 : 2;
+  return !width || !height ||
+         (width <= 3840 && height <= 2160 && width % align == 0 && height % align == 0);
+}
+} // namespace
+
+namespace
+{
+// The stream WantsNativeOutput() last announced, and the playback it belonged to. The
+// player, the codec factory, the codec and the demuxer each ask, and ask again at seeks: the
+// answer is a query, and only a new stream starts the telemetry over and is logged.
+struct AnnouncedStream
+{
+  uint64_t playback{0};
+  unsigned profile{0}, level{0}, major{0}, minor{0}, compatibility{0}, width{0}, height{0};
+  bool bl{false}, el{false}, rpu{false}, software{false}, interlaced{false}, stereo{false};
+  bool eligible{false}, mastering{false}, light{false};
+  int mode{0};
+  int maxLuminance[2]{}, minLuminance[2]{};
+  unsigned maxCLL{0}, maxFALL{0};
+  bool operator==(const AnnouncedStream&) const = default;
+};
+std::mutex announcedMutex;
+AnnouncedStream announced;
+bool announcedAny{false};
+// Counts the videos that have ended (SetVideoOutput without a picture).
+std::atomic<uint64_t> playbacksEnded{0};
+} // namespace
+
+bool DVBRIDGE::WantsNativeOutput(const CDVDStreamInfo& stream)
+{
+  const bool software = (stream.codecOptions & CODEC_FORCE_SOFTWARE) != 0;
+  const bool sized = SourceSizeSupported(stream.width, stream.height, stream.dovi.dv_profile == 7);
+  const bool eligible = sized && NativeDVEligible(stream.dovi.dv_profile != 0, software,
+                          stream.interlaced, !stream.stereo_mode.empty());
+  AnnouncedStream now;
+  now.playback = playbacksEnded.load();
+  now.profile = stream.dovi.dv_profile;
+  now.level = stream.dovi.dv_level;
+  now.major = stream.dovi.dv_version_major;
+  now.minor = stream.dovi.dv_version_minor;
+  now.compatibility = stream.dovi.dv_bl_signal_compatibility_id;
+  now.width = static_cast<unsigned>(stream.width);
+  now.height = static_cast<unsigned>(stream.height);
+  now.bl = stream.dovi.bl_present_flag;
+  now.el = stream.dovi.el_present_flag;
+  now.rpu = stream.dovi.rpu_present_flag;
+  now.software = software;
+  now.interlaced = stream.interlaced;
+  now.stereo = !stream.stereo_mode.empty();
+  now.eligible = eligible;
+  now.mode = static_cast<int>(playbackMode.load());
+  if (const auto* mastering = stream.masteringMetadata.get(); mastering && mastering->has_luminance)
+  {
+    now.mastering = true;
+    now.maxLuminance[0] = mastering->max_luminance.num;
+    now.maxLuminance[1] = mastering->max_luminance.den;
+    now.minLuminance[0] = mastering->min_luminance.num;
+    now.minLuminance[1] = mastering->min_luminance.den;
+  }
+  if (const auto* light = stream.contentLightMetadata.get())
+  {
+    now.light = true;
+    now.maxCLL = light->MaxCLL;
+    now.maxFALL = light->MaxFALL;
+  }
+  {
+    std::lock_guard<std::mutex> lock(announcedMutex);
+    if (announcedAny && now == announced)
+      return eligible;
+    announced = now;
+    announcedAny = true;
+  }
+  if (!software)
+  {
+    StreamTelemetry::Begin(stream.dovi.dv_profile, stream.dovi.dv_level,
+        stream.dovi.dv_version_major, stream.dovi.dv_version_minor,
+        stream.dovi.bl_present_flag, stream.dovi.el_present_flag, stream.dovi.rpu_present_flag);
+    StreamTelemetry::StaticMetadata(stream.masteringMetadata.get(), stream.contentLightMetadata.get());
+  }
+  if (stream.dovi.dv_profile && !sized)
+    CLog::Log(LOGWARNING, "DVBridge: the Vulkan engine does not take {}x{} Dolby Vision pictures; playing the base layer",
+              stream.width, stream.height);
+  if (stream.dovi.dv_profile && DiagnosticsEnabled())
+    CLog::Log(LOGINFO, "DVBridge stream candidate: profile={} level={} compatibility={} size={}x{} native_eligible={} software={} interlaced={} stereo={} mode={} (selection probe, not active output)",
+        stream.dovi.dv_profile, stream.dovi.dv_level, stream.dovi.dv_bl_signal_compatibility_id,
+        stream.width, stream.height, eligible,
+        (stream.codecOptions & CODEC_FORCE_SOFTWARE) != 0, stream.interlaced,
+        !stream.stereo_mode.empty(), static_cast<int>(playbackMode.load()));
+  return eligible;
+}
+
+namespace
+{
+std::atomic<bool> nativeOutputExpected{false};
+} // namespace
+
+void DVBRIDGE::ExpectNativeOutput(bool expected)
+{
+  nativeOutputExpected = expected;
+}
+
+bool DVBRIDGE::NativeOutputExpected()
+{
+  return nativeOutputExpected.load();
+}
+
+namespace
+{
+std::atomic<bool> videoModesetExpected{false};
+} // namespace
+
+void DVBRIDGE::ExpectVideoModeset(bool expected)
+{
+  videoModesetExpected = expected;
+}
+
+bool DVBRIDGE::VideoModesetExpected()
+{
+  return videoModesetExpected.load();
+}
+
+namespace
+{
+// The Vulkan engine reads decoded VAAPI surfaces. Any other picture (software decoding, or a
+// CPU filter's copy) has no route to the tunnel and plays as ordinary video.
+bool DecodedSurface(const VideoPicture& picture)
+{
+#if defined(HAVE_LIBVA)
+  const auto* buffer = dynamic_cast<const VAAPI::CVaapiRenderPicture*>(picture.videoBuffer);
+  return buffer && buffer->procPic.videoSurface != VA_INVALID_ID;
+#else
+  return false;
+#endif
+}
+} // namespace
+
+bool DVBRIDGE::WantsNativeOutput(const VideoPicture* picture)
+{
+  return picture &&
+         SourceSizeSupported(picture->iWidth, picture->iHeight,
+                             picture->doviEnhancement || picture->doviElSkipped) &&
+         NativeDVEligible(picture->doviMetadata.Data() != nullptr, !DecodedSurface(*picture),
+                          (picture->iFlags & DVP_FLAG_INTERLACED) != 0,
+                          !picture->stereoMode.empty());
+}
+
+bool CWinSystemGbmGLESContext::DVBridgeRequested(const VideoPicture* picture)
+{
+  return DVBRIDGE::WantsNativeOutput(picture);
+}
+
+int CWinSystemGbmGLESContext::VideoOutputBitDepth(const VideoPicture* picture) const
+{
+  if (!DVBridgeRequested(picture))
+    return CWinSystemGbmEGLContext::VideoOutputBitDepth(picture);
+  // The tunnel's 8-bit RGB raster.
+  return 8;
+}
+
+namespace
+{
+// Whether an HDR10 tunnel commit ever worked on this connection (1), or the
+// kernel refused every one (2: an LSPCON in level-shifter mode offers the
+// format but takes only Dolby Vision, linux-9931).
+std::atomic<int> tunnelHDR10Verdict{0};
+} // namespace
+
+bool CWinSystemGbmGLESContext::SupportsTunnelHDR10()
+{
+  if (tunnelHDR10Verdict.load() == 2 || !IsHDRDisplay() ||
+      !GetDisplayHDRCapabilities().SupportsHDR10())
+    return false;
+  // linux-9928's DVBRIDGE_TUNNEL_FORMAT with an hdr10 value: native HDMI connectors (gen12+
+  // Intel, amdgpu). The converter routes (linux-9930's DP connectors) have no such property.
+  auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  const auto* mode = m_DRM ? m_DRM->GetSelectedMode() : nullptr;
+  auto* connector = m_DRM ? m_DRM->GetConnector() : nullptr;
+  return drm && connector && connector->IsConnected() && CDVBridgeState::SupportsHDR10(*connector) &&
+         mode && mode->hdisplay == 3840 && mode->vdisplay == 2160 &&
+         !(mode->flags & DRM_MODE_FLAG_INTERLACE) && CDVPrivateVulkan::HasHDR10();
+}
+
+namespace
+{
+// Whether a commit with an HDR10+ packet ever worked on this connection (1), or the kernel
+// refused every one (2): the option is withdrawn until Kodi restarts.
+std::atomic<int> tunnelHDR10PlusVerdict{0};
+} // namespace
+
+bool CWinSystemGbmGLESContext::SupportsTunnelHDR10Plus()
+{
+  if (tunnelHDR10PlusVerdict.load() == 2 || DisplayHDR10PlusVersion() < 0 || !SupportsTunnelHDR10())
+    return false;
+  auto* connector = m_DRM ? m_DRM->GetConnector() : nullptr;
+  return connector && CDVBridgeState::SupportsHDR10Plus(*connector) && CDVPrivateVulkan::HasHDR10Plus();
+}
+
+bool CWinSystemGbmGLESContext::TunnelHDR10Selected()
+{
+  const auto mode = DVBRIDGE::playbackMode.load();
+  return (mode == DVBRIDGE::OutputMode::HDR10 || mode == DVBRIDGE::OutputMode::HDR10Plus) &&
+         SupportsTunnelHDR10();
+}
+
+void CWinSystemGbmGLESContext::TunnelHDR10PlusPresented(bool presented)
+{
+  if (presented)
+  {
+    tunnelHDR10PlusVerdict = 1;
+    m_dvTunnelHDR10PlusFailures = 0;
+    return;
+  }
+  // The kernel refuses the packets (another sink after a hotplug, a VSVDB version it does not
+  // take): HDR10 for the rest of the title, the property cleared with the next picture. Three
+  // refused commits, so that the link settling does not count; where none ever worked the
+  // option is withdrawn too.
+  if (++m_dvTunnelHDR10PlusFailures < 3 || DVBRIDGE::playbackHDR10PlusFallback.exchange(true))
+    return;
+  if (tunnelHDR10PlusVerdict.load() == 0)
+    tunnelHDR10PlusVerdict = 2;
+  CLog::Log(LOGERROR, "DVBridge: the kernel refuses HDR10+ packets on this connection; HDR10 for the "
+            "rest of this video{}", tunnelHDR10PlusVerdict.load() == 2
+                ? ", and Convert Dolby Vision to HDR10+ is unavailable until Kodi restarts" : "");
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Warning, strings.Get(45010),
+                                        strings.Get(45125));
+}
+
+void CWinSystemGbmGLESContext::TunnelHDR10Presented(bool presented)
+{
+  if (presented)
+  {
+    tunnelHDR10Verdict = 1;
+    m_dvTunnelHDR10Failures = 0;
+    return;
+  }
+  // A connection that never took one: the kernel refuses the format here. Give the title back
+  // to plain playback (the option is hidden from now on). Ten attempted commits, so that a
+  // few failures while the link settles do not count (frames held back by the HDMI recovery
+  // are not attempted).
+  if (tunnelHDR10Verdict.load() != 0 || ++m_dvTunnelHDR10Failures < 10)
+    return;
+  tunnelHDR10Verdict = 2;
+  CLog::Log(LOGERROR, "DVBridge: this connection refuses HDR10 through the tunnel; Convert Dolby "
+            "Vision to HDR10 is unavailable until Kodi restarts, the title plays without conversion");
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
+                                        strings.Get(45101));
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+}
+
+void DVBRIDGE::OutputModeOptions(const std::shared_ptr<const CSetting>& setting,
+                                 IntegerSettingOptions& list, int& current)
+{
+  // Dolby Vision and Off always; the conversions only where this connection has them.
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
+  list.emplace_back(strings.Get(45012), static_cast<int>(OutputMode::Standard));
+  if (window && window->SupportsTunnelHDR10())
+    list.emplace_back(strings.Get(45013), static_cast<int>(OutputMode::HDR10));
+  if (window && window->SupportsTunnelHDR10Plus())
+    list.emplace_back(strings.Get(45120), static_cast<int>(OutputMode::HDR10Plus));
+  list.emplace_back(strings.Get(45014), static_cast<int>(OutputMode::Disabled));
+}
+
+bool DVBRIDGE::HDR10PlusToDVAvailable(const std::string& /*condition*/,
+                                      const std::string& /*value*/,
+                                      const std::shared_ptr<const CSetting>& /*setting*/)
+{
+  // A Dolby Vision TV on this connection and an engine with the conversion.
+  auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
+  return window && window->SupportsNativeDVOutput() && CDVPrivateVulkan::Usable() &&
+         DVHDR10PlusToDovi::Available();
+}
+
+bool CWinSystemGbmGLESContext::BeginDVBridge()
+{
+  const auto failure = [this](const char* stage) {
+    if (DVBRIDGE::DiagnosticsEnabled() &&
+        m_dvSetupFailures.Record(DVBRIDGE::DiagnosticNowMs(), stage))
+      CLog::Log(LOGERROR, "DVBridge setup: stage={} failures={} size={}x{} depth={} renderable={}",
+          stage, m_dvSetupFailures.Count(), m_nWidth, m_nHeight,
+          GetOutputBitDepth(), m_renderableType);
+    return false;
+  };
+  if (m_nWidth != 3840 || m_nHeight != 2160 || GetOutputBitDepth() != 8 ||
+      m_renderableType != EGL_OPENGL_ES3_BIT)
+    return failure("output-format");
+  if (m_dvState.Captured())
+  {
+    // Video takes the output as it is, also one a refused restore left behind.
+    const bool ready = m_dvBridge && m_guiCompositing && m_compositeShader;
+    if (ready)
+      m_dvRestorePending = false;
+    return ready;
+  }
+  auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  if (!drm)
+    return failure("atomic-output-unavailable");
+  if (!m_dvBridge)
+    m_dvBridge = std::make_unique<CDVBridgeGLES>();
+  if (!m_dvBridge->Initialize())
+    return failure("renderer-init");
+  if (!m_dvState.Captured() && !m_dvState.Capture(*drm))
+    return failure("drm-state-capture");
+  // HDR10 through the tunnel is the tunnel's output with the engine in HDR10.
+  const bool tunnelHDR10 = TunnelHDR10Selected();
+  // HDR10+ on top where asked for and the TV has it (else HDR10), with the TV's version.
+  const bool tunnelHDR10Plus = tunnelHDR10 &&
+                               DVBRIDGE::playbackMode.load() == DVBRIDGE::OutputMode::HDR10Plus &&
+                               SupportsTunnelHDR10Plus();
+  DVBRIDGE::playbackHDR10PlusFlags.store(
+      DisplayHDR10PlusVersion() >= 1 ? static_cast<uint32_t>(DVVK_HDR10PLUS_V1) : 0u);
+  const bool plusChanged = DVBRIDGE::playbackTunnelHDR10Plus.exchange(tunnelHDR10Plus) != tunnelHDR10Plus;
+  if (DVBRIDGE::playbackTunnelHDR10.exchange(tunnelHDR10) != tunnelHDR10 || plusChanged)
+    CLog::Log(LOGINFO, "DVBridge output: {}", tunnelHDR10Plus
+              ? "HDR10+ through the tunnel (Vulkan engine, DVBRIDGE_TUNNEL_FORMAT hdr10, HDR10PLUS_METADATA)"
+              : tunnelHDR10
+              ? "HDR10 through the tunnel (Vulkan engine, DVBRIDGE_TUNNEL_FORMAT hdr10)"
+              : "Dolby Vision");
+  if (tunnelHDR10Plus && plusChanged)
+    CLog::Log(LOGINFO, "DVBridge HDR10+: the TV's HDR10+ application version {}",
+              DisplayHDR10PlusVersion());
+  m_compositeShader.reset();
+  return SetGuiCompositing(AVCOL_TRC_SMPTE2084);
+}
+
+bool CWinSystemGbmGLESContext::SetVideoOutput(const VideoPicture* picture)
+{
+  m_dvVideo = picture != nullptr;
+  if (picture)
+    CDVPrivateVulkan::VideoConfigured();
+  else
+    ++playbacksEnded;
+  // A video that does not use the bridge after all (a software-decoded picture of a Dolby
+  // Vision stream): its mode goes with the next ordinary page, not with a native frame that
+  // never comes.
+  if (picture && !DVBridgeRequested(picture))
+    m_dvModesetDeferred = false;
+  // A stop held for the refresh restore (EndDVBridgeAtStop) keeps the signal through renderer
+  // teardown while the surface keeps its depth; it is restored in the refresh change.
+  const bool sameDepth = VideoOutputBitDepth(picture) == GetOutputBitDepth();
+  const bool keepHeldStop = m_dvExitPending && !picture && sameDepth;
+  // The menu output continues into native DV video, and through the teardown that handed it back.
+  const bool keepMenu = (m_dvMenu || m_dvStartup) && sameDepth &&
+                        (!picture || (DVBridgeRequested(picture) &&
+                                      DVBRIDGE::playbackMode.load() == DVBRIDGE::OutputMode::Standard));
+  if (keepMenu && picture)
+  {
+    m_dvMenu = false;
+    m_dvStartup = false;
+    m_dvMenuModeset = false;
+    m_dvBridge->Reset();
+    CLog::Log(LOGINFO, "DVBridge: menu output handed to the video");
+  }
+  else if (!keepHeldStop && !keepMenu)
+  {
+    // Restore with the current surface before EGL replaces its buffers.
+    if (m_dvState.Captured() && !EndDVBridge())
+      return false;
+    m_dvBridge.reset();
+  }
+  return CWinSystemGbmEGLContext::SetVideoOutput(picture);
+}
+
+bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
+                                            const AVFrame* enhancement,
+                                            const CDVMetadataBuffer& metadata,
+                                            dvbridge_geometry geometry)
+{
+  if (m_dvStartup)
+  {
+    m_dvStartup = false;
+    m_dvBridge->Reset();
+    CLog::Log(LOGINFO, "DVBridge: startup output handed to the video");
+  }
+  m_dvFrame = false;
+  if (auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM); drm && !drm->DVRetryReady())
+    return false;
+  if (!BeginDVBridge())
+    return false;
+  // PGS (PQ bitmap) subtitles are drawn into the GUI layer with native coverage
+  // (palette converted to sRGB), so the engine composites them like other GUI.
+  const bool overlayFree = !m_dvOverlays &&
+      (m_guiWillRender ? GetGUIElementCount() == 0 : CanReuseGuiComposite() && m_guiFboClean);
+  DVPrivateOverlay gui;
+  if (m_nativeGuiCoverage)
+  {
+    if (!m_guiRasterReady || !m_guiFbo.IsValid() ||
+        m_guiFboWidth != 3840 || m_guiFboHeight != 2160)
+      return false;
+    if (!overlayFree)
+    {
+      gui.texture = m_guiFbo.Texture();
+      if (m_guiBo)
+      {
+        gui.dmabufFd = m_guiBoFd;
+        gui.dmabufFormat = DRM_FORMAT_ABGR8888;
+        gui.dmabufStride = m_guiBoStride;
+        gui.dmabufOffset = m_guiBoOffset;
+        gui.dmabufModifier = m_guiBoModifier;
+      }
+    }
+    gui.flipY = 1;
+    gui.writes = m_guiWrites;
+    const char* revisionCache = std::getenv("DV_PRIVATE_GUI_REVISION");
+    if (revisionCache && std::strcmp(revisionCache, "1") == 0)
+      gui.revision = m_guiRevision;
+    // GUI709 -> BT2020 -> common LMS; the engine inverts the current movie matrices.
+    const double rgb[9]{.6274,.3293,.0433,.0691,.9195,.0114,.0164,.0880,.8956};
+    const double lms[9]{7222,8771,390,2654,12430,1300,0,422,15962};
+    for (unsigned i = 0; i < 3; ++i)
+      for (unsigned j = 0; j < 3; ++j)
+        for (unsigned k = 0; k < 3; ++k)
+          gui.rgbToLms[3*i+j] += lms[3*i+k] * rgb[3*k+j] / 16384.0;
+  }
+  if (!m_nativeGuiCoverage && !overlayFree)
+    return false;
+  // The picture on screen may stay there for this refresh unless a mode or signal change
+  // waits for the next commit.
+  const auto atomic = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  const bool mayHold = atomic && atomic->DVScanoutStable() && !m_dvModesetDeferred;
+  m_dvFrame = m_dvBridge->PrepareHardware(layer, enhancement, metadata, geometry,
+                                         m_nativeGuiCoverage ? &gui : nullptr, mayHold);
+  if (m_dvFrame)
+    m_dvExitPending = false;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  return m_dvFrame;
+}
+
+bool CWinSystemGbmGLESContext::EndDVBridge()
+{
+  DVBRIDGE::playbackTunnelHDR10.store(false);
+  DVBRIDGE::PublishTunnelHDR10(nullptr);
+  // HDR10+ ends with the output (the restore commit clears HDR10PLUS_METADATA).
+  DVBRIDGE::playbackTunnelHDR10Plus.store(false);
+  DVBRIDGE::playbackHDR10PlusFallback.store(false);
+  DVBRIDGE::PublishTunnelHDR10Plus({});
+  m_dvTunnelHDR10PlusFailures = 0;
+  m_dvTunnelHDR10Warned = false;
+  m_dvTunnelHDR10Failures = 0;
+  m_dvStartup = false;
+  m_dvExitPending = false;
+  m_dvMenu = false;
+  m_dvMenuModeset = false;
+  m_dvFrame = false;
+  // Never reset Kodi's ordinary HDR GUI compositor unless we owned DV output.
+  if (!m_dvState.Captured())
+  {
+    m_dvRestorePending = false;
+    return true;
+  }
+  {
+    // Restore signaling with a clean ordinary framebuffer, never tunnel pixels.
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glFinish();
+    // The swap leaves another buffer of the chain as the back buffer.
+    m_nativeBackBufferCleared = false;
+    if (!m_eglContext.TrySwapBuffers() || !FlipDVBridgePage(m_dvState, true))
+    {
+      // The state flags above are cleared: without this nothing would come back here, and
+      // the GUI would stay unseen under the tunnel's signal.
+      m_dvRestorePending = true;
+      if (DVBRIDGE::DiagnosticsEnabled() &&
+          m_dvSetupFailures.Record(DVBRIDGE::DiagnosticNowMs(), "restore"))
+        CLog::Log(LOGERROR, "DVBridge: output restoration failed; retaining scanout state; failures={}",
+            m_dvSetupFailures.Count());
+      return false;
+    }
+  }
+  m_dvRestorePending = false;
+  if (DVBRIDGE::DiagnosticsEnabled() &&
+      m_dvSetupFailures.Recovered(DVBRIDGE::DiagnosticNowMs()))
+    CLog::Log(LOGINFO, "DVBridge: normal display restored after failures={}", m_dvSetupFailures.Count());
+  // The ordinary signal is on the display: the GUI is composed for it from here on, whatever
+  // the bridge's own retirement says.
+  SetGuiCompositing(0);
+  if (m_dvBridge)
+  {
+    if (!m_dvBridge->DisplayReplaced()) return false;
+    m_dvBridge->Reset();
+  }
+  return true;
+}
+
+bool CWinSystemGbmGLESContext::EndDVBridgeAtStop()
+{
+  m_dvState.RestoreSDR();
+  // The menu output continues; a refresh restore is carried by its next frame.
+  if (m_dvState.Captured() && m_dvBridge && !m_dvMenuFailed &&
+      DVBRIDGE::MenuModeEnabled())
+  {
+    m_dvMenu = true;
+    m_dvFrame = false;
+    m_dvBridge->Reset();
+    // The menu must not reuse the GUI target shared with native movie composition.
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    CleanupGuiFbo();
+    m_guiFboWidth = m_guiFboHeight = 0;
+    m_guiFboClean = false;
+    m_guiRasterReady = false;
+    CLog::Log(LOGINFO, "DVBridge: output handed back to the menu");
+    return true;
+  }
+  // Kodi restores the desktop refresh rate right after a stop when it switched for the video.
+  // Keep the DV signal (and the last frame) until then, so the restore is one HDMI change.
+  if (m_dvState.Captured())
+  {
+    auto& gfx = GetGfxContext();
+    const RESOLUTION desktop = CDisplaySettings::GetInstance().GetCurrentResolution();
+    const auto& desktopInfo = CDisplaySettings::GetInstance().GetResolutionInfo(desktop);
+    const bool restoreExpected =
+        CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+            CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF &&
+        gfx.GetVideoResolution() != desktop && desktopInfo.iWidth == m_nWidth &&
+        desktopInfo.iHeight == m_nHeight;
+    if (restoreExpected)
+    {
+      m_dvExitPending = true;
+      m_dvExitDeadline.Set(2500ms);
+      m_dvFrame = false;
+      CLog::Log(LOGINFO, "DVBridge: keeping the signal for the refresh restore");
+      return true;
+    }
+  }
+  return EndDVBridge();
+}
+
+bool CWinSystemGbmGLESContext::CompleteModeset()
+{
+  if (m_dvRestoreWithModeset)
+  {
+    m_dvRestoreWithModeset = false;
+    // The restore commit carries the mode SetFullScreen() selected.
+    if (!EndDVBridge())
+      return false;
+    m_dvBridge.reset();
+    CLog::Log(LOGINFO, "DVBridge: signal restored in the refresh change");
+    return true;
+  }
+  if (m_dvMenuModeset)
+  {
+    CLog::Log(LOGINFO, "DVBridge: refresh change left to the next menu frame");
+    return true;
+  }
+  if (m_dvModesetDeferred)
+  {
+    const char* startup = std::getenv("DV_PRIVATE_STARTUP_SIGNAL");
+    if ((!startup || std::strcmp(startup, "0") != 0) &&
+        DVBRIDGE::playbackMode.load() == DVBRIDGE::OutputMode::Standard && BeginDVStartup())
+    {
+      m_dvModesetDeferred = false;
+      m_dvModesetDeadline.Set(10000ms);
+      return true;
+    }
+    // The bridge's first commit carries the mode (see PresentRender).
+    m_dvModesetDeadline.Set(3000ms);
+    CLog::Log(LOGINFO, "DVBridge: refresh change left to the first native frame");
+    return true;
+  }
+  return CWinSystemGbm::CompleteModeset();
+}
+
+bool CWinSystemGbmGLESContext::BeginDVStartup()
+{
+  // Establish the final HDMI signal while clients are still display-lost, before
+  // decoding releases the playback clocks. The black frame carries valid metadata.
+  if (!BeginDVBridge())
+    return false;
+  CFrameBufferObject black;
+  bool presented = false;
+  if (black.Initialize() &&
+      black.CreateAndBindToTexture(GL_TEXTURE_2D, m_nWidth, m_nHeight, GL_RGBA) &&
+      black.BeginRender())
+  {
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLboolean mask[4];
+    GLfloat colour[4];
+    glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, colour);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(colour[0], colour[1], colour[2], colour[3]);
+    glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    if (scissor)
+      glEnable(GL_SCISSOR_TEST);
+    black.EndRender();
+    if (m_dvBridge->PrepareGraphics(400.0f, 0.0) &&
+        m_dvBridge->PackGraphics(black.Texture(), 0, m_nWidth, m_nHeight, true, 1.0f, 0, false))
+    {
+      glFinish();
+      m_nativeBackBufferCleared = false;
+      if (m_eglContext.TrySwapBuffers())
+        presented = FlipDVBridgePage(m_dvState, false);
+    }
+  }
+  black.Cleanup();
+  m_dvBridge->Presented(presented);
+  if (!presented)
+  {
+    EndDVBridge();
+    CLog::Log(LOGWARNING, "DVBridge: startup signal unavailable, using first-frame handoff");
+    return false;
+  }
+  m_dvStartup = true;
+  CLog::Log(LOGINFO, "DVBridge: startup signal established before display reset");
+  return true;
+}
+
+void CWinSystemGbmGLESContext::UpdateDVMenu()
+{
+  // A title that had to play without the engine has ended: the next one tries it again.
+  if (const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+      player && !player->IsPlaying())
+    CDVPrivateVulkan::PlaybackIdle();
+  if (m_dvStartup)
+  {
+    const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+    if (((player && !player->IsPlaying()) || m_dvModesetDeadline.IsTimePast()) && EndDVBridge())
+      m_dvBridge.reset();
+    return;
+  }
+  const bool enabled = DVBRIDGE::MenuModeEnabled();
+  if (m_dvMenu)
+  {
+    if (!enabled && EndDVBridge())
+      m_dvBridge.reset();
+    return;
+  }
+  if (!enabled)
+  {
+    m_dvMenuFailed = false;
+    return;
+  }
+  if (m_dvMenuFailed || m_dvVideo || m_dvState.Captured() ||
+      m_dvModesetDeferred || m_dvRestoreWithModeset || !SupportsNativeDVOutput())
+    return;
+  const auto& components = CServiceBroker::GetAppComponents();
+  const auto player = components.GetComponent<CApplicationPlayer>();
+  if (player && player->IsPlaying())
+    return;
+  if (!BeginDVMenu())
+  {
+    m_dvMenuFailed = true;
+    CLog::Log(LOGWARNING, "DVBridge: menu output unavailable");
+  }
+}
+
+bool CWinSystemGbmGLESContext::BeginDVMenu()
+{
+  auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  if (!drm || m_nWidth != 3840 || m_nHeight != 2160 || GetOutputBitDepth() != 8 ||
+      m_renderableType != EGL_OPENGL_ES3_BIT)
+    return false;
+  m_dvBridge = std::make_unique<CDVBridgeGLES>();
+  if (!m_dvBridge->Initialize() || !m_dvState.Capture(*drm))
+  {
+    m_dvBridge.reset();
+    return false;
+  }
+  m_compositeShader.reset();
+  if (!SetGuiCompositing(AVCOL_TRC_SMPTE2084))
+  {
+    // Nothing was committed yet.
+    m_dvState.Restored();
+    m_dvBridge.reset();
+    return false;
+  }
+  m_dvMenu = true;
+  m_dvMenuModeset = false;
+  CLog::Log(LOGINFO, "DVBridge: menu output started (graphics white {} cd/m2)",
+            DVBRIDGE::MenuWhiteNits());
+  return true;
+}
+
+void CWinSystemGbmGLESContext::PresentDVMenu(bool rendered)
+{
+  // Without a new GUI frame the scanout keeps the last one, metadata included.
+  if (!rendered && !m_dvMenuModeset)
+  {
+    KODI::TIME::Sleep(10ms);
+    return;
+  }
+  const double pts = std::chrono::duration<double>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+  bool presented = false;
+  if (m_guiFbo.IsValid() && m_dvBridge->PrepareGraphics(DVBRIDGE::MenuWhiteNits(), pts) &&
+      m_dvBridge->PackGraphics(m_guiFbo.Texture(), 0, m_nWidth, m_nHeight, true,
+                                DVBRIDGE::MenuSaturation(), DVBRIDGE::MenuGamma(),
+                                DVBRIDGE::MenuWideColour()))
+  {
+    glFinish();
+    if (m_eglContext.TrySwapBuffers())
+      presented = FlipDVBridgePage(m_dvState, false);
+  }
+  m_dvBridge->Presented(presented);
+  if (presented)
+  {
+    m_dvMenuModeset = false;
+    return;
+  }
+  CLog::Log(LOGWARNING, "DVBridge: menu output failed, restoring the normal display");
+  m_dvMenuFailed = true;
+  if (EndDVBridge())
+    m_dvBridge.reset();
+}
+
+bool CWinSystemGbmGLESContext::DestroyWindowSystem()
+{
+  if (!EndDVBridge())
+    return false;
+  m_dvBridge.reset();
+  return CWinSystemGbmEGLContext::DestroyWindowSystem();
+}
+#endif
 
 bool CWinSystemGbmGLESContext::CreateContext()
 {

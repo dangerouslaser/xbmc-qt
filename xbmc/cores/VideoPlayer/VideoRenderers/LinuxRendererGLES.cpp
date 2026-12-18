@@ -29,7 +29,12 @@
 #include "utils/MathUtils.h"
 #include "utils/log.h"
 #include "windowing/WinSystem.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#include "windowing/gbm/WinSystemGbmGLESContext.h"
+#endif
 
+#include <atomic>
 #include <mutex>
 
 using namespace Shaders;
@@ -144,13 +149,20 @@ bool CLinuxRendererGLES::ValidateRenderTarget()
     // trigger update of video filters
     m_scalingMethodGui = VS_SCALINGMETHOD_MAX;
 
-    // create the yuv textures
-    UpdateVideoFilter();
-    LoadShaders();
-
-    if (m_renderMethod < 0)
+#ifdef HAVE_DVBRIDGE
+    // The Dolby Vision engine reads the decoded surfaces: no picture is drawn
+    // with the YUV and scaling shaders, so none are compiled.
+    if (!m_dvRequested)
+#endif
     {
-      return false;
+      // create the yuv textures
+      UpdateVideoFilter();
+      LoadShaders();
+
+      if (m_renderMethod < 0)
+      {
+        return false;
+      }
     }
 
     for (int i = 0; i < m_NumYUVBuffers; i++)
@@ -208,9 +220,36 @@ bool CLinuxRendererGLES::Configure(const VideoPicture &picture, float fps, unsig
   m_bValidated = false;
 
   if (!CServiceBroker::GetWinSystem()->SetVideoOutput(&picture))
+  {
     CLog::Log(LOGWARNING, "LinuxRendererGLES::Configure: SetVideoOutput failed");
+#ifdef HAVE_DVBRIDGE
+    if (KODI::WINDOWING::GBM::CWinSystemGbmGLESContext::DVBridgeRequested(&picture))
+    {
+      m_bConfigured = false;
+      return false;
+    }
+#endif
+  }
 
   CServiceBroker::GetWinSystem()->SetColorimetry(&picture);
+
+#ifdef HAVE_DVBRIDGE
+  m_dvRequested = KODI::WINDOWING::GBM::CWinSystemGbmGLESContext::DVBridgeRequested(&picture);
+  if (m_dvRequested)
+  {
+    auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
+        CServiceBroker::GetWinSystem());
+    m_passthroughHDR = false;
+    m_hdrFboActive = window && window->BeginDVBridge();
+    if (!m_hdrFboActive)
+    {
+      m_bConfigured = false;
+      CLog::Log(LOGERROR, "DVBridge: native output initialization rejected");
+      return false;
+    }
+    return true;
+  }
+#endif
 
   m_passthroughHDR = CServiceBroker::GetWinSystem()->SetHDR(&picture);
   CLog::Log(LOGDEBUG, "LinuxRendererGLES::Configure: HDR passthrough: {}",
@@ -251,6 +290,14 @@ void CLinuxRendererGLES::AddVideoPicture(const VideoPicture &picture, int index)
   buf.videoBuffer = picture.videoBuffer;
   buf.videoBuffer->Acquire();
   buf.loaded = false;
+  buf.doviMetadata = picture.doviMetadata;
+#ifdef HAVE_DVBRIDGE
+  buf.doviEnhancement = picture.doviEnhancement;
+  static std::atomic<uint64_t> sequence{0};
+  buf.doviSequence = ++sequence;
+#endif
+  buf.doviPts = picture.doviSourcePts == AV_NOPTS_VALUE ? DVD_NOPTS_VALUE :
+                  static_cast<double>(picture.doviSourcePts);
   buf.m_srcPrimaries = picture.color_primaries;
   buf.m_srcColSpace = picture.color_space;
   buf.m_srcColTransfer = picture.color_transfer;
@@ -269,6 +316,12 @@ void CLinuxRendererGLES::AddVideoPicture(const VideoPicture &picture, int index)
 void CLinuxRendererGLES::ReleaseBuffer(int idx)
 {
   CPictureBuffer &buf = m_buffers[idx];
+  buf.doviMetadata.Reset();
+#ifdef HAVE_DVBRIDGE
+  buf.doviEnhancement.reset();
+  buf.doviSequence = 0;
+#endif
+  buf.doviPts = DVD_NOPTS_VALUE;
   if (buf.videoBuffer)
   {
     buf.videoBuffer->Release();
@@ -1079,6 +1132,20 @@ void CLinuxRendererGLES::UnInit()
 
   glFinish();
 
+#ifdef HAVE_DVBRIDGE
+  if (m_dvRequested)
+  {
+    auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
+        CServiceBroker::GetWinSystem());
+    if (window && !window->EndDVBridgeAtStop())
+    {
+      CLog::Log(LOGERROR, "DVBridge: cannot restore output during renderer teardown");
+      return;
+    }
+    m_dvRequested = false;
+  }
+#endif
+
   // YUV textures
   for (int i = 0; i < NUM_BUFFERS; ++i)
   {
@@ -1178,6 +1245,14 @@ bool CLinuxRendererGLES::Render(unsigned int flags, int index)
   {
     m_currentField = FIELD_FULL;
   }
+
+#ifdef HAVE_DVBRIDGE
+  // The engine reads the decoded surface itself and waits for the decoder on
+  // the GPU: no texture is made of it and no fence of ours guards it (the
+  // engine's adapter keeps the surface until its frame is done).
+  if (m_dvRequested)
+    return m_buffers[index].videoBuffer && m_currentField == FIELD_FULL && RenderDVBridge(index);
+#endif
 
   // call texture load function
   if (!UploadTexture(index))

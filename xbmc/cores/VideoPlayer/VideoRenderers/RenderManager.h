@@ -79,7 +79,8 @@ public:
 
   RESOLUTION GetResolution();
   void UpdateResolution();
-  void TriggerUpdateResolution(float fps, int width, int height, std::string &stereomode);
+  void TriggerUpdateResolution(float fps, int width, int height, std::string &stereomode,
+                               bool nativeDV = false);
   void SetViewMode(int iViewMode);
   void PreInit();
   void UnInit();
@@ -176,6 +177,7 @@ protected:
   CCriticalSection m_presentlock;
   CCriticalSection m_datalock;
   bool m_bTriggerUpdateResolution = false;
+  std::atomic_bool m_nativeDVRate{false};
   bool m_bRenderGUI = true;
   bool m_renderedDebugOverlay = false;
   bool m_renderDebug = false;
@@ -239,6 +241,10 @@ protected:
   int m_lateframes = -1;
   double m_presentpts = 0.0;
   EPRESENTSTEP m_presentstep = PRESENT_IDLE;
+#ifdef HAVE_DVBRIDGE
+  bool m_probeControls{true};
+  unsigned m_probeFrames{0};
+#endif
   XbmcThreads::EndTime<> m_presentTimer;
   bool m_forceNext = false;
   int m_presentsource = 0;

@@ -10,6 +10,9 @@
 #ifdef HAVE_DVBRIDGE
 #include "DVDCodecs/Video/DVOutputSettings.h"
 #endif
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
+#endif
 
 #include "DVDCodecs/DVDCodecUtils.h"
 #include "DVDDemuxers/DVDDemux.h"
@@ -2455,6 +2458,15 @@ void CVideoPlayer::HandlePlaySpeed()
       }
 
       m_syncStartPtsWait.reset();
+#ifdef HAVE_DVBRIDGE
+      const char* startupTrace = std::getenv("DV_PRIVATE_FRAME_TIMING");
+      if (startupTrace && std::strcmp(startupTrace, "1") == 0)
+        CLog::Log(LOGINFO,
+            "Private source startup sync: clock={} video_start={} video_cache={} audio_start={} audio_cache={}",
+            clock, m_CurrentVideo.starttime, m_CurrentVideo.cachetime,
+            m_CurrentAudio.id >= 0 ? m_CurrentAudio.starttime : DVD_NOPTS_VALUE,
+            m_CurrentAudio.id >= 0 ? m_CurrentAudio.cachetime : 0.0);
+#endif
       m_clock.Discontinuity(clock);
       m_CurrentAudio.syncState = IDVDStreamPlayer::SYNC_INSYNC;
       m_CurrentAudio.avsync = CCurrentStream::AV_SYNC_NONE;
@@ -4699,13 +4711,26 @@ bool CVideoPlayer::OpenVideoStream(CDVDStreamInfo& hint, bool reset)
                                                    (double)DVD_TIME_BASE * hint.fpsscale /
                                                    (hint.fpsrate * (hint.interlaced ? 2 : 1)));
 
-      RESOLUTION res = CResolutionUtils::ChooseBestResolution(static_cast<float>(framerate), hint.width, hint.height, !hint.stereo_mode.empty());
+      bool nativeDV = false;
+#ifdef HAVE_DVBRIDGE
+      nativeDV = DVBRIDGE::WantsNativeOutput(hint);
+#endif
+      RESOLUTION res = CResolutionUtils::ChooseBestResolution(static_cast<float>(framerate), hint.width, hint.height, !hint.stereo_mode.empty(), nativeDV);
+#ifdef HAVE_DVBRIDGE
+      DVBRIDGE::ExpectNativeOutput(nativeDV);
+      DVBRIDGE::ExpectVideoModeset(true);
+#endif
       // CloseFile() blocks the app thread in StopThread(), don't wait for it past that
       CServiceBroker::GetWinSystem()->GetGfxContext().SetVideoResolution(res, false,
                                                                          &GetStopEvent());
+#ifdef HAVE_DVBRIDGE
+      DVBRIDGE::ExpectNativeOutput(false);
+      DVBRIDGE::ExpectVideoModeset(false);
+#endif
       if (m_bStop)
         return false;
-      m_renderManager.TriggerUpdateResolution(framerate, hint.width, hint.height, hint.stereo_mode);
+      m_renderManager.TriggerUpdateResolution(framerate, hint.width, hint.height, hint.stereo_mode,
+                                              nativeDV);
     }
   }
 
@@ -4749,6 +4774,17 @@ bool CVideoPlayer::OpenVideoStream(CDVDStreamInfo& hint, bool reset)
     player->SendMessage(std::make_shared<CDVDMsg>(CDVDMsg::GENERAL_RESET), 0);
 
   m_HasVideo = true;
+
+#ifdef HAVE_DVBRIDGE
+  const char* earlyFullscreen = std::getenv("DV_PRIVATE_STARTUP_FULLSCREEN");
+  if (m_CurrentVideo.id < 0 && m_playerOptions.fullscreen &&
+      DVBRIDGE::WantsNativeOutput(hint) && earlyFullscreen &&
+      std::strcmp(earlyFullscreen, "1") == 0)
+  {
+    // Prepare the playback GUI before native setup releases the playback clock.
+    CServiceBroker::GetAppMessenger()->PostMsg(TMSG_SWITCHTOFULLSCREEN);
+  }
+#endif
 
   static_cast<IDVDStreamPlayerVideo*>(player)->SendMessage(
       std::make_shared<CDVDMsg>(CDVDMsg::PLAYER_REQUEST_STATE), 1);
@@ -5909,6 +5945,20 @@ void CVideoPlayer::UpdatePlayState(double timeout)
     return;
 
   SPlayerState state(m_State);
+
+#ifdef HAVE_DVBRIDGE
+  const char* avTiming = std::getenv("DV_PRIVATE_AV_TIMING");
+  if (avTiming && std::strcmp(avTiming, "1") == 0 &&
+      m_CurrentAudio.id >= 0 && m_CurrentVideo.id >= 0)
+  {
+    const double audioPts = m_VideoPlayerAudio->GetCurrentPts();
+    const double videoPts = m_VideoPlayerVideo->GetCurrentPts();
+    if (audioPts != DVD_NOPTS_VALUE && videoPts != DVD_NOPTS_VALUE)
+      CLog::Log(LOGINFO,
+          "Private source AV timing: audio_pts={} video_pts={} delta_ms={} speed={}",
+          audioPts, videoPts, DVD_TIME_TO_MSEC(audioPts - videoPts), m_playSpeed);
+  }
+#endif
 
   state.dts = DVD_NOPTS_VALUE;
   if (m_CurrentVideo.dts != DVD_NOPTS_VALUE)

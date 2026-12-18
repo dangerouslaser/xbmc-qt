@@ -41,3 +41,6 @@ if(ADDONS_CONFIGURE_AT_STARTUP)
 endif()
 
 core_add_library(linuxsupport)
+if(ENABLE_DVBRIDGE)
+  target_link_libraries(${CORE_LIBRARY} PRIVATE dvbridge_core)
+endif()

@@ -49,4 +49,23 @@ if(TARGET ${APP_NAME_LC}::OpenGLES AND ("android" IN_LIST CORE_PLATFORM_NAME_LC 
                       OverlayRendererGLES.cpp)
 endif()
 
+if(ENABLE_DVBRIDGE)
+  if(NOT TARGET ${APP_NAME_LC}::OpenGLES OR NOT "gbm" IN_LIST CORE_PLATFORM_NAME_LC OR
+     NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "DVBridge requires the GBM/OpenGL ES platform")
+  endif()
+  set(DVBRIDGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/tools/dvbridge" CACHE PATH "DVBridge common source directory")
+  add_subdirectory("${DVBRIDGE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/dvbridge-core")
+  file(READ "${DVBRIDGE_SOURCE_DIR}/pack_gles300.vert" DVBRIDGE_VERTEX_SOURCE)
+  file(READ "${DVBRIDGE_SOURCE_DIR}/pack_gles300.frag" DVBRIDGE_FRAGMENT_SOURCE)
+  configure_file(DVBridgeShaders.h.in DVBridgeShaders.h @ONLY)
+  list(APPEND SOURCES DVBridgeGLES.cpp DVPrivateSource.cpp DVPrivateScanout.cpp DVPrivateVulkan.cpp
+                      dv_scanout_slots.cpp)
+  list(APPEND HEADERS DVBridgeGLES.h DVPrivateSource.h DVPrivateScanout.h DVPrivateVulkan.h dv_scanout_slots.h)
+endif()
+
 core_add_library(videorenderers)
+if(ENABLE_DVBRIDGE)
+  target_link_libraries(${CORE_LIBRARY} PRIVATE dvbridge_core)
+  target_include_directories(${CORE_LIBRARY} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
