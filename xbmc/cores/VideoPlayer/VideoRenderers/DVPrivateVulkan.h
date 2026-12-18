@@ -45,6 +45,8 @@ public:
   /* The SDR display the settings ask for (DV_SDR_TARGET) is one the library
    * takes: without that there is no SDR output, rather than another display's. */
   static bool SDRDisplayUsable();
+  /* The library has the upscaler (dvvk_set_scaler, an optional symbol). */
+  static bool HasScaler();
   /* Enhancement layer upscaling Annex B (Master Reference), not Bilinear:
    * the setting as it is now. An engine keeps the value it started with
    * (CDVPrivateSource::MasterReference). */
@@ -132,6 +134,12 @@ private:
   decltype(&dvvk_set_output_mode) m_setOutputMode{nullptr};    // optional (HDR10 output)
   decltype(&dvvk_output_signal) m_outputSignal{nullptr};       // optional (HDR10 output)
   decltype(&dvvk_hdr10plus_packet) m_hdr10PlusPacket{nullptr}; // optional (HDR10+ output)
+  decltype(&dvvk_set_scaler) m_setScaler{nullptr};             // optional (the upscaler)
+  // Picture upscaling (DV_UPSCALER, DV_UPSCALER_SD): the method asked for sources of 1080p and
+  // above and for smaller ones (DVVK_SCALER_*), and the one the engine has.
+  uint32_t m_scalerLarge{DVVK_SCALER_BILINEAR}, m_scalerSmall{DVVK_SCALER_BILINEAR};
+  uint32_t m_scaler{DVVK_SCALER_BILINEAR};
+  void SelectScaler(const dv_source_geometry& geometry);
   // The output mode the engine has (DVVK_OUTPUT_*): DVBRIDGE::playbackSDR and
   // playbackTunnelHDR10 for each frame, and the last HDR10 signal logged.
   uint32_t m_outputMode{DVVK_OUTPUT_DV};

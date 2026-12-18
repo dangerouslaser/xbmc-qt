@@ -2,6 +2,7 @@
 #include "DVPrivateVulkan.h"
 #include "ServiceBroker.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackInfo.h"
 #include "dialogs/GUIDialogKaiToast.h"
 #include "messaging/ApplicationMessenger.h"
 #include "resources/LocalizeStrings.h"
@@ -550,6 +551,79 @@ void CDVPrivateVulkan::PublishHDR10Plus(uint64_t ticket, int64_t pts)
   DVBRIDGE::PublishTunnelHDR10Plus(packet);
 }
 
+bool CDVPrivateVulkan::HasScaler()
+{
+  static std::once_flag probed;
+  static bool has = false;
+  if (!Usable())
+    return false;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    has = dlsym(handle, "dvvk_set_scaler") != nullptr;
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: upscaler {}", library, has ? "available" : "not available");
+  });
+  return has;
+}
+
+bool DVBRIDGE::UpscalerAvailable(const std::string& /*condition*/, const std::string& /*value*/,
+                                 const std::shared_ptr<const CSetting>& /*setting*/)
+{
+  // (also shown while one is saved without the upscaler, so it can be set back)
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
+  return CDVPrivateVulkan::HasScaler() || settings->GetInt("dvbridge.upscalerhd") != 0 ||
+         settings->GetInt("dvbridge.upscalersd") != 0;
+}
+
+namespace
+{
+// DV_UPSCALER, DV_UPSCALER_SD: bilinear (the default), fsr1 (EASU) or fsr1-sharp (EASU, then
+// RCAS).
+uint32_t ScalerFromEnv(const char* variable)
+{
+  if (EnvIs(variable, "fsr1"))
+    return DVVK_SCALER_FSR1_EASU;
+  if (EnvIs(variable, "fsr1-sharp"))
+    return DVVK_SCALER_FSR1_RCAS;
+  if (const char* value = std::getenv(variable); value && value[0] && std::strcmp(value, "bilinear"))
+    CLog::Log(LOGWARNING, "Vulkan engine: {}={} is not bilinear, fsr1 or fsr1-sharp; bilinear",
+              variable, value);
+  return DVVK_SCALER_BILINEAR;
+}
+
+const char* ScalerName(uint32_t method)
+{
+  return method == DVVK_SCALER_FSR1_RCAS   ? "FSR 1 + sharpening (RCAS)"
+         : method == DVVK_SCALER_FSR1_EASU ? "FSR 1 (EASU)"
+                                           : "bilinear";
+}
+} // namespace
+
+void CDVPrivateVulkan::SelectScaler(const dv_source_geometry& geometry)
+{
+  // 1080p and above: 1920 wide or 1080 high (a 1920x800 film too), as CroqueMr's CB1 sorts them.
+  const bool large = geometry.width >= 1920 || geometry.height >= 1080;
+  uint32_t& want = large ? m_scalerLarge : m_scalerSmall;
+  if (want == m_scaler)
+    return;
+  const int result = m_setScaler ? m_setScaler(m_engine, want) : -2;
+  if (result != 0)
+  {
+    // Not another method in its place: the one the engine has, and not asked again.
+    CLog::Log(LOGERROR, "Vulkan engine: this library has no upscaler {} ({}); {} stays",
+              ScalerName(want), result, ScalerName(m_scaler));
+    want = m_scaler;
+    return;
+  }
+  m_scaler = want;
+  CLog::Log(LOGINFO, "Vulkan engine upscaler: {} for enlarged pictures of {} sources",
+            ScalerName(m_scaler), large ? "1080p and larger" : "smaller");
+}
+
 bool CDVPrivateVulkan::MasterReference()
 {
   // dvbridge.elupscaler: annexb (the default) or bilinear (DVEngineSettings).
@@ -594,6 +668,11 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_setOutputMode = reinterpret_cast<decltype(m_setOutputMode)>(dlsym(m_library, "dvvk_set_output_mode"));
   m_outputSignal = reinterpret_cast<decltype(m_outputSignal)>(dlsym(m_library, "dvvk_output_signal"));
   m_hdr10PlusPacket = reinterpret_cast<decltype(m_hdr10PlusPacket)>(dlsym(m_library, "dvvk_hdr10plus_packet"));
+  // A new engine enlarges with bilinear until a picture's tier asks for another method.
+  m_setScaler = reinterpret_cast<decltype(m_setScaler)>(dlsym(m_library, "dvvk_set_scaler"));
+  m_scaler = DVVK_SCALER_BILINEAR;
+  m_scalerLarge = ScalerFromEnv("DV_UPSCALER");
+  m_scalerSmall = ScalerFromEnv("DV_UPSCALER_SD");
   if (!m_setOutputMode || !m_outputSignal)
     m_setOutputMode = nullptr, m_outputSignal = nullptr, m_hdr10PlusPacket = nullptr;
   // Reading Kodi's GUI framebuffer in place needs the flag and the read fences.
@@ -894,6 +973,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   uint64_t ticket = 0;
   m_sourceHLG = input.transfer == DV_SOURCE_TRANSFER_HLG;
   SelectOutputMode();
+  SelectScaler(geometry);
   // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
   // picture of the other kind is never written, whatever kept the engine from changing.
   if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR) ||
@@ -904,6 +984,15 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   if (result == 0)
   {
     DVBRIDGE::pictureSDRBT2020.store(m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020);
+    // The upscaler the engine used (scaler.rs effective): an enlarged picture's, neither side
+    // smaller (a resized plan is never the source's own size).
+    const bool enlarged = frame.plan.dw && frame.plan.dw >= frame.plan.width &&
+                          frame.plan.dh >= frame.plan.height;
+    CDVPlaybackInfo::upscaler.store(
+        !enlarged ? 0u
+        : CDVPlaybackInfo::ENLARGED | (m_scaler == DVVK_SCALER_FSR1_RCAS   ? CDVPlaybackInfo::RCAS
+                                       : m_scaler == DVVK_SCALER_FSR1_EASU ? CDVPlaybackInfo::FSR1
+                                                                           : 0u));
     PublishSignal(pts);
     PublishHDR10Plus(ticket, pts);
   }
@@ -1036,6 +1125,7 @@ bool CDVPrivateVulkan::Close()
     m_outputHLG = false;
     m_outputBT2020 = false;
     DVBRIDGE::pictureSDRBT2020.store(false);
+    CDVPlaybackInfo::upscaler.store(0);
     DVBRIDGE::PublishTunnelHDR10(nullptr);
     DVBRIDGE::PublishTunnelHDR10Plus({});
   }

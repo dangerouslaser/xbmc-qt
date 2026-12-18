@@ -59,6 +59,20 @@ inline const std::vector<Mapping>& Mappings()
        }},
       // Dolby Vision metadata: Original, CM4.0 auto (CB1's Auto 2 with the TV's peak; Auto by
       // the mastering peak without one), CM4.0 always (DVPrivateVulkan DmOptions).
+      // Picture upscaling of enlarged pictures, for sources of 1080p and above and smaller ones
+      // (DVPrivateVulkan SelectScaler: dvvk_set_scaler).
+      {"dvbridge.upscalerhd",
+       [](const Settings& s) -> Values {
+         static constexpr const char* methods[] = {"bilinear", "fsr1", "fsr1-sharp"};
+         const int method = s->GetInt("dvbridge.upscalerhd");
+         return {{"DV_UPSCALER", methods[method >= 0 && method <= 2 ? method : 0]}};
+       }},
+      {"dvbridge.upscalersd",
+       [](const Settings& s) -> Values {
+         static constexpr const char* methods[] = {"bilinear", "fsr1", "fsr1-sharp"};
+         const int method = s->GetInt("dvbridge.upscalersd");
+         return {{"DV_UPSCALER_SD", methods[method >= 0 && method <= 2 ? method : 0]}};
+       }},
       {"dvbridge.dvmetadata",
        [](const Settings& s) -> Values {
          switch (s->GetInt("dvbridge.dvmetadata"))

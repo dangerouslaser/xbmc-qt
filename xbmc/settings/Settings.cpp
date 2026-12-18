@@ -548,6 +548,8 @@ void CSettings::InitializeConditions()
   // SDR display, BT.2020 colours
   GetSettingsManager()->AddDynamicCondition("dvbridgesdrtarget", DVBRIDGE::SDRTargetAvailable);
   GetSettingsManager()->AddDynamicCondition("dvbridgesdrbt2020", DVBRIDGE::SDRBT2020Available);
+  // Picture upscaling
+  GetSettingsManager()->AddDynamicCondition("dvbridgeupscaler", DVBRIDGE::UpscalerAvailable);
 #endif
 }
 

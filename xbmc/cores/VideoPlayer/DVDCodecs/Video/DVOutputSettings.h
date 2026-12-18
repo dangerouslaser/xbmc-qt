@@ -259,6 +259,11 @@ bool SDRTargetAvailable(const std::string& condition,
 bool SDRBT2020Available(const std::string& condition,
                         const std::string& value,
                         const std::shared_ptr<const CSetting>& setting);
+// Picture upscaling is shown: the engine library has the upscaler (dvvk_set_scaler), or one is
+// saved (settings condition "dvbridgeupscaler", DVPrivateVulkan).
+bool UpscalerAvailable(const std::string& condition,
+                       const std::string& value,
+                       const std::shared_ptr<const CSetting>& setting);
 // The values of the custom SDR display's white, gamma and black (settings.xml's
 // "dvbridgesdrcustom" filler).
 void SDRCustomOptions(const std::shared_ptr<const CSetting>& setting,

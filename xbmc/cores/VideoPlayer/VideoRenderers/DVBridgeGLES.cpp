@@ -196,7 +196,8 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
                                                               : CDVPlaybackInfo::HDMI) |
                       (fel ? CDVPlaybackInfo::FEL : 0u) |
                       (DVBRIDGE::playbackSDR.load() && DVBRIDGE::pictureSDRBT2020.load()
-                           ? CDVPlaybackInfo::BT2020 : 0u);
+                           ? CDVPlaybackInfo::BT2020 : 0u) |
+                      CDVPlaybackInfo::upscaler.load();
       const char* trace = std::getenv("DV_PRIVATE_ROUTE_TRACE");
       if (entering && trace && std::strcmp(trace, "1") == 0)
         CLog::Log(LOGINFO, "Private source composition: pts={} enhancement={} fel={} prepared=true",

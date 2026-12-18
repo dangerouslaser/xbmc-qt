@@ -108,6 +108,10 @@ void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegion
         active & CDVPlaybackInfo::SDR
         ? (active & CDVPlaybackInfo::BT2020 ? "SDR / BT.2020, RGB 8-bit" : "SDR / BT.709, RGB 8-bit")
         : "N/A");
+    // The engine's upscaler, shown only while it enlarges the picture.
+    SetProperty("DV.Upscaler", !(active & CDVPlaybackInfo::ENLARGED) ? "N/A" :
+        active & CDVPlaybackInfo::RCAS ? "FSR 1 + sharpening" :
+        active & CDVPlaybackInfo::FSR1 ? "FSR 1" : "Bilinear");
     SetProperty("DV.Precision", metadata ? StringUtils::Format("{}-bit framebuffer", data.framebufferBits) : "N/A");
     SetProperty("DV.L1PQ", metadata && data.l1 ? StringUtils::Format("{} | {} | {}", data.pq[0], data.pq[1], data.pq[2]) : "N/A");
     const auto nits = [](unsigned pq) {
