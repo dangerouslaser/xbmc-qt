@@ -349,6 +349,83 @@
           </dependencies>
           <control type="toggle" />
         </setting>
+        <setting id="dvbridge.hdr10method" type="integer" label="45171" help="45172">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45173">0</option>
+              <option label="45174">1</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" on="property" name="dvbridgehdr10target" />
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.hdr10peak" type="integer" parent="dvbridge.hdr10method" label="45175" help="45176">
+          <level>1</level>
+          <default>1000</default>
+          <constraints>
+            <options>dvbridgehdr10target</options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" on="property" name="dvbridgehdr10target" />
+            <dependency type="visible" setting="dvbridge.hdr10method">1</dependency>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.hdr10black" type="integer" parent="dvbridge.hdr10method" label="45177" help="45178">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>
+              <option label="45179">0</option>
+              <option label="45180">1</option>
+              <option label="45181">2</option>
+              <option label="45151">3</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" on="property" name="dvbridgehdr10target" />
+            <dependency type="visible" setting="dvbridge.hdr10method">1</dependency>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.hdr10blackcustom" type="integer" parent="dvbridge.hdr10black" label="45182" help="45183">
+          <level>1</level>
+          <default>0</default>
+          <constraints>
+            <options>dvbridgehdr10target</options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" on="property" name="dvbridgehdr10target" />
+            <dependency type="visible" setting="dvbridge.hdr10method">1</dependency>
+            <dependency type="visible" setting="dvbridge.hdr10black">3</dependency>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
+        <setting id="dvbridge.hdr10gamut" type="integer" parent="dvbridge.hdr10method" label="45184" help="45185">
+          <level>1</level>
+          <default>2</default>
+          <constraints>
+            <options>
+              <option label="45186">2</option>
+              <option label="45187">3</option>
+              <option label="45188">1</option>
+            </options>
+          </constraints>
+          <dependencies>
+            <dependency type="visible" on="property" name="dvbridgehdr10target" />
+            <dependency type="visible" setting="dvbridge.hdr10method">1</dependency>
+            <dependency type="enable" setting="dvbridge.outputmode" operator="!is">2</dependency>
+          </dependencies>
+          <control type="spinner" format="string" />
+        </setting>
         <setting id="dvbridge.sdrtarget" type="integer" label="45146" help="45147">
           <level>1</level>
           <default>0</default>

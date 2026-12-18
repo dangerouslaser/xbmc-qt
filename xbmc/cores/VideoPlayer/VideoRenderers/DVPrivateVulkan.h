@@ -10,6 +10,7 @@
 #include <dv-engine-vk/dv_engine_vk.h>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 /* yblod's engine on Vulkan compute (DVVK_LIBRARY, yblod-engine/vk), YBLOD's
@@ -162,6 +163,11 @@ private:
   bool m_outputHLG{false};
   // ... and in BT.2020 (DVBRIDGE::playbackSDRBT2020, DVVK_SDR_BT2020).
   bool m_outputBT2020{false};
+  // HDR10 Rendering Reference (DV_HDR10_TARGET=1, read when the engine starts): the HDR10
+  // output's mode with DVVK_HDR10_TARGET and the display, while the library takes it.
+  bool m_hdr10Target{false};
+  dvvk_output_mode m_hdr10TargetMode{};
+  std::string m_hdr10TargetName;
   // Player-led Dolby Vision: the TV's target the mode was set for (DVBRIDGE::playbackTunnelLLDV).
   DVBRIDGE::LLDVTarget m_outputLLDV{};
   dvvk_hdr_signal m_loggedLLDVSignal{};

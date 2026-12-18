@@ -385,6 +385,8 @@ void CSettings::InitializeOptionFillers()
                                                      DVBRIDGE::OutputModeOptions);
   GetSettingsManager()->RegisterSettingOptionsFiller("dvbridgesdrcustom",
                                                      DVBRIDGE::SDRCustomOptions);
+  GetSettingsManager()->RegisterSettingOptionsFiller("dvbridgehdr10target",
+                                                     DVBRIDGE::HDR10TargetOptions);
 #endif
   GetSettingsManager()->RegisterSettingOptionsFiller("charsets", CCharsetConverter::SettingOptionsCharsetsFiller);
   GetSettingsManager()->RegisterSettingOptionsFiller("fonts", GUIFontManager::SettingOptionsFontsFiller);
@@ -472,6 +474,7 @@ void CSettings::UninitializeOptionFillers()
 #ifdef HAVE_DVBRIDGE
   GetSettingsManager()->UnregisterSettingOptionsFiller("dvbridgeoutputmodes");
   GetSettingsManager()->UnregisterSettingOptionsFiller("dvbridgesdrcustom");
+  GetSettingsManager()->UnregisterSettingOptionsFiller("dvbridgehdr10target");
 #endif
   GetSettingsManager()->UnregisterSettingOptionsFiller("charsets");
   GetSettingsManager()->UnregisterSettingOptionsFiller("fontheights");
@@ -550,6 +553,8 @@ void CSettings::InitializeConditions()
   GetSettingsManager()->AddDynamicCondition("dvbridgesdrbt2020", DVBRIDGE::SDRBT2020Available);
   // Picture upscaling
   GetSettingsManager()->AddDynamicCondition("dvbridgeupscaler", DVBRIDGE::UpscalerAvailable);
+  // HDR10 conversion (Rendering Reference)
+  GetSettingsManager()->AddDynamicCondition("dvbridgehdr10target", DVBRIDGE::HDR10TargetAvailable);
 #endif
 }
 

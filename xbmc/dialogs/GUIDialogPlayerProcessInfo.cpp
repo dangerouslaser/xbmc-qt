@@ -101,7 +101,8 @@ void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegion
                            !DVBRIDGE::playbackHDR10PlusFallback.load();
     SetProperty("DV.Mode", active & CDVPlaybackInfo::SDR ? "SDR conversion (Vulkan engine)" :
         active & CDVPlaybackInfo::HDR10
-        ? (hdr10plus ? "HDR10+ conversion (Master Reference)" : "HDR10 conversion (Master Reference)") :
+        ? (active & CDVPlaybackInfo::TARGET ? "HDR10 conversion (Rendering Reference)"
+           : hdr10plus ? "HDR10+ conversion (Master Reference)" : "HDR10 conversion (Master Reference)") :
         active & CDVPlaybackInfo::LLDV ? "Dolby Vision (player-led)" :
         active & CDVPlaybackInfo::HDMI ? "Dolby Vision (TV-Led)" : "Kodi default");
     SetProperty("DV.Transport", active & CDVPlaybackInfo::HDMI ? "RGB 8-bit (DV tunnel)" :

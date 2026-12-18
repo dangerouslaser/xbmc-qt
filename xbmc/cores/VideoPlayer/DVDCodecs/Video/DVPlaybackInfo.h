@@ -13,11 +13,16 @@ struct CDVPlaybackInfo
   // The engine enlarged the picture (Picture upscaling), with FSR 1 or FSR 1 and RCAS (else
   // bilinear).
   enum : unsigned { ENLARGED = 64, FSR1 = 128, RCAS = 256 };
+  // The HDR10 output in Rendering Reference (DVVK_HDR10_TARGET).
+  enum : unsigned { TARGET = 1024 };
   inline static std::atomic<unsigned> presented{0};
   // The engine's last picture: 0, or ENLARGED and its method (DVPrivateVulkan).
   inline static std::atomic<unsigned> upscaler{0};
+  // The engine's output mode: 0, or TARGET (DVPrivateVulkan).
+  inline static std::atomic<unsigned> outputTarget{0};
 
-  // The display the engine maps to (player-led Dolby Vision): empty for the other outputs.
+  // The display the engine maps to (player-led Dolby Vision, HDR10 Rendering Reference): empty
+  // for the other outputs.
   static void SetTarget(std::string target)
   {
     std::lock_guard lock(TargetLock());

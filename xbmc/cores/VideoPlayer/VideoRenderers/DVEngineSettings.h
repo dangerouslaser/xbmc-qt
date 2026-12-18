@@ -47,6 +47,19 @@ inline Values Bool(const Settings& settings, const char* id, const Values& on, c
   return settings->GetBool(id) ? on : off;
 }
 
+// HDR10 Rendering Reference's black: CroqueMr's CB1 presets OLED 0, LCD 0.005, projector 0.05
+// cd/m2, or the custom value (0.0001 cd/m2 in the setting).
+inline Values HDR10TargetBlack(const Settings& s)
+{
+  static constexpr const char* presets[] = {"0", "0.005", "0.05"};
+  const int preset = s->GetInt("dvbridge.hdr10black");
+  if (preset >= 0 && preset <= 2)
+    return {{"DV_HDR10_TARGET_BLACK", presets[preset]}};
+  const int black = s->GetInt("dvbridge.hdr10blackcustom");
+  return {{"DV_HDR10_TARGET_BLACK",
+           StringUtils::Format("{:.4f}", (black >= 0 && black <= 5000 ? black : 0) / 10000.0)}};
+}
+
 inline const std::vector<Mapping>& Mappings()
 {
   static const std::vector<Mapping> mappings = {
@@ -135,6 +148,24 @@ inline const std::vector<Mapping>& Mappings()
       {"dvbridge.sdrbt2020",
        [](const Settings& s) { return Bool(s, "dvbridge.sdrbt2020", {{"DV_SDR_BT2020", "1"}},
                                            {{"DV_SDR_BT2020", "0"}}); }},
+      // The HDR10 conversion: Master Reference (the default) or Rendering Reference to the
+      // display described here (DVPrivateVulkan Hdr10Target).
+      {"dvbridge.hdr10method",
+       [](const Settings& s) -> Values {
+         return {{"DV_HDR10_TARGET", s->GetInt("dvbridge.hdr10method") == 1 ? "1" : "0"}};
+       }},
+      {"dvbridge.hdr10peak",
+       [](const Settings& s) -> Values {
+         const int nits = s->GetInt("dvbridge.hdr10peak");
+         return {{"DV_HDR10_TARGET_PEAK", std::to_string(nits >= 50 && nits <= 10000 ? nits : 1000)}};
+       }},
+      {"dvbridge.hdr10black", HDR10TargetBlack},
+      {"dvbridge.hdr10blackcustom", HDR10TargetBlack},
+      {"dvbridge.hdr10gamut",
+       [](const Settings& s) -> Values {
+         const int gamut = s->GetInt("dvbridge.hdr10gamut");
+         return {{"DV_HDR10_TARGET_GAMUT", gamut == 1 ? "bt709" : gamut == 3 ? "bt2020" : "p3"}};
+       }},
       // Performance (Kodi's GUI composition over the video)
       {"dvbridge.guicache",
        [](const Settings& s) { return Bool(s, "dvbridge.guicache", {{"DV_PRIVATE_GUI_CACHE", "1"}},

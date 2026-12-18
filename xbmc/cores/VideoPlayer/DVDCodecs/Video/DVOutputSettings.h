@@ -303,6 +303,16 @@ bool SDRBT2020Available(const std::string& condition,
 bool UpscalerAvailable(const std::string& condition,
                        const std::string& value,
                        const std::shared_ptr<const CSetting>& setting);
+// The HDR10 conversion's Rendering Reference settings are shown: this connection has the HDR10
+// output and the engine library takes DVVK_HDR10_TARGET, or Rendering Reference is saved (so it
+// can be set back). Settings condition "dvbridgehdr10target", WinSystemGbmGLESContext; the
+// filler of the same name gives the display's peak and custom black values.
+bool HDR10TargetAvailable(const std::string& condition,
+                          const std::string& value,
+                          const std::shared_ptr<const CSetting>& setting);
+void HDR10TargetOptions(const std::shared_ptr<const CSetting>& setting,
+                        IntegerSettingOptions& list,
+                        int& current);
 // The values of the custom SDR display's white, gamma and black (settings.xml's
 // "dvbridgesdrcustom" filler).
 void SDRCustomOptions(const std::shared_ptr<const CSetting>& setting,

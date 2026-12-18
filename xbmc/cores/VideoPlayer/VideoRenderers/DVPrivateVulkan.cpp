@@ -366,6 +366,64 @@ dvvk_output_mode SdrMode(bool hlg, bool bt2020)
 }
 } // namespace
 
+namespace
+{
+// HDR10 Rendering Reference (DVVK_OUTPUT_HDR10 with DVVK_HDR10_TARGET: CroqueMr's CB1 Expert
+// recipe to a stated display), from the environment Settings > Player > Dolby Vision sets
+// (DVEngineSettings.h):
+//   DV_HDR10_TARGET        1: the HDR10 output maps to this display; else (the default) it is the
+//                          Master Reference conversion, and nothing below is read
+//   DV_HDR10_TARGET_PEAK   the display's peak, 50-10000 cd/m2 (1000)
+//   DV_HDR10_TARGET_BLACK  its black, 0-0.5 cd/m2 below the peak (0)
+//   DV_HDR10_TARGET_GAMUT  p3 (P3-D65, the default), bt2020 or bt709
+// False: not asked for, or (with a log line) values out of range or a library without it; the
+// HDR10 output is then the Master Reference conversion, an HDR10 picture all the same.
+bool Hdr10Target(dvvk_output_mode& mode, std::string& name)
+{
+  mode = {};
+  if (!EnvIs("DV_HDR10_TARGET", "1"))
+    return false;
+  const auto number = [](const char* variable, float fallback) {
+    const char* value = std::getenv(variable);
+    if (!value || !value[0])
+      return fallback;
+    char* end = nullptr;
+    const float parsed = std::strtof(value, &end);
+    return *end ? -1.0f : parsed;
+  };
+  const float peak = number("DV_HDR10_TARGET_PEAK", 1000.0f);
+  const float black = number("DV_HDR10_TARGET_BLACK", 0.0f);
+  const char* gamut = std::getenv("DV_HDR10_TARGET_GAMUT");
+  uint32_t primaries = 0; // (not a gamut: out of range)
+  if (!gamut || !gamut[0] || std::strcmp(gamut, "p3") == 0)
+    primaries = DVVK_GAMUT_P3D65;
+  else if (std::strcmp(gamut, "bt2020") == 0)
+    primaries = DVVK_GAMUT_BT2020;
+  else if (std::strcmp(gamut, "bt709") == 0)
+    primaries = DVVK_GAMUT_BT709;
+  static constexpr const char* gamuts[] = {"?", "BT.709", "P3-D65", "BT.2020"};
+  name = StringUtils::Format("{:g} nits, black {:.4f}, {}", peak, black, gamuts[primaries]);
+  const char* missing =
+      !(peak >= 50.0f && peak <= 10000.0f && black >= 0.0f && black <= 0.5f && black < peak &&
+        primaries)
+          ? "out of range"
+      : !(CDVPrivateVulkan::TargetFlags() & DVVK_HDR10_TARGET) ? "this engine library does not take it"
+                                                             : nullptr;
+  if (missing)
+  {
+    CLog::Log(LOGERROR, "Vulkan engine: no HDR10 Rendering Reference for the display {} ({}); the "
+              "HDR10 output is the Master Reference conversion", name, missing);
+    return false;
+  }
+  mode.mode = DVVK_OUTPUT_HDR10;
+  mode.flags = DVVK_HDR10_TARGET;
+  mode.peak_nits = peak;
+  mode.min_nits = black;
+  mode.reserved[DVVK_TARGET_GAMUT_WORD] = primaries;
+  return true;
+}
+} // namespace
+
 bool CDVPrivateVulkan::SDRDisplayUsable()
 {
   dvvk_output_mode mode;
@@ -494,7 +552,20 @@ void CDVPrivateVulkan::SelectOutputMode()
               m_dmOptions ? "; Dolby Vision metadata (CM4.0, L2) is not applied to it" : "");
     return;
   }
-  const int result = m_setOutputMode(m_engine, &mode);
+  // HDR10 Rendering Reference where asked for; where the engine refuses it, the Master Reference
+  // conversion (still the HDR10 output) for the rest of this engine.
+  if (want == DVVK_OUTPUT_HDR10 && m_hdr10Target)
+    mode = m_hdr10TargetMode;
+  int result = m_setOutputMode(m_engine, &mode);
+  if (result != 0 && (mode.flags & DVVK_HDR10_TARGET))
+  {
+    CLog::Log(LOGERROR, "Vulkan engine refused HDR10 Rendering Reference for the display {} ({}); "
+              "the Master Reference conversion", m_hdr10TargetName, result);
+    m_hdr10Target = false;
+    mode = {};
+    mode.mode = want;
+    result = m_setOutputMode(m_engine, &mode);
+  }
   if (result != 0)
   {
     // BT.2020 only where it is taken: the window signals BT.709 for the next picture.
@@ -512,7 +583,9 @@ void CDVPrivateVulkan::SelectOutputMode()
   m_outputHLG = want == DVVK_OUTPUT_SDR && m_sourceHLG;
   m_outputBT2020 = bt2020;
   m_outputLLDV = {};
-  CDVPlaybackInfo::SetTarget({});
+  const bool target = (mode.flags & DVVK_HDR10_TARGET) != 0;
+  CDVPlaybackInfo::SetTarget(target ? m_hdr10TargetName : std::string());
+  CDVPlaybackInfo::outputTarget.store(target ? CDVPlaybackInfo::TARGET : 0u);
   if (want == DVVK_OUTPUT_SDR)
     CLog::Log(LOGINFO, "Vulkan engine output: SDR{} ({}, {}, white {:.0f} cd/m2{}, {} range, {})",
               m_outputHLG ? " of an HLG video" : "", bt2020 ? "BT.2020" : "BT.709",
@@ -525,6 +598,9 @@ void CDVPrivateVulkan::SelectOutputMode()
                   : "",
               mode.flags & DVVK_SDR_LIMITED ? "limited" : "full",
               mode.flags & DVVK_SDR_NO_DITHER ? "rounded" : "dithered");
+  else if (target)
+    CLog::Log(LOGINFO, "Vulkan engine output: HDR10, Rendering Reference (CroqueMr's CB1 Expert) "
+              "to the display {} (BT.2020 PQ, 12-bit 4:2:2 through the tunnel)", m_hdr10TargetName);
   else
   CLog::Log(LOGINFO, "Vulkan engine output: {}", want == DVVK_OUTPUT_HDR10PLUS
             ? "HDR10+, the Master Reference reconstruction with per-picture HDR10+ metadata "
@@ -831,6 +907,7 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_setScaler = reinterpret_cast<decltype(m_setScaler)>(dlsym(m_library, "dvvk_set_scaler"));
   m_setDisplayPrimaries = reinterpret_cast<decltype(m_setDisplayPrimaries)>(
       dlsym(m_library, "dvvk_set_display_primaries"));
+  m_hdr10Target = Hdr10Target(m_hdr10TargetMode, m_hdr10TargetName);
   m_scaler = DVVK_SCALER_BILINEAR;
   m_scalerLarge = ScalerFromEnv("DV_UPSCALER");
   m_scalerSmall = ScalerFromEnv("DV_UPSCALER_SD");
@@ -1294,6 +1371,7 @@ bool CDVPrivateVulkan::Close()
     DVBRIDGE::pictureLLDV.store(false);
     CDVPlaybackInfo::upscaler.store(0);
     CDVPlaybackInfo::SetTarget({});
+    CDVPlaybackInfo::outputTarget.store(0);
     DVBRIDGE::PublishTunnelHDR10(nullptr);
     DVBRIDGE::PublishTunnelHDR10Plus({});
   }
