@@ -1,0 +1,162 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include "source_geometry.h"
+#include "source_input.h"
+#include "DVPrivateOverlay.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <gbm.h>
+#include <dv-engine-vk/dv_engine_vk.h>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+/* yblod's engine on Vulkan compute (DVVK_LIBRARY, yblod-engine/vk), YBLOD's
+ * only Dolby Vision renderer. It writes the private scanout buffers itself
+ * and reads the GUI in place (or from a GBM copy of Kodi's GUI texture).
+ * Frames are submitted without waiting (DV_VULKAN_ASYNC=0 waits for each):
+ * the engine puts the frame's fence on the scanout buffer as an implicit
+ * write fence, which the atomic commit waits for, and the caller keeps the
+ * decoded surfaces until Done() reports the ticket complete. */
+class CDVPrivateVulkan
+{
+public:
+  static constexpr int DV_VULKAN_FAILED = -8; // dv_status DV_BACKEND
+  /* dvvk_plan_in.el_scaler (ABI 3): the enhancement layer upscale. Annex B
+   * (the Master Reference filters; forced by cb1_contract) or bilinear. */
+  static_assert(DVVK_ABI_VERSION == 3, "Kodi's el_scaler values are those of engine ABI 3");
+  static constexpr uint32_t kElScalerAnnexB = DVVK_EL_ANNEXB;
+  static constexpr uint32_t kElScalerBilinear = DVVK_EL_BILINEAR;
+  /* The engine library loads with Kodi's ABI and has not failed to start. */
+  static bool Usable();
+  /* The engine library has HDR10 output (dvvk_set_output_mode and
+   * dvvk_output_signal, optional symbols): checked once, by loading it. */
+  static bool HasHDR10();
+  /* ... and HDR10+ output (dvvk_hdr10plus_packet, optional symbol). */
+  static bool HasHDR10Plus();
+  /* Enhancement layer upscaling Annex B (Master Reference), not Bilinear:
+   * the setting as it is now. An engine keeps the value it started with
+   * (CDVPrivateSource::MasterReference). */
+  static bool MasterReference();
+  /* The engine did not start, or failed more often than it may be started
+   * again: the current title restarts as plain base-layer playback, and the
+   * next title tries the engine again. After three such titles in a Kodi run
+   * the engine stays off until Kodi restarts, with one notification. */
+  static void StartFailed();
+  /* The window's view of playback, for StartFailed(): a video configured its
+   * output, and no video is playing any more. */
+  static void VideoConfigured();
+  static void PlaybackIdle();
+  bool Initialize(void* vaDisplay, int drmFd, gbm_device* device, gbm_bo* const* outputs,
+                  unsigned count, bool masterReference);
+  /* 0 the picture is in the slot (submitted; Ticket() names it); -2 not this
+   * engine's frame (ordinary picture); -8 the engine or a wait failed
+   * (outputs uncertain); other negative: rejected, nothing written. */
+  int Render(unsigned slot, unsigned blSurface, unsigned elSurface, const void* metadata,
+             size_t size, int64_t pts, const dv_source_geometry& geometry,
+             const dv_source_input& input, unsigned packet, bool refresh,
+             const DVPrivateOverlay* overlay);
+  /* A frame from these inputs would be the frame last submitted over again:
+   * the same surfaces, plan, metadata bytes and output mode, without an
+   * overlay in it or in the frame before it (the engine marks overlay edges
+   * in the metadata). refresh is the flag the next slot would carry. The
+   * packet id is left out: CB1's processing advances it only when the
+   * payload changes, and yblod's own would send the next id with the same
+   * payload, where holding the picture sends the same id again, as CB1 does.
+   * Never in HDR10+: a picture's packet carries the statistics of the
+   * picture before it until its own are measured. */
+  bool Repeats(unsigned blSurface, unsigned elSurface, const void* metadata, size_t size,
+               int64_t pts, const dv_source_geometry& geometry, const dv_source_input& input,
+               bool refresh, const DVPrivateOverlay* overlay) const;
+  bool Async() const { return m_async; }
+  uint64_t Ticket() const { return m_ticket; }
+  /* 1 frame `ticket` is complete (its error flags logged), 0 still running
+   * (with wait, after the timeout), -8 failure. */
+  int Done(uint64_t ticket, int64_t pts, bool wait);
+  void Reset();
+  /* A reset did not complete: the engine takes no more frames until Close(). */
+  bool Failed() const { return m_failed; }
+  bool Close();
+private:
+  bool InitializeGui(unsigned index);
+  bool CopyGui(const DVPrivateOverlay& overlay, unsigned index);
+  int Complete(uint64_t ticket, int64_t pts, bool wait, bool& range);
+  // The frame these inputs make (the output slot and packet id are the
+  // caller's); changes nothing.
+  dvvk_frame Frame(unsigned blSurface, unsigned elSurface, const void* metadata, size_t size,
+                   int64_t pts, const dv_source_geometry& geometry, const dv_source_input& input,
+                   bool refresh, const DVPrivateOverlay* overlay) const;
+  // The frame last submitted, for Repeats().
+  struct Submitted
+  {
+    bool valid{false};
+    dvvk_frame frame{};
+    std::vector<unsigned char> metadata;
+    uint32_t outputMode{DVVK_OUTPUT_DV};
+    bool overlay{false}, overlayBefore{false};
+  } m_last;
+  void* m_library{nullptr};
+  dvvk_engine* m_engine{nullptr};
+  decltype(&dvvk_create) m_create{nullptr};
+  decltype(&dvvk_set_output) m_setOutput{nullptr};
+  decltype(&dvvk_set_overlay) m_setOverlay{nullptr};
+  decltype(&dvvk_submit) m_submit{nullptr};
+  decltype(&dvvk_poll) m_poll{nullptr};
+  decltype(&dvvk_wait) m_wait{nullptr};
+  decltype(&dvvk_reset) m_reset{nullptr};
+  decltype(&dvvk_destroy) m_destroy{nullptr};
+  decltype(&dvvk_set_overlay_ex) m_setOverlayEx{nullptr};     // optional
+  decltype(&dvvk_implicit_failed) m_implicitFailed{nullptr};  // optional
+  decltype(&dvvk_drain) m_drain{nullptr};                     // optional
+  decltype(&dvvk_reset_checked) m_resetChecked{nullptr};      // optional
+  decltype(&dvvk_dm_status) m_dmStatus{nullptr};              // optional
+  decltype(&dvvk_set_output_mode) m_setOutputMode{nullptr};    // optional (HDR10 output)
+  decltype(&dvvk_output_signal) m_outputSignal{nullptr};       // optional (HDR10 output)
+  decltype(&dvvk_hdr10plus_packet) m_hdr10PlusPacket{nullptr}; // optional (HDR10+ output)
+  // The output mode the engine has (DVVK_OUTPUT_*): DVBRIDGE::playbackTunnelHDR10
+  // for each frame, and the last HDR10 signal logged.
+  uint32_t m_outputMode{DVVK_OUTPUT_DV};
+  uint32_t WantedOutputMode() const;
+  void SelectOutputMode();
+  void PublishSignal(int64_t pts);
+  // HDR10+ output: the frame's packet for the window (DVBRIDGE::PublishTunnelHDR10Plus).
+  void PublishHDR10Plus(uint64_t ticket, int64_t pts);
+  uint32_t m_hdr10PlusCoverage{UINT32_MAX}, m_hdr10PlusReason{UINT32_MAX};
+  unsigned m_hdr10PlusReports{0};
+  dvvk_hdr_signal m_loggedSignal{};
+  // Two GUI copies, made when the GUI framebuffer cannot be read in place:
+  // a new GUI goes into the one no frame in flight reads.
+  struct Gui
+  {
+    gbm_bo* bo{nullptr};
+    EGLImageKHR image{EGL_NO_IMAGE_KHR};
+    unsigned texture{0}, framebuffer{0};
+    int fd{-1};
+    dvvk_dmabuf dmabuf{};
+    uint64_t ticket{0}; // the last frame submitted reading it
+    bool ready{false};
+  } m_guis[2];
+  void ReleaseGui(Gui& gui);
+  gbm_device* m_device{nullptr};
+  EGLDisplay m_display{EGL_NO_DISPLAY};
+  PFNEGLDESTROYIMAGEKHRPROC m_destroyImage{nullptr};
+  unsigned m_readFramebuffer{0}, m_guiIndex{0};
+  DVPrivateOverlay m_gui{};
+  bool m_guiShown{false}, m_async{true};
+  bool m_guiDirect{false}; // the engine reads Kodi's GUI framebuffer in place
+  bool m_guiDirectSet{false}; // ... and m_gui is the buffer it was last given
+  uint64_t m_guiId{0}, m_ticket{0};
+  unsigned m_elScaler{kElScalerAnnexB}, m_reports{0}, m_colourReports{0}, m_rangeReports{0};
+  bool m_fel{true};
+  bool m_failed{false}; // a checked reset failed: no more frames until Close
+  // CM4 / L2 options for every frame (DV_VULKAN_CM4, DV_VULKAN_NO_L2), and
+  // the last result reported.
+  uint32_t m_dmOptions{0}, m_lastDmStatus{UINT32_MAX};
+  unsigned m_dmReports{0};
+  // CB1 Master Reference's processing for unscaled pictures (enhancement
+  // layer upscaling Annex B) and its metadata refresh rule over the pictures
+  // handed to the engine.
+  bool m_cb1{false}, m_cb1Refresh{true};
+  int64_t m_cb1LastPts{0};
+  uint64_t m_cb1Frames{0};
+};

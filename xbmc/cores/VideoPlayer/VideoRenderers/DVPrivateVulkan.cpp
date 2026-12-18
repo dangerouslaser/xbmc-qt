@@ -1,0 +1,820 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "DVPrivateVulkan.h"
+#include "ServiceBroker.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#include "dialogs/GUIDialogKaiToast.h"
+#include "messaging/ApplicationMessenger.h"
+#include "resources/LocalizeStrings.h"
+#include "resources/ResourcesComponent.h"
+#include "utils/log.h"
+#include "windowing/gbm/WinSystemGbm.h"
+#include <GLES3/gl3.h>
+#include <drm_fourcc.h>
+#include <dlfcn.h>
+#include <unistd.h>
+#include <xf86drm.h>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+namespace
+{
+// Its library is missing or of another ABI, or it failed to start for three
+// titles: Dolby Vision titles play as plain base-layer video until Kodi restarts.
+std::atomic<bool> engineFailed{false};
+std::atomic<bool> failureReported{false};
+// A title whose engine did not start plays without it: 1 from the failure
+// until that title's restart has configured its output, 2 while it plays.
+std::atomic<int> titleWithout{0};
+std::atomic<unsigned> startFailures{0};
+constexpr unsigned kStartFailureLimit = 3;
+
+void ReportUnavailable(const char* reason)
+{
+  engineFailed = true;
+  if (failureReported.exchange(true))
+    return;
+  CLog::Log(LOGERROR, "Dolby Vision: the Vulkan engine is not available ({}); Dolby Vision titles "
+            "play as plain base-layer video until Kodi restarts", reason);
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, strings.Get(45010),
+                                        strings.Get(45100));
+}
+
+bool EnvIs(const char* name, const char* value)
+{
+  const char* current = std::getenv(name);
+  return current && std::strcmp(current, value) == 0;
+}
+
+unsigned EnvNumber(const char* name, unsigned fallback, unsigned limit)
+{
+  const char* value = std::getenv(name);
+  if (!value || !value[0]) return fallback;
+  char* end = nullptr;
+  const unsigned long number = std::strtoul(value, &end, 10);
+  if (*end || number > limit)
+  {
+    CLog::Log(LOGWARNING, "Vulkan engine: {}={} is not 0-{}; using {}", name, value, limit, fallback);
+    return fallback;
+  }
+  return static_cast<unsigned>(number);
+}
+
+// CroqueMr's optional CM2.9 -> CM4.0 metadata and L2 trim removal
+// (dvvk_plan_in.dm_options): DV_VULKAN_CM4 off, no-l2, always, auto, auto2;
+// DV_VULKAN_CM4_TRIGGER (auto) source, 1000, 2000, 4000, 10000;
+// DV_VULKAN_CM4_HEADROOM (auto2) 0-50 %; DV_VULKAN_TV_PEAK in nits (0: the
+// TV's EDID); DV_VULKAN_NO_L2=1. Metadata only: no pixel changes.
+// Settings > Player > Dolby Vision > Dolby Vision metadata "CM4.0 auto" is
+// auto2 (L1 max within the TV's peak plus the headroom); without a known TV
+// peak it is auto with a 1000-nit trigger (mastered at up to 1000 nits).
+uint32_t DmOptions()
+{
+  static const char* const modes[] = {"off", "no-l2", "always", "auto", "auto2"};
+  static const char* const triggers[] = {"source", "1000", "2000", "4000", "10000"};
+  const char* mode = std::getenv("DV_VULKAN_CM4");
+  const char* trigger = std::getenv("DV_VULKAN_CM4_TRIGGER");
+  unsigned m = 0, t = 0;
+  if (mode && mode[0])
+  {
+    while (m < 5 && std::strcmp(mode, modes[m]) != 0) ++m;
+    if (m == 5)
+    {
+      CLog::Log(LOGWARNING, "Vulkan engine: DV_VULKAN_CM4={} is not off, no-l2, always, auto or auto2; off", mode);
+      m = 0;
+    }
+  }
+  if (trigger && trigger[0])
+  {
+    while (t < 5 && std::strcmp(trigger, triggers[t]) != 0) ++t;
+    if (t == 5)
+    {
+      CLog::Log(LOGWARNING, "Vulkan engine: DV_VULKAN_CM4_TRIGGER={} is not source, 1000, 2000, 4000 or 10000; source",
+                trigger);
+      t = 0;
+    }
+  }
+  const unsigned headroom = EnvNumber("DV_VULKAN_CM4_HEADROOM", 20, 50);
+  unsigned peak = EnvNumber("DV_VULKAN_TV_PEAK", 0, 10000);
+  if (!peak && (m == DVVK_CM4_AUTO2 || (m == DVVK_CM4_AUTO && t == 0)))
+  {
+    const auto* window = dynamic_cast<const KODI::WINDOWING::GBM::CWinSystemGbm*>(
+        CServiceBroker::GetWinSystem());
+    peak = window ? window->DisplayPeakNits() : 0;
+    if (peak)
+      CLog::Log(LOGINFO, "Vulkan engine CM4: TV peak {} nits from the TV's EDID", peak);
+    else if (m == DVVK_CM4_AUTO2)
+    {
+      m = DVVK_CM4_AUTO;
+      t = 1; // 1000 nits
+      CLog::Log(LOGINFO, "Vulkan engine CM4: no TV peak (setting or EDID); auto by the mastering peak (1000 nits)");
+    }
+  }
+  const bool noL2 = EnvIs("DV_VULKAN_NO_L2", "1");
+  if (!m && !noL2) return 0;   // the stream's metadata as is
+  return DVVK_DM_OPTIONS(m, t, headroom, noL2, peak);
+}
+} // namespace
+
+bool CDVPrivateVulkan::Usable()
+{
+  if (engineFailed || titleWithout.load() != 0)
+    return false;
+  // The library loads and is the ABI Kodi was built with (checked once).
+  static std::once_flag probed;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+    {
+      CLog::Log(LOGERROR, "Vulkan engine load failed: {}", dlerror());
+      ReportUnavailable("library not loaded");
+      return;
+    }
+    auto abi = reinterpret_cast<uint32_t (*)()>(dlsym(handle, "dvvk_abi_version"));
+    const uint32_t version = abi ? abi() : 0;
+    dlclose(handle);
+    if (version != DVVK_ABI_VERSION)
+    {
+      CLog::Log(LOGERROR, "Vulkan engine {}: ABI {}, Kodi needs {}", library, version, DVVK_ABI_VERSION);
+      ReportUnavailable("library ABI mismatch");
+    }
+  });
+  return !engineFailed;
+}
+
+void CDVPrivateVulkan::StartFailed()
+{
+  // A cause that passes (memory, a GPU reset) must not cost Dolby Vision for
+  // the rest of the Kodi run; one that stays must not restart every title.
+  const unsigned failures = ++startFailures;
+  if (failures >= kStartFailureLimit)
+    ReportUnavailable("the engine did not start");
+  else
+    CLog::Log(LOGERROR, "Dolby Vision: the Vulkan engine did not start ({} of {}); this video plays as "
+              "plain base-layer video, the next one tries again", failures, kStartFailureLimit);
+  titleWithout = 1;
+  // The title that tried it starts again where it was, as plain playback.
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_RESTART);
+}
+
+void CDVPrivateVulkan::VideoConfigured()
+{
+  int restarting = 1;
+  titleWithout.compare_exchange_strong(restarting, 2);
+}
+
+void CDVPrivateVulkan::PlaybackIdle()
+{
+  int playing = 2;
+  titleWithout.compare_exchange_strong(playing, 0);
+}
+
+bool CDVPrivateVulkan::HasHDR10()
+{
+  static std::once_flag probed;
+  static bool has = false;
+  if (!Usable())
+    return false;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    has = dlsym(handle, "dvvk_set_output_mode") && dlsym(handle, "dvvk_output_signal");
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: HDR10 output {}", library, has ? "available" : "not available");
+  });
+  return has;
+}
+
+bool CDVPrivateVulkan::HasHDR10Plus()
+{
+  static std::once_flag probed;
+  static bool has = false;
+  if (!HasHDR10())
+    return false;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    has = dlsym(handle, "dvvk_hdr10plus_packet") != nullptr;
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: HDR10+ output {}", library, has ? "available" : "not available");
+  });
+  return has;
+}
+
+uint32_t CDVPrivateVulkan::WantedOutputMode() const
+{
+  // HDR10 when the window asks for it (the tunnel's format follows the
+  // signal this publishes), HDR10+ when it asks for that too, until a picture
+  // could not be represented as HDR10+ (then HDR10 for the rest of the
+  // title); otherwise Dolby Vision.
+  if (!DVBRIDGE::playbackTunnelHDR10.load())
+    return DVVK_OUTPUT_DV;
+  return DVBRIDGE::playbackTunnelHDR10Plus.load() && !DVBRIDGE::playbackHDR10PlusFallback.load() &&
+                 m_hdr10PlusPacket
+             ? DVVK_OUTPUT_HDR10PLUS
+             : DVVK_OUTPUT_HDR10;
+}
+
+void CDVPrivateVulkan::SelectOutputMode()
+{
+  const uint32_t want = WantedOutputMode();
+  if (want == m_outputMode)
+    return;
+  if (!m_setOutputMode)
+  {
+    if (want != DVVK_OUTPUT_DV && m_reports < 16)
+    {
+      ++m_reports;
+      CLog::Log(LOGERROR, "Vulkan engine: no HDR10 output in this library; Dolby Vision pictures");
+    }
+    return;
+  }
+  dvvk_output_mode mode{};
+  mode.mode = want;
+  const int result = m_setOutputMode(m_engine, &mode);
+  if (result != 0)
+  {
+    CLog::Log(LOGERROR, "Vulkan engine refused output mode {} ({})", want, result);
+    return;
+  }
+  m_outputMode = want;
+  CLog::Log(LOGINFO, "Vulkan engine output: {}", want == DVVK_OUTPUT_HDR10PLUS
+            ? "HDR10+, the Master Reference reconstruction with per-picture HDR10+ metadata "
+              "(BT.2020 PQ, 12-bit 4:2:2 through the tunnel)"
+            : want == DVVK_OUTPUT_HDR10
+            ? "HDR10, the Master Reference conversion (BT.2020 PQ, 12-bit 4:2:2 through the tunnel)"
+            : "Dolby Vision");
+}
+
+void CDVPrivateVulkan::PublishSignal(int64_t pts)
+{
+  dvvk_hdr_signal signal{};
+  // HDR10 and HDR10+ pictures carry the same static metadata.
+  if (m_outputMode == DVVK_OUTPUT_DV || !m_outputSignal || m_outputSignal(m_engine, &signal) != 0 ||
+      signal.mode != m_outputMode)
+  {
+    DVBRIDGE::PublishTunnelHDR10(nullptr);
+    return;
+  }
+  DVBRIDGE::TunnelHDR10Signal out;
+  std::memcpy(out.primaries, signal.primaries, sizeof(out.primaries));
+  out.white[0] = signal.white[0];
+  out.white[1] = signal.white[1];
+  out.maxLuminance = signal.max_luminance;
+  out.minLuminance = signal.min_luminance;
+  out.maxCll = signal.max_cll;
+  out.maxFall = signal.max_fall;
+  DVBRIDGE::PublishTunnelHDR10(&out);
+  if (std::memcmp(&signal, &m_loggedSignal, sizeof(signal)) != 0)
+  {
+    m_loggedSignal = signal;
+    CLog::Log(LOGINFO, "Vulkan engine HDR10 pts={}: mastering {} / {:.4f} cd/m2, MaxCLL {}, MaxFALL {}, "
+              "primaries {:.4f},{:.4f} {:.4f},{:.4f} {:.4f},{:.4f} white {:.4f},{:.4f}",
+              pts, signal.max_luminance, signal.min_luminance / 10000.0, signal.max_cll, signal.max_fall,
+              signal.primaries[0][0] / 50000.0, signal.primaries[0][1] / 50000.0,
+              signal.primaries[1][0] / 50000.0, signal.primaries[1][1] / 50000.0,
+              signal.primaries[2][0] / 50000.0, signal.primaries[2][1] / 50000.0,
+              signal.white[0] / 50000.0, signal.white[1] / 50000.0);
+  }
+}
+
+void CDVPrivateVulkan::PublishHDR10Plus(uint64_t ticket, int64_t pts)
+{
+  DVBRIDGE::TunnelHDR10PlusPacket packet;
+  if (m_outputMode != DVVK_OUTPUT_HDR10PLUS || !m_hdr10PlusPacket)
+  {
+    DVBRIDGE::PublishTunnelHDR10Plus(packet); // None
+    return;
+  }
+  // The packet is latched with its picture (the kernel's presentation contract: no_delay).
+  const uint32_t flags = DVBRIDGE::playbackHDR10PlusFlags.load() | DVVK_HDR10PLUS_NO_DELAY;
+  dvvk_hdr10plus_metadata metadata{};
+  const int result = m_hdr10PlusPacket(m_engine, ticket, flags, &metadata);
+  switch (result)
+  {
+    case 0:
+      packet.state = DVBRIDGE::TunnelHDR10PlusPacket::State::Send;
+      std::memcpy(packet.vsif, metadata.vsif, sizeof(packet.vsif));
+      if ((metadata.coverage != m_hdr10PlusCoverage || metadata.reason != m_hdr10PlusReason) &&
+          m_hdr10PlusReports < 16)
+      {
+        ++m_hdr10PlusReports;
+        CLog::Log(LOGINFO, "Vulkan engine HDR10+ pts={}: V{} coverage {} reason {} (statistics of "
+                  "frame {}: average maxRGB {:.1f} cd/m2, MaxSCL {:.0f}/{:.0f}/{:.0f}; curve error "
+                  "{:.4f}, colour error {:.4f})", pts, metadata.application_version,
+                  metadata.coverage, metadata.reason, metadata.statistics_ticket,
+                  metadata.average_maxrgb, metadata.maxscl[0], metadata.maxscl[1],
+                  metadata.maxscl[2], metadata.maximum_curve_pq_error,
+                  metadata.maximum_color_pq_error);
+      }
+      m_hdr10PlusCoverage = metadata.coverage;
+      m_hdr10PlusReason = metadata.reason;
+      break;
+    case 1:
+      // No finished picture's statistics yet: the property stays as it is.
+      packet.state = DVBRIDGE::TunnelHDR10PlusPacket::State::Keep;
+      break;
+    case DVVK_HDR10PLUS_FALLBACK:
+      // Not representable: HDR10 (the Master Reference conversion) for the rest of the title,
+      // from the next picture; this one is sent without HDR10+.
+      if (!DVBRIDGE::playbackHDR10PlusFallback.exchange(true))
+        CLog::Log(LOGWARNING, "Vulkan engine HDR10+ pts={}: not representable (coverage {} reason "
+                  "{}); HDR10 for the rest of this video", pts, metadata.coverage, metadata.reason);
+      break;
+    default:
+      packet.state = DVBRIDGE::TunnelHDR10PlusPacket::State::Keep;
+      if (m_hdr10PlusReports < 16)
+      {
+        ++m_hdr10PlusReports;
+        CLog::Log(LOGERROR, "Vulkan engine HDR10+ pts={}: no packet for frame {} ({})", pts, ticket,
+                  result);
+      }
+      break;
+  }
+  DVBRIDGE::PublishTunnelHDR10Plus(packet);
+}
+
+bool CDVPrivateVulkan::MasterReference()
+{
+  // dvbridge.elupscaler: annexb (the default) or bilinear (DVEngineSettings).
+  return !EnvIs("DV_EL_SCALER", "bilinear");
+}
+
+bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device,
+                                  gbm_bo* const* outputs, unsigned count, bool masterReference)
+{
+  if (m_library || !vaDisplay || drmFd < 0 || !device || !outputs || count < 2) return false;
+  for (unsigned slot = 0; slot < count; ++slot)
+    if (!outputs[slot]) return false;
+  const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+  if (!library || !library[0]) library = DVVK_LIBRARY;
+  m_library = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+  if (!m_library)
+  {
+    CLog::Log(LOGERROR, "Vulkan engine load failed: {}", dlerror());
+    return false;
+  }
+#define LOAD(member, symbol) member = reinterpret_cast<decltype(member)>(dlsym(m_library, #symbol)); if (!member) { CLog::Log(LOGERROR, "Vulkan engine: no {} in {}", #symbol, library); return false; }
+  LOAD(m_create, dvvk_create);
+  LOAD(m_setOutput, dvvk_set_output);
+  LOAD(m_setOverlay, dvvk_set_overlay);
+  LOAD(m_submit, dvvk_submit);
+  LOAD(m_poll, dvvk_poll);
+  LOAD(m_wait, dvvk_wait);
+  LOAD(m_reset, dvvk_reset);
+  LOAD(m_destroy, dvvk_destroy);
+#undef LOAD
+  // The structs Kodi was built with (dv_engine_vk.h) must be the library's.
+  auto abi = reinterpret_cast<uint32_t (*)()>(dlsym(m_library, "dvvk_abi_version"));
+  if (!abi || abi() != DVVK_ABI_VERSION)
+  {
+    CLog::Log(LOGERROR, "Vulkan engine {}: ABI {}, Kodi needs {}", library, abi ? abi() : 0u, DVVK_ABI_VERSION);
+    return false;
+  }
+  // A finite drain before destruction, and a reset that reports failure.
+  m_drain = reinterpret_cast<decltype(m_drain)>(dlsym(m_library, "dvvk_drain"));
+  m_resetChecked = reinterpret_cast<decltype(m_resetChecked)>(dlsym(m_library, "dvvk_reset_checked"));
+  m_dmStatus = reinterpret_cast<decltype(m_dmStatus)>(dlsym(m_library, "dvvk_dm_status"));
+  m_setOutputMode = reinterpret_cast<decltype(m_setOutputMode)>(dlsym(m_library, "dvvk_set_output_mode"));
+  m_outputSignal = reinterpret_cast<decltype(m_outputSignal)>(dlsym(m_library, "dvvk_output_signal"));
+  m_hdr10PlusPacket = reinterpret_cast<decltype(m_hdr10PlusPacket)>(dlsym(m_library, "dvvk_hdr10plus_packet"));
+  if (!m_setOutputMode || !m_outputSignal)
+    m_setOutputMode = nullptr, m_outputSignal = nullptr, m_hdr10PlusPacket = nullptr;
+  // Reading Kodi's GUI framebuffer in place needs the flag and the read fences.
+  m_setOverlayEx = reinterpret_cast<decltype(m_setOverlayEx)>(dlsym(m_library, "dvvk_set_overlay_ex"));
+  m_implicitFailed = reinterpret_cast<decltype(m_implicitFailed)>(dlsym(m_library, "dvvk_implicit_failed"));
+  // The engine logs its reasons on stderr (the journal).
+  if (m_create(drmFd, vaDisplay, &m_engine) != 0 || !m_engine)
+  {
+    m_engine = nullptr;
+    CLog::Log(LOGERROR, "Vulkan engine did not start (no Vulkan device for the DRM node?)");
+    return false;
+  }
+  for (unsigned slot = 0; slot < count; ++slot)
+  {
+    const int fd = gbm_bo_get_fd(outputs[slot]);
+    // The engine imports its own duplicate.
+    const int result = fd < 0 ? -1 : m_setOutput(m_engine, slot, fd, gbm_bo_get_stride(outputs[slot]));
+    if (fd >= 0) close(fd);
+    if (result != 0)
+    {
+      CLog::Log(LOGERROR, "Vulkan engine could not import scanout buffer {}", slot);
+      return false;
+    }
+  }
+  // Enhancement layer upscaling (dvbridge.elupscaler, DV_EL_SCALER):
+  //  annexb   Annex B (Master Reference): CB1 Master Reference's processing
+  //           (cb1_contract) for unscaled pictures, the Annex B EL filter for all;
+  //  bilinear yblod's own processing with the bilinear EL pass, for every picture.
+  m_cb1 = masterReference;
+  m_elScaler = m_cb1 ? kElScalerAnnexB : kElScalerBilinear;
+  m_fel = !EnvIs("DV_FEL", "0");
+  m_async = !EnvIs("DV_VULKAN_ASYNC", "0");
+  m_dmOptions = DmOptions();
+  m_device = device;
+  CLog::Log(LOGINFO, "Vulkan engine started ({}): el_scaler={} fel={} async={} cb1_reference={} dm_options={:#x}",
+            library, m_elScaler, m_fel, m_async, m_cb1, m_dmOptions);
+  return true;
+}
+
+void CDVPrivateVulkan::ReleaseGui(Gui& gui)
+{
+  if (gui.framebuffer) glDeleteFramebuffers(1, &gui.framebuffer);
+  if (gui.texture) glDeleteTextures(1, &gui.texture);
+  if (gui.image != EGL_NO_IMAGE_KHR) m_destroyImage(m_display, gui.image);
+  if (gui.fd >= 0) close(gui.fd);
+  if (gui.bo) gbm_bo_destroy(gui.bo);
+  gui = Gui{};
+}
+
+bool CDVPrivateVulkan::InitializeGui(unsigned index)
+{
+  // The engine reads the GUI as a dmabuf, top row first: a linear RGBA8 copy
+  // of Kodi's GUI texture (byte for byte, flipped by the blit when needed).
+  Gui& gui = m_guis[index];
+  m_display = eglGetCurrentDisplay();
+  auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
+  m_destroyImage = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+  using Target = void (*)(GLenum, void*);
+  auto target = reinterpret_cast<Target>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+  if (!create || !m_destroyImage || !target || m_display == EGL_NO_DISPLAY) return false;
+  gui.bo = gbm_bo_create(m_device, 3840, 2160, GBM_FORMAT_ABGR8888,
+                         GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR);
+  if (!gui.bo) return false;
+  gui.fd = gbm_bo_get_fd(gui.bo);
+  if (gui.fd < 0) return false;
+  const uint32_t stride = gbm_bo_get_stride(gui.bo);
+  const EGLint attrs[] = {EGL_WIDTH, 3840, EGL_HEIGHT, 2160, EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ABGR8888,
+      EGL_DMA_BUF_PLANE0_FD_EXT, gui.fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
+      EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(stride), EGL_NONE};
+  gui.image = create(m_display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
+  if (gui.image == EGL_NO_IMAGE_KHR) return false;
+  GLint texture, draw;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+  glGenTextures(1, &gui.texture);
+  glBindTexture(GL_TEXTURE_2D, gui.texture);
+  target(GL_TEXTURE_2D, gui.image);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glGenFramebuffers(1, &gui.framebuffer);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gui.framebuffer);
+  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gui.texture, 0);
+  const bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+  if (!complete || glGetError() != GL_NO_ERROR) return false;
+  gui.dmabuf.width = 3840;
+  gui.dmabuf.height = 2160;
+  gui.dmabuf.format = DRM_FORMAT_ABGR8888;
+  gui.dmabuf.modifier = DRM_FORMAT_MOD_LINEAR;
+  gui.dmabuf.num_planes = 1;
+  gui.dmabuf.fd[0] = gui.fd;
+  gui.dmabuf.fd[1] = gui.dmabuf.fd[2] = gui.dmabuf.fd[3] = -1;
+  gui.dmabuf.stride[0] = stride;
+  gui.ready = true;
+  return true;
+}
+
+bool CDVPrivateVulkan::CopyGui(const DVPrivateOverlay& overlay, unsigned index)
+{
+  GLint read, draw;
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+  const bool scissor = glIsEnabled(GL_SCISSOR_TEST), dither = glIsEnabled(GL_DITHER);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_DITHER);
+  if (!m_readFramebuffer) glGenFramebuffers(1, &m_readFramebuffer);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, m_readFramebuffer);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, overlay.texture, 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_guis[index].framebuffer);
+  if (overlay.flipY)
+    glBlitFramebuffer(0, 0, 3840, 2160, 0, 2160, 3840, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  else
+    glBlitFramebuffer(0, 0, 3840, 2160, 0, 0, 3840, 2160, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+  if (scissor) glEnable(GL_SCISSOR_TEST);
+  if (dither) glEnable(GL_DITHER);
+  // Flushed, the blit's fence is on the dmabuf; the engine waits for it on the GPU.
+  glFlush();
+  return glGetError() == GL_NO_ERROR;
+}
+
+dvvk_frame CDVPrivateVulkan::Frame(unsigned blSurface, unsigned elSurface, const void* metadata,
+                                   size_t size, int64_t pts, const dv_source_geometry& geometry,
+                                   const dv_source_input& input, bool refresh,
+                                   const DVPrivateOverlay* overlay) const
+{
+  const bool resized = geometry.destination_width &&
+      (geometry.destination_width != geometry.width || geometry.destination_height != geometry.height);
+  dvvk_frame frame{};
+  frame.plan.width = geometry.width;
+  frame.plan.height = geometry.height;
+  frame.plan.x = geometry.x;
+  frame.plan.y = geometry.y;
+  frame.plan.dw = resized ? geometry.destination_width : 0;
+  frame.plan.dh = resized ? geometry.destination_height : 0;
+  frame.plan.chroma_top_left = geometry.chroma_siting == DV_SOURCE_CHROMA_TOP_LEFT;
+  frame.plan.has_el = elSurface != UINT32_MAX;
+  frame.plan.nv12 = input.format == DV_SOURCE_INPUT_NV12;
+  frame.plan.el_scaler = m_elScaler;
+  frame.plan.fel = m_fel;
+  frame.plan.refresh = refresh;
+  // CB1 Master Reference's processing (CroqueMr's CB1, byte for byte): its
+  // siting (DVBridgeGLES chose it for this picture), 4:2:0 reshaping, no
+  // chroma pre-filter, the Annex B EL and 4:2:2 filters, its metadata block
+  // order, L5 and packet ids (the engine's own then). Unscaled pictures only,
+  // as CB1's; scaled ones stay yblod's. Its refresh: the first picture, a
+  // step back or a gap over 0.1 s; a repeated picture keeps its value.
+  if (m_cb1 && !resized)
+  {
+    frame.plan.cb1_contract = 1;
+    frame.plan.el_scaler = kElScalerAnnexB;
+    frame.plan.refresh = !m_cb1Frames ? true
+                         : pts != m_cb1LastPts ? pts < m_cb1LastPts || pts - m_cb1LastPts > 100000
+                                               : m_cb1Refresh;
+  }
+  frame.plan.pts = pts;
+  frame.plan.dm_options = m_dmOptions;
+  // The GUI colour stays that of the last GUI, so hiding it changes no coefficients.
+  const DVPrivateOverlay& colour = overlay ? *overlay : m_gui;
+  std::memcpy(frame.plan.rgb_to_lms, colour.rgbToLms, sizeof(frame.plan.rgb_to_lms));
+  frame.plan.white_nits = colour.whiteNits;
+  frame.bl_surface = blSurface;
+  frame.el_surface = elSurface;
+  frame.metadata = metadata;
+  frame.metadata_size = size;
+  frame.flags = DVVK_FRAME_AUTO_OVERLAY;
+  return frame;
+}
+
+bool CDVPrivateVulkan::Repeats(unsigned blSurface, unsigned elSurface, const void* metadata,
+                               size_t size, int64_t pts, const dv_source_geometry& geometry,
+                               const dv_source_input& input, bool refresh,
+                               const DVPrivateOverlay* overlay) const
+{
+  if (!m_engine || m_failed || !m_last.valid || overlay || m_last.overlay || m_last.overlayBefore ||
+      m_outputMode == DVVK_OUTPUT_HDR10PLUS || WantedOutputMode() != m_outputMode ||
+      m_last.outputMode != m_outputMode)
+    return false;
+  const dvvk_frame frame = Frame(blSurface, elSurface, metadata, size, pts, geometry, input, refresh, nullptr);
+  const dvvk_plan_in& a = frame.plan;
+  const dvvk_plan_in& b = m_last.frame.plan;
+  // Every member of the plan but the packet id (a new member is a new size).
+  static_assert(sizeof(dvvk_plan_in) == 160, "Repeats() compares dvvk_plan_in member by member");
+  return a.width == b.width && a.height == b.height && a.x == b.x && a.y == b.y && a.dw == b.dw &&
+         a.dh == b.dh && a.chroma_top_left == b.chroma_top_left && a.has_el == b.has_el &&
+         a.nv12 == b.nv12 && a.el_scaler == b.el_scaler && a.fel == b.fel && a.refresh == b.refresh &&
+         a.overlay == b.overlay && a.overlay_visible_before == b.overlay_visible_before &&
+         a.pts == b.pts && std::memcmp(a.rgb_to_lms, b.rgb_to_lms, sizeof(a.rgb_to_lms)) == 0 &&
+         a.white_nits == b.white_nits && a.cb1_contract == b.cb1_contract &&
+         a.dm_options == b.dm_options && frame.bl_surface == m_last.frame.bl_surface &&
+         frame.el_surface == m_last.frame.el_surface && frame.flags == m_last.frame.flags &&
+         frame.release_wait == m_last.frame.release_wait && size == m_last.metadata.size() &&
+         std::memcmp(metadata, m_last.metadata.data(), size) == 0;
+}
+
+int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurface,
+                             const void* metadata, size_t size, int64_t pts,
+                             const dv_source_geometry& geometry, const dv_source_input& input,
+                             unsigned packet, bool refresh, const DVPrivateOverlay* overlay)
+{
+  if (!m_engine || m_failed) return DV_VULKAN_FAILED;
+  m_guiDirect = overlay && overlay->dmabufFd >= 0 && m_setOverlayEx && m_implicitFailed;
+  if (m_guiDirect)
+  {
+    // Kodi's GUI framebuffer, read in place. Giving it to the engine says
+    // "new contents": the engine scans it all again and repaints the whole
+    // canvas. When GL has not touched the buffer since the engine was given
+    // it (Kodi skipped its GUI pass: no draw, no clear), the engine is not
+    // told again and keeps its scan and its damage.
+    static const bool skipUnchanged = !EnvIs("DV_PRIVATE_GUI_UNCHANGED_SKIP", "0");
+    const bool unchanged = skipUnchanged && m_guiShown && m_guiDirectSet &&
+                           overlay->writes == m_gui.writes && overlay->texture == m_gui.texture &&
+                           overlay->flipY == m_gui.flipY && overlay->dmabufFd == m_gui.dmabufFd &&
+                           overlay->dmabufFormat == m_gui.dmabufFormat &&
+                           overlay->dmabufStride == m_gui.dmabufStride &&
+                           overlay->dmabufOffset == m_gui.dmabufOffset &&
+                           overlay->dmabufModifier == m_gui.dmabufModifier;
+    if (!unchanged)
+    {
+      // Flushed, the GUI's writes are fenced on the buffer, and the engine's
+      // read fence on it makes the next GUI drawing wait on the GPU.
+      glFlush();
+      dvvk_dmabuf gui{};
+      gui.width = 3840;
+      gui.height = 2160;
+      gui.format = overlay->dmabufFormat;
+      gui.modifier = overlay->dmabufModifier;
+      gui.num_planes = 1;
+      gui.fd[0] = overlay->dmabufFd;
+      gui.fd[1] = gui.fd[2] = gui.fd[3] = -1;
+      gui.offset[0] = overlay->dmabufOffset;
+      gui.stride[0] = overlay->dmabufStride;
+      if (m_setOverlayEx(m_engine, &gui, ++m_guiId, DVVK_OVERLAY_FLIP_Y) != 0)
+      {
+        m_guiShown = m_guiDirectSet = false;
+        return -1;
+      }
+    }
+    m_gui = *overlay;
+    m_guiShown = m_guiDirectSet = true;
+  }
+  else if (overlay)
+  {
+    // A nonzero revision names unchanged contents; without one, copy every frame.
+    if (!m_guiShown || !overlay->SameContents(m_gui))
+    {
+      // Into the other copy, once the last frame that read it is done.
+      const unsigned next = m_guiShown ? m_guiIndex ^ 1u : m_guiIndex;
+      if (m_guis[next].ticket && Done(m_guis[next].ticket, pts, true) != 1) return DV_VULKAN_FAILED;
+      m_guiDirectSet = false;
+      // The copies exist only on this path: 33 MB each that a GUI read in
+      // place never needs.
+      if (!m_guis[next].ready && !InitializeGui(next))
+      {
+        ReleaseGui(m_guis[next]);
+        m_guiShown = false;
+        return -1;
+      }
+      if (!CopyGui(*overlay, next) || m_setOverlay(m_engine, &m_guis[next].dmabuf, ++m_guiId) != 0)
+      {
+        m_guiShown = false;
+        return -1;
+      }
+      m_guiIndex = next;
+      m_gui = *overlay;
+      m_guiShown = true;
+    }
+  }
+  else if (m_guiShown)
+  {
+    if (m_setOverlay(m_engine, nullptr, 0) != 0) return -1;
+    m_guiShown = m_guiDirectSet = false;
+  }
+  dvvk_frame frame = Frame(blSurface, elSurface, metadata, size, pts, geometry, input, refresh, overlay);
+  frame.plan.packet_id = packet;
+  frame.output = slot;
+  const bool cb1 = frame.plan.cb1_contract != 0;
+  if (cb1)
+    m_cb1Refresh = frame.plan.refresh != 0;
+  uint64_t ticket = 0;
+  SelectOutputMode();
+  const int result = m_submit(m_engine, &frame, &ticket);
+  if (result == 0)
+  {
+    PublishSignal(pts);
+    PublishHDR10Plus(ticket, pts);
+  }
+  if (result != 0)
+  {
+    if (m_reports < 16)
+    {
+      ++m_reports;
+      CLog::Log(LOGWARNING, "Vulkan engine {} frame pts={} ({}): {}x{}{} at {},{}",
+                result == -2 ? "does not take this" : "failed on", pts, result,
+                geometry.width, geometry.height, frame.plan.has_el ? " + EL" : "", geometry.x, geometry.y);
+    }
+    return result;
+  }
+  m_ticket = ticket;
+  m_last.overlayBefore = m_last.overlay;
+  m_last.overlay = m_guiShown;
+  m_last.frame = frame;
+  m_last.frame.metadata = nullptr;
+  m_last.metadata.assign(static_cast<const unsigned char*>(metadata),
+                         static_cast<const unsigned char*>(metadata) + size);
+  m_last.outputMode = m_outputMode;
+  m_last.valid = true;
+  if (m_dmOptions && m_dmStatus)
+  {
+    // CM4 / L2 per frame: logged when it changes.
+    const uint32_t status = m_dmStatus(m_engine);
+    if (status != m_lastDmStatus && m_dmReports < 16)
+    {
+      ++m_dmReports;
+      CLog::Log(LOGINFO, "Vulkan engine CM4 pts={}: status {} ({}), {} L2 blocks removed", pts, status & 0xffu,
+                (status & 0xffu) == DVVK_CM4_STATUS_APPENDED ? "appended" : "as the stream has it",
+                (status >> 8) & 0xffu);
+    }
+    m_lastDmStatus = status;
+  }
+  if (cb1)
+  {
+    m_cb1LastPts = pts;
+    ++m_cb1Frames;
+  }
+  if (m_guiShown && !m_guiDirect) m_guis[m_guiIndex].ticket = ticket;
+  // Without implicit fences (an older kernel) nothing waits for the frame on
+  // the GPU: the commit would show an unfinished buffer, and Kodi could draw
+  // into the GUI framebuffer before the engine has read it. Each ticket is
+  // waited for here instead.
+  const bool fenced = !m_implicitFailed || !m_implicitFailed(m_engine);
+  if (m_async && fenced) return 0;
+  // Synchronous: written means GPU complete, and an out-of-range sample
+  // rejects the picture, as with the OpenCL engine.
+  bool range = false;
+  const int done = Complete(ticket, pts, true, range);
+  if (done != 1) return DV_VULKAN_FAILED;
+  return range ? -4 : 0;
+}
+
+int CDVPrivateVulkan::Done(uint64_t ticket, int64_t pts, bool wait)
+{
+  bool range = false;
+  return Complete(ticket, pts, wait, range);
+}
+
+int CDVPrivateVulkan::Complete(uint64_t ticket, int64_t pts, bool wait, bool& range)
+{
+  if (!m_engine) return DV_VULKAN_FAILED;
+  if (wait && m_wait(m_engine, ticket, 2000000000ull) != 1)
+  {
+    CLog::Log(LOGERROR, "Vulkan engine frame pts={} did not complete", pts);
+    return DV_VULKAN_FAILED;
+  }
+  int done = 0;
+  uint32_t flags = 0;
+  if (m_poll(m_engine, ticket, &done, &flags) != 0) return DV_VULKAN_FAILED;
+  if (!done) return wait ? DV_VULKAN_FAILED : 0;
+  range = (flags & 3u) != 0;
+  if (range && m_rangeReports < 16)
+  {
+    // Submitted without waiting, the picture is already on its way to the display.
+    ++m_rangeReports;
+    CLog::Log(LOGERROR, "Vulkan engine range check failed pts={} flags={:#x}{}", pts, flags,
+              m_async ? " (already presented)" : "");
+  }
+  if ((flags & 0x100u) && m_colourReports < 8)
+  {
+    ++m_colourReports;
+    CLog::Log(LOGWARNING, "Vulkan engine: overlay colour out of range, shown clamped (pts={})", pts);
+  }
+  return 1;
+}
+
+void CDVPrivateVulkan::Reset()
+{
+  // Drains, then drops the surface imports; a failure leaves the engine
+  // unusable (its imports kept) until it is closed.
+  if (m_engine && !m_failed)
+  {
+    if (!m_resetChecked)
+      m_reset(m_engine);
+    else if (m_resetChecked(m_engine, 2000000000ull) != 1)
+    {
+      m_failed = true;
+      CLog::Log(LOGERROR, "Vulkan engine reset failed: the engine stops for this playback");
+    }
+  }
+  m_last.valid = false;
+  // CB1's refresh rule starts over: the next picture is a first one.
+  m_cb1Frames = 0;
+  m_cb1LastPts = 0;
+  m_cb1Refresh = true;
+  m_reports = 0;
+  m_lastDmStatus = UINT32_MAX;
+  m_dmReports = 0;
+  m_hdr10PlusCoverage = m_hdr10PlusReason = UINT32_MAX;
+  m_hdr10PlusReports = 0;
+}
+
+bool CDVPrivateVulkan::Close()
+{
+  if (m_engine)
+  {
+    // All submitted work, also a frame that failed without a ticket; until
+    // then the engine and its inputs stay.
+    if (m_drain ? m_drain(m_engine, 2000000000ull) != 1
+                : m_ticket && m_wait(m_engine, m_ticket, 2000000000ull) != 1)
+      return false;
+    m_destroy(m_engine);
+    m_engine = nullptr;
+    // an engine made again starts in Dolby Vision
+    m_outputMode = DVVK_OUTPUT_DV;
+    DVBRIDGE::PublishTunnelHDR10(nullptr);
+    DVBRIDGE::PublishTunnelHDR10Plus({});
+  }
+  for (Gui& gui : m_guis)
+    ReleaseGui(gui);
+  if (m_readFramebuffer) glDeleteFramebuffers(1, &m_readFramebuffer);
+  m_readFramebuffer = 0;
+  m_guiIndex = 0;
+  m_ticket = 0;
+  m_guiShown = m_guiDirectSet = false;
+  m_last = Submitted{};
+  m_failed = false;
+  if (m_library) dlclose(m_library);
+  m_library = nullptr;
+  return true;
+}
