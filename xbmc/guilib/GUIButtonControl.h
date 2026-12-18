@@ -58,6 +58,7 @@ public:
   virtual std::string GetLabel() const { return GetDescription(); }
   virtual std::string GetLabel2() const;
   void SetSelected(bool bSelected);
+  bool IsSelected() const { return m_bSelected; }
   std::string GetDescription() const override;
   float GetWidth() const override;
   virtual void SetMinWidth(float minWidth);

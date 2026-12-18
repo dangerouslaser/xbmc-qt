@@ -1743,6 +1743,10 @@ bool CApplication::Cleanup()
 
     CLog::Log(LOGINFO, "unload skin");
     GetComponent<CApplicationSkinHandling>()->UnloadSkin();
+#ifdef HAVE_QTUI
+    if (m_pGUI)
+      m_pGUI->GetWindowManager().DestroyQtUi();
+#endif
 
     CServiceBroker::UnregisterTextureCache();
 

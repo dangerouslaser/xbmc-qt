@@ -74,12 +74,13 @@ public:
   virtual bool HasInvalidInput() const { return m_invalidInput; }
   virtual void SetInputValidation(StringValidation::Validator inputValidator, void *data = NULL);
 
+  std::wstring GetDisplayedText() const;
+
 protected:
   void SetFocus(bool focus) override;
   void ProcessText(unsigned int currentTime) override;
   void RenderText() override;
   CGUILabel::COLOR GetTextColor() const override;
-  std::wstring GetDisplayedText() const;
   std::string GetDescriptionByIndex(int index) const override;
   bool SetStyledText(const std::wstring &text);
 

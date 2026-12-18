@@ -93,6 +93,11 @@ public:
   virtual void Process(unsigned int currentTime, CDirtyRegionList &dirtyregions);
   virtual void DoRender();
   virtual void Render() {}
+#ifdef HAVE_QTUI
+  //! Set while a window drawn by the Qt Quick UI renders: of its controls, only those Kodi draws
+  //! below the scene render (video, visualisation, game, add-on rendering); groups still traverse.
+  static inline bool s_qtPresented{false};
+#endif
   // Called after the actual rendering is completed to trigger additional
   // non GUI rendering operations
   virtual void RenderEx() {}
@@ -173,6 +178,11 @@ public:
   virtual bool CanFocus() const;
   virtual bool IsVisible() const;
   bool IsVisibleFromSkin() const { return m_visibleFromSkinCondition; }
+  //! Visibility as the skin condition and the code set it, ahead of any animation.
+  bool IsVisibleLogically() const
+  {
+    return !m_forceHidden && (m_visibleCondition ? m_visibleFromSkinCondition : m_visible != HIDDEN);
+  }
   virtual bool IsDisabled() const;
   virtual void SetPosition(float posX, float posY);
   virtual void SetHitRect(const CRect& rect, const KODI::UTILS::COLOR::Color& color);

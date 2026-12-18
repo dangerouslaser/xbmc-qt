@@ -108,7 +108,6 @@ const CWindowTranslator::WindowMapByName CWindowTranslator::WindowMappingByName 
     {"smartplaylistrule", WINDOW_DIALOG_SMART_PLAYLIST_RULE},
     {"busydialog", WINDOW_DIALOG_BUSY},
     {"busydialognocancel", WINDOW_DIALOG_BUSY_NOCANCEL},
-    {"qtui", WINDOW_DIALOG_QTUI},
     {"pictureinfo", WINDOW_DIALOG_PICTURE_INFO},
     {"fullscreeninfo", WINDOW_DIALOG_FULLSCREEN_INFO},
     {"sliderdialog", WINDOW_DIALOG_SLIDER},

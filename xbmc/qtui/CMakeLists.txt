@@ -3,8 +3,10 @@ if(ENABLE_QTUI)
     message(FATAL_ERROR "ENABLE_QTUI needs the OpenGL ES render system")
   endif()
 
-  set(SOURCES GUIDialogQtUi.cpp)
-  set(HEADERS GUIDialogQtUi.h)
+  set(SOURCES GuilibBackend.cpp
+              QtUi.cpp)
+  set(HEADERS GuilibBackend.h
+              QtUi.h)
 
   core_add_library(qtui)
 endif()

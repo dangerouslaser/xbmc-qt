@@ -42,6 +42,13 @@ namespace KODI
   }
 }
 
+#ifdef HAVE_QTUI
+namespace KODI::QTUI
+{
+class CQtUi;
+}
+#endif
+
 #define WINDOW_ID_MASK 0xffff
 
 /*!
@@ -190,6 +197,10 @@ public:
 
   void SetCallback(IWindowManagerCallback& callback);
   void DeInitialize();
+#ifdef HAVE_QTUI
+  //! Destroy the Qt Quick UI, with the GUI's GL context current.
+  void DestroyQtUi();
+#endif
 
   /*! \brief Register a dialog as active dialog
    *
@@ -311,4 +322,7 @@ private:
   std::atomic<uint64_t> m_dirtyGeneration{0};
   CDirtyRegionTracker m_tracker;
   bool m_presentedFrame{false};
+#ifdef HAVE_QTUI
+  std::unique_ptr<KODI::QTUI::CQtUi> m_qtUi;
+#endif
 };

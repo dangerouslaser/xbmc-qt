@@ -73,6 +73,7 @@ public:
   void SaveStates(std::vector<CControlState> &states) override;
 
   bool IsGroup() const override { return true; }
+  const std::vector<CGUIControl*>& GetChildren() const { return m_children; }
 
 #ifdef _DEBUG
   void DumpTextureUse() override;

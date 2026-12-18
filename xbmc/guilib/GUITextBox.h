@@ -54,6 +54,7 @@ public:
   bool GetCondition(int condition, int data) const override;
   virtual std::string GetLabel(int info) const;
   std::string GetDescription() const override;
+  float GetScrollOffset() const { return m_scrollOffset; }
 
   void Scroll(unsigned int offset);
 

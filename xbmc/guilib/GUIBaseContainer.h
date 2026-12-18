@@ -66,6 +66,12 @@ public:
   void SaveStates(std::vector<CControlState> &states) override;
   virtual int GetSelectedItem() const;
 
+  size_t GetItemCount() const { return GetNumItems(); }
+  const std::vector<std::shared_ptr<CGUIListItem>>& GetItems() const { return m_items; }
+  int GetFirstRow() const { return m_offset; }
+  int GetCursorSlot() const { return m_cursor; }
+  float GetScrollPosition() const { return m_scroller.GetValue(); }
+
   void DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyregions) override;
   void Process(unsigned int currentTime, CDirtyRegionList &dirtyregions) override;
 

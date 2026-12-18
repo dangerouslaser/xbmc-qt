@@ -58,7 +58,7 @@
 #include "windowing/WinSystem.h"
 #include "windows/GUIWindowDebugInfo.h"
 #ifdef HAVE_QTUI
-#include "qtui/GUIDialogQtUi.h"
+#include "qtui/QtUi.h"
 #endif
 #include "windows/GUIWindowFileManager.h"
 #include "windows/GUIWindowHome.h"
@@ -207,6 +207,9 @@ CGUIWindowManager::CGUIWindowManager()
   m_pCallback = nullptr;
   m_iNested = 0;
   m_initialized = false;
+#ifdef HAVE_QTUI
+  m_qtUi = std::make_unique<KODI::QTUI::CQtUi>(*this);
+#endif
 }
 
 CGUIWindowManager::~CGUIWindowManager() = default;
@@ -218,6 +221,9 @@ void CGUIWindowManager::Initialize()
   m_initialized = true;
 
   LoadNotOnDemandWindows();
+#ifdef HAVE_QTUI
+  m_qtUi->LoadSkin();
+#endif
 
   CServiceBroker::GetAppMessenger()->RegisterReceiver(this);
 }
@@ -240,9 +246,6 @@ void CGUIWindowManager::CreateWindows()
   Add(new CGUIWindowAddonBrowser);
   Add(new CGUIWindowScreensaverDim);
   Add(new CGUIWindowDebugInfo);
-#ifdef HAVE_QTUI
-  Add(new CGUIDialogQtUi);
-#endif
   Add(new CGUIWindowPointer);
   Add(new CGUIDialogYesNo);
   Add(new CGUIDialogProgress);
@@ -428,9 +431,6 @@ bool CGUIWindowManager::DestroyWindows()
     DestroyWindow(WINDOW_DIALOG_SMART_PLAYLIST_RULE);
     DestroyWindow(WINDOW_DIALOG_BUSY);
     DestroyWindow(WINDOW_DIALOG_BUSY_NOCANCEL);
-#ifdef HAVE_QTUI
-    DestroyWindow(WINDOW_DIALOG_QTUI);
-#endif
     DestroyWindow(WINDOW_DIALOG_PICTURE_INFO);
     DestroyWindow(WINDOW_DIALOG_ADDON_INFO);
     DestroyWindow(WINDOW_DIALOG_ADDON_SETTINGS);
@@ -1331,6 +1331,13 @@ void CGUIWindowManager::Process(unsigned int currentTime)
       window->AssignDepth();
   }
 
+#ifdef HAVE_QTUI
+  if (m_qtUi->Process(pWindow, activeDialogs, currentTime))
+    m_dirtyregions.emplace_back(
+        CRect(0, 0, float(CServiceBroker::GetWinSystem()->GetGfxContext().GetWidth()),
+              float(CServiceBroker::GetWinSystem()->GetGfxContext().GetHeight())));
+#endif
+
   for (auto& itr : m_dirtyregions)
     m_tracker.MarkDirtyRegion(itr);
 }
@@ -1358,6 +1365,13 @@ void CGUIWindowManager::MarkDirty(const CRect& rect)
 
 void CGUIWindowManager::RenderPass() const
 {
+#ifdef HAVE_QTUI
+  if (m_qtUi->IsPresenting())
+  {
+    m_qtUi->RenderPass(GetWindow(GetActiveWindow()), m_activeDialogs);
+    return;
+  }
+#endif
   if (CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_guiFrontToBackRendering)
     RenderPassDual();
   else
@@ -1636,6 +1650,9 @@ void CGUIWindowManager::SetCallback(IWindowManagerCallback& callback)
 void CGUIWindowManager::DeInitialize()
 {
   std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
+#ifdef HAVE_QTUI
+  m_qtUi->UnloadSkin();
+#endif
 
   // Need a copy because addon-dialogs removes itself on Close()
   // Copy shared_ptrs to keep windows alive during cleanup
@@ -1676,6 +1693,14 @@ void CGUIWindowManager::DeInitialize()
 
   m_initialized = false;
 }
+
+#ifdef HAVE_QTUI
+void CGUIWindowManager::DestroyQtUi()
+{
+  std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
+  m_qtUi->Destroy();
+}
+#endif
 
 /// \brief Unroute window
 /// \param id ID of the window routed

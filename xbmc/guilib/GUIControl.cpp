@@ -191,6 +191,13 @@ void CGUIControl::Process(unsigned int currentTime, CDirtyRegionList &dirtyregio
 // 3. reset the animation transform
 void CGUIControl::DoRender()
 {
+#ifdef HAVE_QTUI
+  if (s_qtPresented && !IsGroup() && ControlType != GUICONTROL_VIDEO &&
+      ControlType != GUICONTROL_VISUALISATION && ControlType != GUICONTROL_GAME &&
+      ControlType != GUICONTROL_RENDERADDON)
+    return;
+#endif
+
   if (IsControlRenderable() &&
       !m_renderRegion.Intersects(CServiceBroker::GetWinSystem()->GetGfxContext().GetScissors()))
     return;

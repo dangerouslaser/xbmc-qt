@@ -66,6 +66,7 @@ public:
   float GetXPosition() const override { return m_buttonControl.GetXPosition(); }
   float GetYPosition() const override { return m_buttonControl.GetYPosition(); }
   std::string GetDescription() const override;
+  std::string GetButtonLabel() const { return m_buttonControl.GetLabel(); }
   bool HitTest(const CPoint& point) const override { return m_buttonControl.HitTest(point); }
 
 protected:
