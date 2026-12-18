@@ -9,14 +9,20 @@
 // Checks CQtUiHost against a GBM/EGL OpenGL ES context set up the way Kodi's
 // GBM window system sets up its own, without a display.
 
+#include "QtUiBackend.h"
 #include "QtUiHost.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <EGL/egl.h>
@@ -197,6 +203,558 @@ struct HostState
   bool operator==(const HostState& o) const { return std::memcmp(this, &o, sizeof(*this)) == 0; }
 };
 
+
+// The Kodi QML types, textures and windows, against a backend the checks change.
+
+using namespace KODI::QTUI;
+
+class CTestBackend : public IBackend
+{
+public:
+  std::map<std::string, bool> bools;
+  std::map<std::string, std::string> labels;
+  std::map<int, ControlState> controls;
+  std::map<int, ContainerState> containers;
+  std::map<int, std::vector<ChildInfo>> groups;
+  std::map<std::string, int> boolWindows; //!< expression -> window it was registered for
+  int labelRegistrations{0};
+  int64_t getCalls{0};
+
+  int RegisterBool(int windowId, const std::string& expression) override
+  {
+    boolWindows[expression] = windowId;
+    return Handle(m_boolNames, expression);
+  }
+  bool GetBool(int handle, const ItemRef&) override
+  {
+    ++getCalls;
+    auto it = bools.find(m_boolNames[handle]);
+    return it != bools.end() && it->second;
+  }
+  int RegisterLabel(int, const std::string& label, const std::string& fallback) override
+  {
+    ++labelRegistrations;
+    const int handle = Handle(m_labelNames, label);
+    m_fallbacks[handle] = fallback;
+    return handle;
+  }
+  std::string GetLabel(int handle, const ItemRef&) override
+  {
+    ++getCalls;
+    // "$INFO[name]" -> labels["name"]
+    const std::string& label = m_labelNames[handle];
+    const size_t open = label.find('[');
+    const std::string name = label.substr(open + 1, label.size() - open - 2);
+    auto it = labels.find(name);
+    return it != labels.end() && !it->second.empty() ? it->second : m_fallbacks[handle];
+  }
+  ControlState GetControl(int, int id) override
+  {
+    auto it = controls.find(id);
+    return it != controls.end() ? it->second : ControlState{};
+  }
+  ContainerState GetContainer(int, int id) override
+  {
+    auto it = containers.find(id);
+    return it != containers.end() ? it->second : ContainerState{};
+  }
+  std::vector<ChildInfo> GetChildren(int, int id) override
+  {
+    auto it = groups.find(id);
+    return it != groups.end() ? it->second : std::vector<ChildInfo>{};
+  }
+  uint32_t GetColor(const std::string& name) override { return name == "probegreen" ? 0xff00ff00 : 0; }
+
+  bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) override
+  {
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      ++loads[url];
+      requests[url] = {maxWidth, maxHeight};
+      if (std::this_thread::get_id() == m_mainThread)
+        loadedOnMainThread = true;
+    }
+    if (url == "slow")
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    using Fn = std::function<uint32_t(int, int)>; // ARGB, straight alpha
+    int w = 4;
+    int h = 4;
+    Fn fn;
+    if (url == "red" || url == "slow" || url == "hidden")
+      fn = [](int, int) { return 0xffff0000u; };
+    else if (url == "blue")
+      fn = [](int, int) { return 0xff0000ffu; };
+    else if (url == "white")
+      fn = [](int, int) { return 0xffffffffu; };
+    else if (url == "half")
+      fn = [](int, int) { return 0x80ffffffu; };
+    else if (url == "nine")
+    {
+      w = h = 30;
+      fn = [](int x, int y) {
+        const int edges = (x < 10 || x >= 20) + (y < 10 || y >= 20);
+        return edges == 2 ? 0xff0000ffu : (edges == 1 ? 0xff00ff00u : 0xffff0000u);
+      };
+    }
+    else if (url == "wide")
+    {
+      w = 200;
+      h = 100;
+      fn = [](int x, int) { return x < 100 ? 0xffff0000u : 0xff0000ffu; };
+    }
+    else if (url == "small")
+    {
+      w = h = 20;
+      fn = [](int, int) { return 0xff00ff00u; };
+    }
+    else if (url == "big")
+    {
+      w = h = 2000;
+      if (maxWidth > 0)
+        w = std::min(w, maxWidth);
+      if (maxHeight > 0)
+        h = std::min(h, maxHeight);
+      w = h = std::min(w, h);
+      fn = [](int, int) { return 0xffffffffu; };
+    }
+    else
+      return false;
+
+    image.width = w;
+    image.height = h;
+    image.bgra.resize(static_cast<size_t>(w) * h * 4);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+      {
+        const uint32_t argb = fn(x, y);
+        unsigned char* px = &image.bgra[(static_cast<size_t>(y) * w + x) * 4];
+        px[0] = argb & 0xff;
+        px[1] = (argb >> 8) & 0xff;
+        px[2] = (argb >> 16) & 0xff;
+        px[3] = argb >> 24;
+      }
+    return true;
+  }
+
+  std::map<std::string, int> Loads()
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return loads;
+  }
+  std::pair<int, int> Request(const std::string& url)
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return requests[url];
+  }
+  bool loadedOnMainThread{false};
+
+private:
+  static int Handle(std::vector<std::string>& names, const std::string& name)
+  {
+    auto it = std::find(names.begin(), names.end(), name);
+    if (it != names.end())
+      return static_cast<int>(it - names.begin());
+    names.push_back(name);
+    return static_cast<int>(names.size() - 1);
+  }
+
+  std::vector<std::string> m_boolNames;
+  std::vector<std::string> m_labelNames;
+  std::map<int, std::string> m_fallbacks;
+  std::mutex m_mutex;
+  std::map<std::string, int> loads;
+  std::map<std::string, std::pair<int, int>> requests;
+  std::thread::id m_mainThread{std::this_thread::get_id()};
+};
+
+const char* TYPES_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    property bool open: false
+    readonly property color good: "#00ff00"
+    readonly property color bad: "#ff0000"
+
+    InfoBool { id: flag; expression: "flag" }
+    InfoBool { id: empty; expression: "" }
+    InfoLabel { id: name; text: "$INFO[name]" }
+    InfoLabel { id: plain; text: "plain text" }
+    InfoLabel { id: withFallback; text: "$INFO[nothing]"; fallback: "fallback" }
+    ControlState { id: control; controlId: 9000 }
+    ControlState { id: missing; controlId: 9999 }
+    ContainerState { id: list; controlId: 50 }
+    GroupState { id: group; controlId: 60 }
+
+    Rectangle { x: 0; y: 1000; width: 50; height: 50; color: flag.value ? root.good : "#0000ff" }
+    Rectangle { x: 100; y: 1000; width: 50; height: 50; color: empty.value ? root.good : root.bad }
+    Rectangle {
+        x: 200; y: 1000; width: 50; height: 50
+        color: name.value === "alpha" ? root.good : (name.value === "beta" ? "#0000ff" : root.bad)
+    }
+    Rectangle {
+        x: 300; y: 1000; width: 50; height: 50
+        color: plain.value === "plain text" && withFallback.value === "fallback" ? root.good : root.bad
+    }
+    Rectangle {
+        x: 400; y: 1000; width: 50; height: 50
+        color: control.exists ? (control.focused ? root.good : "#0000ff") : root.bad
+    }
+    Rectangle { x: 500; y: 1000; width: 50; height: 50; color: missing.exists ? root.bad : root.good }
+    Rectangle { x: 600; y: 1000; width: 50; height: 50; color: Kodi.color("probegreen") }
+    Rectangle { x: 700; y: 1000; width: 50; height: 50; color: Kodi.color("80FF0000") }
+    Rectangle { x: 600 + list.cursor * 100; y: 1100; width: 50; height: 50; color: root.good }
+    Repeater {
+        model: group.children
+        Rectangle {
+            required property var modelData
+            required property int index
+            x: index * 100; y: 1200; width: 50; height: 50
+            color: modelData.type === "button" ? root.good : "#0000ff"
+        }
+    }
+    // Followed every frame without changing.
+    Repeater {
+        model: 300
+        Item {
+            required property int index
+            InfoBool { expression: "load" + index }
+            InfoLabel { text: "$INFO[load" + index + "]" }
+        }
+    }
+}
+)";
+
+const char* TEXTURES_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    property bool open: false
+
+    Texture { x: 0; y: 0; width: 100; height: 100; source: "red" }
+    Texture { x: 100; y: 0; width: 100; height: 100; source: "white"; diffuse: "#80ff0000" }
+    Texture { x: 200; y: 0; width: 100; height: 100; source: "half" }
+    Texture {
+        x: 0; y: 200; width: 300; height: 200; source: "nine"
+        borderLeft: 10; borderTop: 10; borderRight: 10; borderBottom: 10
+    }
+    Texture { x: 400; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Keep }
+    Texture { x: 600; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Keep; alignY: -1 }
+    Texture { x: 800; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Scale }
+    Texture { x: 1000; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Scale; alignX: -1 }
+    Texture { x: 1200; y: 200; width: 100; height: 100; source: "small"; aspect: Texture.Center }
+    Texture { x: 1400; y: 200; width: 100; height: 100; source: "wide"; flipX: true }
+    Texture { x: 1600; y: 200; width: 100; height: 100; source: "" }
+    Texture { id: missing; x: 1800; y: 200; width: 100; height: 100; source: "missing" }
+    Rectangle {
+        x: 1800; y: 400; width: 20; height: 20
+        color: missing.status === Texture.Error ? "#00ff00" : "#ff0000"
+    }
+    Repeater {
+        model: 50
+        Texture {
+            required property int index
+            x: 2000 + index * 4; y: 0; width: 4; height: 4; source: "blue"
+        }
+    }
+    Texture { x: 0; y: 600; width: 100; height: 100; source: "big" }
+    InfoLabel { id: fadeSource; text: "$INFO[fadesource]" }
+    Texture { x: 200; y: 600; width: 100; height: 100; source: fadeSource.value; fadeTime: 200 }
+    Item {
+        visible: hiddenShown.value
+        InfoBool { id: hiddenShown; expression: "showhidden" }
+        Texture { x: 600; y: 600; width: 100; height: 100; source: "hidden" }
+    }
+    InfoLabel { id: slowSource; text: "$INFO[slowsource]" }
+    Texture { x: 400; y: 600; width: 100; height: 100; source: slowSource.value }
+}
+)";
+
+const char* WIN_A_QML = R"(
+import QtQuick
+Item {
+    property bool open: false
+    Rectangle { x: 0; y: 1400; width: 200; height: 100; color: "#ff0000" }
+}
+)";
+
+const char* WIN_B_QML = R"(
+import QtQuick
+Item {
+    property bool open: false
+    opacity: open ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: 100 } }
+    Rectangle { x: 100; y: 1400; width: 200; height: 100; color: "#0000ff" }
+}
+)";
+
+const char* WIN_SCALED_QML = R"(
+import QtQuick
+Item {
+    property bool open: false
+    property int skinWidth: 1920
+    property int skinHeight: 1080
+    Rectangle { x: 960; y: 540; width: 10; height: 20; color: "#00ff00" }
+}
+)";
+
+const char* BROKEN_QML = R"(
+import QtQuick
+Item {
+    property bool open: false
+    Rectangle { width: }
+}
+)";
+
+bool WriteFile(const std::string& path, const char* text)
+{
+  FILE* f = std::fopen(path.c_str(), "w");
+  if (!f)
+    return false;
+  std::fputs(text, f);
+  std::fclose(f);
+  return true;
+}
+
+// Frames until the scene is idle with no texture loading. \return the frames drawn
+int Settle(CQtUiHost& host, int64_t& now)
+{
+  int draws = 0;
+  int idle = 0;
+  for (int i = 0; i < 500 && idle < 5; ++i)
+  {
+    bool drew = host.Frame(now += 16);
+    while (host.IsLoading())
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      drew |= host.Frame(now);
+    }
+    draws += drew;
+    idle = drew || host.IsAnimating() ? 0 : idle + 1;
+  }
+  return draws;
+}
+
+int CountDraws(CQtUiHost& host, int64_t& now, int frames)
+{
+  int draws = 0;
+  for (int i = 0; i < frames; ++i)
+    draws += host.Frame(now += 16);
+  return draws;
+}
+
+bool Near(const Pixel& p, int r, int g, int b, int a, int tolerance = 3)
+{
+  return p.Near(r, g, b, a, tolerance);
+}
+
+void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
+{
+  char dirTemplate[] = "/tmp/qtui-probe-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  WriteFile(dir + "/Types.qml", TYPES_QML);
+  WriteFile(dir + "/Textures.qml", TEXTURES_QML);
+  WriteFile(dir + "/WinA.qml", WIN_A_QML);
+  WriteFile(dir + "/WinB.qml", WIN_B_QML);
+  WriteFile(dir + "/WinScaled.qml", WIN_SCALED_QML);
+  WriteFile(dir + "/Broken.qml", BROKEN_QML);
+  host.SetSkinDir(dir);
+
+  Check(host.HasWindow("Types") && !host.HasWindow("Nope"), "HasWindow finds the QML files");
+  Check(!host.OpenWindow(1, "Nope") && !host.GetError().empty(),
+        "a missing window fails to open", host.GetError());
+  Check(!host.OpenWindow(2, "Broken") && host.GetError().find("Broken.qml:5") != std::string::npos,
+        "a QML error names file and line", host.GetError());
+
+  // Types and polling
+  backend.labels["name"] = "alpha";
+  backend.controls[9000] = ControlState{.exists = true, .visible = true, .focused = false};
+  backend.containers[50] = ContainerState{.exists = true, .itemCount = 5, .cursor = 1};
+  backend.groups[60] = {{1, "button"}, {2, "button"}, {3, "label"}};
+  Check(host.OpenWindow(10000, "Types"), "a window opens", host.GetError());
+  Settle(host, now);
+
+  Check(backend.boolWindows["flag"] == 10000, "objects know their window",
+        std::to_string(backend.boolWindows["flag"]));
+  Check(Near(reader.At(25, 1025), 0, 0, 255, 255), "InfoBool false", reader.At(25, 1025).Str());
+  Check(Near(reader.At(125, 1025), 0, 255, 0, 255), "an empty InfoBool is true");
+  Check(Near(reader.At(225, 1025), 0, 255, 0, 255), "InfoLabel resolves through the backend");
+  Check(Near(reader.At(325, 1025), 0, 255, 0, 255), "plain text and fallback");
+  Check(backend.labelRegistrations == 302, "a label without $ never asks the backend",
+        std::to_string(backend.labelRegistrations) + " registrations");
+  Check(Near(reader.At(425, 1025), 0, 0, 255, 255), "ControlState exists, not focused");
+  Check(Near(reader.At(525, 1025), 0, 255, 0, 255), "a control not in the backend does not exist");
+  Check(Near(reader.At(625, 1025), 0, 255, 0, 255), "Kodi.color by name");
+  Check(Near(reader.At(725, 1025), 128, 0, 0, 128), "Kodi.color of AARRGGBB",
+        reader.At(725, 1025).Str());
+  Check(Near(reader.At(725, 1125), 0, 255, 0, 255), "ContainerState cursor");
+  Check(Near(reader.At(25, 1225), 0, 255, 0, 255) && Near(reader.At(225, 1225), 0, 0, 255, 255) &&
+            Near(reader.At(325, 1225), 0, 0, 0, 0),
+        "GroupState children");
+
+  int64_t calls = backend.getCalls;
+  int draws = CountDraws(host, now, 100);
+  // 300 + 300 in the repeater, flag, name and withFallback
+  Check(draws == 0 && backend.getCalls - calls == 100 * 603,
+        "unchanged state is polled every frame and draws nothing",
+        std::to_string(draws) + " draws, " + std::to_string(backend.getCalls - calls) + " polls");
+  auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 1000; ++i)
+    host.Frame(now += 16);
+  std::printf("time: idle frame with 603 polled objects %.4f ms\n",
+              Ms(std::chrono::steady_clock::now() - t0) / 1000);
+
+  backend.bools["flag"] = true;
+  draws = CountDraws(host, now, 100);
+  Check(draws == 1 && Near(reader.At(25, 1025), 0, 255, 0, 255),
+        "an InfoBool change draws once", std::to_string(draws) + " draws in 100 frames");
+  backend.labels["name"] = "beta";
+  draws = CountDraws(host, now, 100);
+  Check(draws == 1 && Near(reader.At(225, 1025), 0, 0, 255, 255),
+        "an InfoLabel change draws once", std::to_string(draws) + " draws in 100 frames");
+  backend.controls[9000].focused = true;
+  draws = CountDraws(host, now, 100);
+  Check(draws == 1 && Near(reader.At(425, 1025), 0, 255, 0, 255),
+        "a ControlState change draws once", std::to_string(draws) + " draws in 100 frames");
+  backend.containers[50].cursor = 0;
+  draws = CountDraws(host, now, 100);
+  Check(draws == 1 && Near(reader.At(625, 1125), 0, 255, 0, 255) &&
+            Near(reader.At(725, 1125), 0, 0, 0, 0),
+        "a ContainerState change draws once", std::to_string(draws) + " draws in 100 frames");
+  backend.groups[60].pop_back();
+  draws = CountDraws(host, now, 100);
+  Check(draws == 1 && Near(reader.At(225, 1225), 0, 0, 0, 0), "a GroupState change draws once",
+        std::to_string(draws) + " draws in 100 frames");
+
+  // Textures
+  backend.labels["fadesource"] = "red";
+  Check(host.OpenWindow(10001, "Textures"), "the texture window opens", host.GetError());
+  Settle(host, now);
+  Check(!backend.loadedOnMainThread, "textures load on worker threads");
+  Check(Near(reader.At(50, 50), 255, 0, 0, 255), "a texture is drawn", reader.At(50, 50).Str());
+  Check(Near(reader.At(150, 50), 128, 0, 0, 128), "diffuse multiplies, premultiplied",
+        reader.At(150, 50).Str());
+  Check(Near(reader.At(250, 50), 128, 128, 128, 128), "straight alpha is premultiplied",
+        reader.At(250, 50).Str());
+
+  const bool nine = Near(reader.At(5, 205), 0, 0, 255, 255) &&
+                    Near(reader.At(150, 205), 0, 255, 0, 255) &&
+                    Near(reader.At(5, 300), 0, 255, 0, 255) &&
+                    Near(reader.At(150, 300), 255, 0, 0, 255) &&
+                    Near(reader.At(294, 394), 0, 0, 255, 255) &&
+                    Near(reader.At(295, 300), 0, 255, 0, 255) &&
+                    Near(reader.At(270, 300), 255, 0, 0, 255);
+  Check(nine, "nine-patch keeps its borders",
+        reader.At(5, 205).Str() + reader.At(150, 205).Str() + reader.At(5, 300).Str() +
+            reader.At(150, 300).Str() + reader.At(294, 394).Str() + reader.At(295, 300).Str() + reader.At(270, 300).Str());
+  Check(Near(reader.At(450, 215), 0, 0, 0, 0) && Near(reader.At(425, 250), 255, 0, 0, 255) &&
+            Near(reader.At(475, 250), 0, 0, 255, 255) && Near(reader.At(450, 285), 0, 0, 0, 0),
+        "Keep fits and centres");
+  Check(Near(reader.At(625, 240), 255, 0, 0, 255) && Near(reader.At(625, 260), 0, 0, 0, 0),
+        "Keep with alignY -1 sits at the top");
+  Check(Near(reader.At(825, 250), 255, 0, 0, 255) && Near(reader.At(875, 250), 0, 0, 255, 255),
+        "Scale fills and crops the middle", reader.At(825, 250).Str() + reader.At(875, 250).Str());
+  Check(Near(reader.At(1075, 250), 255, 0, 0, 255), "Scale with alignX -1 crops from the left",
+        reader.At(1075, 250).Str());
+  Check(Near(reader.At(1250, 250), 0, 255, 0, 255) && Near(reader.At(1235, 250), 0, 0, 0, 0) &&
+            Near(reader.At(1265, 250), 0, 0, 0, 0),
+        "Center keeps the texture's size");
+  Check(Near(reader.At(1425, 250), 0, 0, 255, 255) && Near(reader.At(1475, 250), 255, 0, 0, 255),
+        "flipX mirrors");
+  Check(Near(reader.At(1650, 250), 0, 0, 0, 0) && Near(reader.At(1850, 250), 0, 0, 0, 0),
+        "empty and missing sources draw nothing");
+  Check(Near(reader.At(1810, 410), 0, 255, 0, 255), "a missing texture reports Error");
+  const auto loads = backend.Loads();
+  Check(loads.at("blue") == 1 && Near(reader.At(2197, 2), 0, 0, 255, 255),
+        "50 items of one texture load it once", std::to_string(loads.at("blue")) + " loads");
+  const auto big = backend.Request("big");
+  Check(big.first > 0 && big.first <= 128 && big.second > 0 && big.second <= 128,
+        "a large texture is decoded at the drawn size",
+        std::to_string(big.first) + "x" + std::to_string(big.second));
+  Check(CountDraws(host, now, 100) == 0, "the texture window is idle");
+  Check(backend.Loads().count("hidden") == 0, "a hidden texture is not loaded");
+  backend.bools["showhidden"] = true;
+  Settle(host, now);
+  Check(backend.Loads().count("hidden") == 1 && Near(reader.At(650, 650), 255, 0, 0, 255),
+        "it loads when shown", reader.At(650, 650).Str());
+
+  backend.labels["fadesource"] = "blue";
+  host.Frame(now += 16);
+  int64_t fadeStart = now;
+  while (now < fadeStart + 100)
+    host.Frame(now += 4);
+  Pixel mid = reader.At(250, 650);
+  Check(mid.r > 40 && mid.r < 100 && mid.b > 100 && mid.b < 160 && host.IsAnimating(),
+        "fadeTime crossfades the old texture into the new", mid.Str());
+  while (now < fadeStart + 250)
+    host.Frame(now += 16);
+  Check(Near(reader.At(250, 650), 0, 0, 255, 255) && Settle(host, now) == 0,
+        "the crossfade ends on the new texture and idles", reader.At(250, 650).Str());
+
+  backend.labels["slowsource"] = "slow";
+  double worst = 0;
+  int frames = 0;
+  while (frames < 200 && !Near(reader.At(450, 650), 255, 0, 0, 255))
+  {
+    t0 = std::chrono::steady_clock::now();
+    host.Frame(now += 16);
+    worst = std::max(worst, Ms(std::chrono::steady_clock::now() - t0));
+    ++frames;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  Check(frames > 5 && frames < 200 && worst < 20,
+        "a slow texture does not block frames",
+        std::to_string(frames) + " frames, slowest " + std::to_string(worst) + " ms");
+  Settle(host, now);
+
+  // Windows
+  Check(host.OpenWindow(20, "WinA") && host.OpenWindow(21, "WinB"), "two more windows open");
+  host.SetWindowOrder({10000, 10001, 20, 21});
+  Settle(host, now);
+  Check(Near(reader.At(150, 1450), 0, 0, 255, 255), "the last window in the order is on top");
+  host.SetWindowOrder({10000, 10001, 21, 20});
+  Settle(host, now);
+  Check(Near(reader.At(150, 1450), 255, 0, 0, 255), "SetWindowOrder restacks",
+        reader.At(150, 1450).Str());
+
+  host.CloseWindow(21);
+  host.Frame(now += 16);
+  Check(host.IsAnimating(), "closing starts the close animation");
+  Settle(host, now);
+  Check(Near(reader.At(250, 1450), 0, 0, 0, 0), "the closed window faded out (open = false)");
+  Check(host.OpenWindow(21, "WinB"), "a closing window reopens");
+  Settle(host, now);
+  Check(Near(reader.At(250, 1450), 0, 0, 255, 255), "the reopened window is back");
+  host.DestroyWindow(20);
+  Check(Settle(host, now) >= 1 && Near(reader.At(50, 1450), 0, 0, 0, 0) &&
+            Near(reader.At(250, 1450), 0, 0, 255, 255),
+        "DestroyWindow removes only that window");
+
+  Check(host.OpenWindow(30, "WinScaled"), "a 1920x1080 window opens");
+  Settle(host, now);
+  Check(Near(reader.At(1930, 1110), 0, 255, 0, 255) && Near(reader.At(1945, 1090), 0, 0, 0, 0) &&
+            Near(reader.At(1930, 1125), 0, 0, 0, 0) && Near(reader.At(1915, 1090), 0, 0, 0, 0),
+        "a 1920x1080 window is scaled to 3840x2160");
+
+  host.DestroyAllWindows();
+  Settle(host, now);
+  Check(Near(reader.At(50, 50), 0, 0, 0, 0) && Near(reader.At(25, 1025), 0, 0, 0, 0) &&
+            Near(reader.At(1930, 1110), 0, 0, 0, 0),
+        "DestroyAllWindows clears the scene");
+  calls = backend.getCalls;
+  CountDraws(host, now, 10);
+  Check(backend.getCalls == calls, "destroyed windows are no longer polled");
+  Check(Settle(host, now) == 0, "the empty scene is idle");
+  Check(host.OpenWindow(10000, "Types"), "a window opens again from the cached component");
+  Settle(host, now);
+  Check(Near(reader.At(25, 1025), 0, 255, 0, 255), "the reopened window has the current state");
+  host.DestroyAllWindows();
+  Settle(host, now);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -264,8 +822,9 @@ int main(int argc, char** argv)
   glBindTexture(GL_TEXTURE_2D, hostTexture);
   const HostState before = HostState::Get();
 
+  CTestBackend backend;
   KODI::QTUI::CQtUiHost host;
-  if (!host.Initialize(display, context, WIDTH, HEIGHT) || !host.LoadData(SCENE, "probe.qml"))
+  if (!host.Initialize(display, context, WIDTH, HEIGHT, &backend) || !host.LoadData(SCENE, "probe.qml"))
   {
     std::fprintf(stderr, "host: %s\n", host.GetError().c_str());
     return 1;
@@ -364,6 +923,10 @@ int main(int argc, char** argv)
                 "max %.2f ms; CPU and GPU median %.2f ms, max %.2f ms\n",
                 WIDTH, HEIGHT, idleMs, cpu[cpu.size() / 2], cpu.back(),
                 total[total.size() / 2], total.back());
+
+  host.SetRootProperty("busy", false);
+  host.SetRootProperty("visible", false);
+  KodiChecks(host, backend, reader, now);
 
   Check(eglGetCurrentContext() == context && eglGetCurrentSurface(EGL_DRAW) == surface,
         "the host context is current at the end");

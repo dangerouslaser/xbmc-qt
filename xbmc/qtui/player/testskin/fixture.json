@@ -1,0 +1,14 @@
+{
+  "windowId": 10000,
+  "bools": { "Player.HasVideo": false, "Window.IsVisible(home)": true },
+  "labels": { "System.Time": "17:42" },
+  "controls": { "9000": { "focused": true, "label": "Movies" } },
+  "containers": {
+    "300": { "focused": true, "cursor": 1, "items": [
+      { "labels": { "ListItem.Label": "Movies", "ListItem.Icon": "icons/settings.png" } },
+      { "labels": { "ListItem.Label": "TV shows", "ListItem.Icon": "icons/settings.png" },
+        "bools": { "ListItem.IsPlaying": true } },
+      { "labels": { "ListItem.Label": "Music", "ListItem.Icon": "icons/settings.png" } }
+    ] }
+  }
+}

@@ -1,0 +1,601 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#include "FixtureBackend.h"
+
+#include <algorithm>
+#include <cctype>
+#include <climits>
+#include <cstring>
+
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtGui/QImage>
+#include <QtGui/QImageReader>
+
+using namespace KODI::QTUI;
+
+struct CFixtureBackend::Node
+{
+  enum class Type
+  {
+    Leaf,
+    Not,
+    And,
+    Or,
+  };
+  Type type{Type::Leaf};
+  std::string leaf;
+  std::vector<std::shared_ptr<Node>> children;
+};
+
+namespace
+{
+
+constexpr int MAX_DEPTH = 16;
+
+std::string Lower(std::string s)
+{
+  std::transform(s.begin(), s.end(), s.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+std::string Trim(const std::string& s)
+{
+  const auto begin = s.find_first_not_of(" \t\r\n");
+  if (begin == std::string::npos)
+    return {};
+  const auto end = s.find_last_not_of(" \t\r\n");
+  return s.substr(begin, end - begin + 1);
+}
+
+std::string Key(const std::string& s)
+{
+  return Lower(Trim(s));
+}
+
+bool ReadJson(const QString& path, QJsonObject& object, std::string& error)
+{
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly))
+  {
+    error = path.toStdString() + ": " + file.errorString().toStdString();
+    return false;
+  }
+  QJsonParseError parseError;
+  const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+  if (!doc.isObject())
+  {
+    error = path.toStdString() + ": " + parseError.errorString().toStdString() + " at offset " +
+            std::to_string(parseError.offset);
+    return false;
+  }
+  object = doc.object();
+  return true;
+}
+
+uint32_t ParseColor(const QString& text)
+{
+  QString hex = text.trimmed();
+  if (hex.startsWith('#'))
+    hex = hex.mid(1);
+  bool ok = false;
+  const uint32_t value = hex.toUInt(&ok, 16);
+  if (!ok)
+    return 0;
+  return hex.size() <= 6 ? (0xff000000u | value) : value;
+}
+
+// The parameters of $INFO[a,b,c]: split at commas outside brackets.
+std::vector<std::string> SplitParams(const std::string& params)
+{
+  std::vector<std::string> out(1);
+  int depth = 0;
+  for (char c : params)
+  {
+    if (c == '[')
+      ++depth;
+    else if (c == ']')
+      --depth;
+    if (c == ',' && depth == 0)
+      out.emplace_back();
+    else
+      out.back() += c;
+  }
+  return out;
+}
+
+// Kodi's condition syntax: ! before + before |, [ ] to group. Operators inside
+// a leaf's parentheses belong to the leaf.
+class CParser
+{
+public:
+  using Node = CFixtureBackend::Node;
+
+  explicit CParser(const std::string& text) : m_text(text) {}
+
+  std::shared_ptr<Node> Parse() { return Or(); }
+
+private:
+  void Skip()
+  {
+    while (m_pos < m_text.size() && std::isspace(static_cast<unsigned char>(m_text[m_pos])))
+      ++m_pos;
+  }
+  bool Accept(char c)
+  {
+    Skip();
+    if (m_pos < m_text.size() && m_text[m_pos] == c)
+    {
+      ++m_pos;
+      return true;
+    }
+    return false;
+  }
+  std::shared_ptr<Node> Or()
+  {
+    auto left = And();
+    while (Accept('|'))
+    {
+      auto node = std::make_shared<Node>();
+      node->type = Node::Type::Or;
+      node->children = {left, And()};
+      left = node;
+    }
+    return left;
+  }
+  std::shared_ptr<Node> And()
+  {
+    auto left = Unary();
+    while (Accept('+'))
+    {
+      auto node = std::make_shared<Node>();
+      node->type = Node::Type::And;
+      node->children = {left, Unary()};
+      left = node;
+    }
+    return left;
+  }
+  std::shared_ptr<Node> Unary()
+  {
+    if (Accept('!'))
+    {
+      auto node = std::make_shared<Node>();
+      node->type = Node::Type::Not;
+      node->children = {Unary()};
+      return node;
+    }
+    if (Accept('['))
+    {
+      auto node = Or();
+      Accept(']');
+      return node;
+    }
+    auto node = std::make_shared<Node>();
+    std::string leaf;
+    int depth = 0;
+    while (m_pos < m_text.size())
+    {
+      const char c = m_text[m_pos];
+      if (depth == 0 && (c == '+' || c == '|' || c == '[' || c == ']'))
+        break;
+      if (c == '(')
+        ++depth;
+      else if (c == ')' && depth > 0)
+        --depth;
+      leaf += c;
+      ++m_pos;
+    }
+    node->leaf = Key(leaf);
+    return node;
+  }
+
+  const std::string& m_text;
+  size_t m_pos{0};
+};
+
+} // namespace
+
+bool CFixtureBackend::Load(const std::string& skinDir,
+                           const std::string& fixturePath,
+                           std::string& error)
+{
+  const QDir dir(QString::fromStdString(skinDir));
+  QJsonObject skin;
+  const QString skinJson = dir.filePath(QStringLiteral("skin.json"));
+  if (QFileInfo::exists(skinJson) && !ReadJson(skinJson, skin, error))
+    return false;
+
+  m_skinWidth = skin.value("width").toInt(m_skinWidth);
+  m_skinHeight = skin.value("height").toInt(m_skinHeight);
+  QString media = skin.value("media").toString();
+  if (media.isEmpty())
+    media = dir.filePath(QStringLiteral("media"));
+  m_media = QDir::cleanPath(media).toStdString();
+  m_skinRoot = QFileInfo(QString::fromStdString(m_media)).path().toStdString();
+
+  const QJsonObject colors = skin.value("colors").toObject();
+  for (auto it = colors.begin(); it != colors.end(); ++it)
+    m_colors[Lower(it.key().toStdString())] = ParseColor(it.value().toString());
+  const QJsonObject strings = skin.value("strings").toObject();
+  for (auto it = strings.begin(); it != strings.end(); ++it)
+    m_strings[it.key().toStdString()] = it.value().toString().toStdString();
+  const QJsonObject variables = skin.value("variables").toObject();
+  for (auto it = variables.begin(); it != variables.end(); ++it)
+  {
+    auto& values = m_variables[Lower(it.key().toStdString())];
+    for (const QJsonValue& v : it.value().toArray())
+    {
+      const QJsonObject o = v.toObject();
+      values.push_back(
+          {o.value("condition").toString().toStdString(), o.value("value").toString().toStdString()});
+    }
+  }
+
+  QJsonObject fixture;
+  if (!fixturePath.empty() && !ReadJson(QString::fromStdString(fixturePath), fixture, error))
+    return false;
+
+  m_windowId = fixture.value("windowId").toInt(m_windowId);
+  const QJsonObject bools = fixture.value("bools").toObject();
+  for (auto it = bools.begin(); it != bools.end(); ++it)
+    m_bools[Key(it.key().toStdString())] = it.value().toBool();
+  const QJsonObject labels = fixture.value("labels").toObject();
+  for (auto it = labels.begin(); it != labels.end(); ++it)
+    m_labels[Key(it.key().toStdString())] = it.value().toVariant().toString().toStdString();
+
+  const QJsonObject controls = fixture.value("controls").toObject();
+  for (auto it = controls.begin(); it != controls.end(); ++it)
+  {
+    const QJsonObject o = it.value().toObject();
+    ControlState& c = m_controls[it.key().toInt()];
+    c.exists = true;
+    c.visible = o.value("visible").toBool(true);
+    c.focused = o.value("focused").toBool(false);
+    c.enabled = o.value("enabled").toBool(true);
+    c.selected = o.value("selected").toBool(false);
+    c.type = o.value("type").toString().toStdString();
+    c.label = o.value("label").toString().toStdString();
+    c.label2 = o.value("label2").toString().toStdString();
+    c.texture = o.value("texture").toString().toStdString();
+    c.value = static_cast<float>(o.value("value").toDouble());
+    c.scroll = static_cast<float>(o.value("scroll").toDouble());
+  }
+
+  const QJsonObject containers = fixture.value("containers").toObject();
+  for (auto it = containers.begin(); it != containers.end(); ++it)
+  {
+    const QJsonObject o = it.value().toObject();
+    Container& c = m_containers[it.key().toInt()];
+    for (const QJsonValue& v : o.value("items").toArray())
+    {
+      const QJsonObject itemObject = v.toObject();
+      Item item;
+      const QJsonObject itemLabels = itemObject.value("labels").toObject();
+      for (auto l = itemLabels.begin(); l != itemLabels.end(); ++l)
+        item.labels[Key(l.key().toStdString())] = l.value().toVariant().toString().toStdString();
+      const QJsonObject itemBools = itemObject.value("bools").toObject();
+      for (auto b = itemBools.begin(); b != itemBools.end(); ++b)
+        item.bools[Key(b.key().toStdString())] = b.value().toBool();
+      c.items.push_back(std::move(item));
+    }
+    c.state.exists = true;
+    c.state.focused = o.value("focused").toBool(false);
+    c.state.itemCount = o.value("itemCount").toInt(static_cast<int>(c.items.size()));
+    c.state.offset = o.value("offset").toInt();
+    c.state.cursor = o.value("cursor").toInt();
+    c.state.scroll = static_cast<float>(o.value("scroll").toDouble());
+    c.state.generation = 1;
+  }
+
+  const QJsonObject groups = fixture.value("groups").toObject();
+  for (auto it = groups.begin(); it != groups.end(); ++it)
+  {
+    auto& children = m_groups[it.key().toInt()];
+    for (const QJsonValue& v : it.value().toArray())
+    {
+      const QJsonObject o = v.toObject();
+      children.push_back({o.value("id").toInt(), o.value("type").toString().toStdString()});
+    }
+  }
+
+  const QJsonObject images = fixture.value("images").toObject();
+  for (auto it = images.begin(); it != images.end(); ++it)
+    m_images[it.key().toStdString()] = it.value().toString().toStdString();
+  return true;
+}
+
+// Conditions
+
+std::shared_ptr<CFixtureBackend::Node> CFixtureBackend::Parse(const std::string& expression)
+{
+  auto it = m_parsed.find(expression);
+  if (it != m_parsed.end())
+    return it->second;
+  auto node = CParser(expression).Parse();
+  m_parsed.emplace(expression, node);
+  return node;
+}
+
+const CFixtureBackend::Item* CFixtureBackend::FindItem(const ItemRef& item) const
+{
+  if (item.index < 0)
+    return nullptr;
+  auto it = m_containers.find(item.containerId);
+  if (it == m_containers.end() || item.index >= static_cast<int>(it->second.items.size()))
+    return nullptr;
+  return &it->second.items[item.index];
+}
+
+bool CFixtureBackend::Leaf(const std::string& name, const ItemRef& item)
+{
+  if (name == "true" || name == "yes")
+    return true;
+  if (name == "false" || name == "no" || name.empty())
+    return false;
+  if (const Item* i = FindItem(item))
+  {
+    auto it = i->bools.find(name);
+    if (it != i->bools.end())
+      return it->second;
+  }
+  auto it = m_bools.find(name);
+  return it != m_bools.end() && it->second;
+}
+
+bool CFixtureBackend::EvaluateNode(const Node& node, const ItemRef& item)
+{
+  switch (node.type)
+  {
+    case Node::Type::Leaf:
+      return Leaf(node.leaf, item);
+    case Node::Type::Not:
+      return !EvaluateNode(*node.children[0], item);
+    case Node::Type::And:
+      return EvaluateNode(*node.children[0], item) && EvaluateNode(*node.children[1], item);
+    case Node::Type::Or:
+      return EvaluateNode(*node.children[0], item) || EvaluateNode(*node.children[1], item);
+  }
+  return false;
+}
+
+bool CFixtureBackend::Evaluate(const std::string& expression, const ItemRef& item)
+{
+  if (Trim(expression).empty())
+    return true;
+  return EvaluateNode(*Parse(expression), item);
+}
+
+int CFixtureBackend::RegisterBool(int, const std::string& expression)
+{
+  auto it = m_boolIndex.find(expression);
+  if (it != m_boolIndex.end())
+    return it->second;
+  const int handle = static_cast<int>(m_boolHandles.size());
+  m_boolHandles.push_back(Trim(expression).empty() ? nullptr : Parse(expression));
+  m_boolIndex.emplace(expression, handle);
+  return handle;
+}
+
+bool CFixtureBackend::GetBool(int handle, const ItemRef& item)
+{
+  if (handle < 0 || handle >= static_cast<int>(m_boolHandles.size()))
+    return false;
+  const auto& node = m_boolHandles[handle];
+  return !node || EvaluateNode(*node, item);
+}
+
+// Labels
+
+std::string CFixtureBackend::Info(const std::string& name, const ItemRef& item) const
+{
+  const std::string key = Key(name);
+  if (const Item* i = FindItem(item))
+  {
+    auto it = i->labels.find(key);
+    if (it != i->labels.end())
+      return it->second;
+  }
+  auto it = m_labels.find(key);
+  return it != m_labels.end() ? it->second : std::string();
+}
+
+std::string CFixtureBackend::Variable(const std::string& name, const ItemRef& item, int depth)
+{
+  auto it = m_variables.find(Key(name));
+  if (it == m_variables.end())
+    return {};
+  for (const VariableValue& v : it->second)
+  {
+    if (Trim(v.condition).empty() || EvaluateNode(*Parse(v.condition), item))
+      return ResolveLabel(v.value, item, depth + 1);
+  }
+  return {};
+}
+
+std::string CFixtureBackend::ResolveLabel(const std::string& label, const ItemRef& item, int depth)
+{
+  if (depth > MAX_DEPTH)
+    return {};
+
+  std::string out;
+  size_t i = 0;
+  const size_t n = label.size();
+  while (i < n)
+  {
+    if (label[i] != '$')
+    {
+      out += label[i++];
+      continue;
+    }
+    if (i + 1 < n && label[i + 1] == '$')
+    {
+      out += '$';
+      i += 2;
+      continue;
+    }
+    size_t j = i + 1;
+    while (j < n && std::isalpha(static_cast<unsigned char>(label[j])))
+      ++j;
+    const std::string keyword = Lower(label.substr(i + 1, j - i - 1));
+    if (j >= n || label[j] != '[')
+    {
+      if (keyword == "comma")
+        out += ',';
+      else if (keyword == "lbracket")
+        out += '[';
+      else if (keyword == "rbracket")
+        out += ']';
+      else
+        out += label.substr(i, j - i);
+      i = j;
+      continue;
+    }
+
+    size_t k = j + 1;
+    int nesting = 1;
+    while (k < n)
+    {
+      if (label[k] == '[')
+        ++nesting;
+      else if (label[k] == ']' && --nesting == 0)
+        break;
+      ++k;
+    }
+    const std::vector<std::string> params = SplitParams(label.substr(j + 1, k - j - 1));
+    i = std::min(k + 1, n);
+
+    const auto affixed = [&](const std::string& value) {
+      if (value.empty())
+        return value;
+      std::string prefix = params.size() > 1 ? ResolveLabel(params[1], item, depth + 1) : "";
+      std::string postfix = params.size() > 2 ? ResolveLabel(params[2], item, depth + 1) : "";
+      return prefix + value + postfix;
+    };
+
+    if (keyword == "info" || keyword == "escinfo")
+      out += affixed(Info(params[0], item));
+    else if (keyword == "var" || keyword == "escvar")
+      out += affixed(Variable(Trim(params[0]), item, depth));
+    else if (keyword == "localize")
+    {
+      auto it = m_strings.find(Trim(params[0]));
+      if (it != m_strings.end())
+        out += it->second;
+    }
+    else if (keyword == "number")
+      out += Trim(params[0]);
+  }
+  return out;
+}
+
+std::string CFixtureBackend::Resolve(const std::string& label, const ItemRef& item)
+{
+  return ResolveLabel(label, item, 0);
+}
+
+int CFixtureBackend::RegisterLabel(int, const std::string& label, const std::string& fallback)
+{
+  auto key = std::make_pair(label, fallback);
+  auto it = m_labelIndex.find(key);
+  if (it != m_labelIndex.end())
+    return it->second;
+  const int handle = static_cast<int>(m_labelHandles.size());
+  m_labelHandles.push_back({label, fallback});
+  m_labelIndex.emplace(std::move(key), handle);
+  return handle;
+}
+
+std::string CFixtureBackend::GetLabel(int handle, const ItemRef& item)
+{
+  if (handle < 0 || handle >= static_cast<int>(m_labelHandles.size()))
+    return {};
+  const Label& l = m_labelHandles[handle];
+  std::string value = ResolveLabel(l.label, item, 0);
+  if (value.empty())
+    value = ResolveLabel(l.fallback, item, 0);
+  return value;
+}
+
+// State
+
+ControlState CFixtureBackend::GetControl(int, int controlId)
+{
+  auto it = m_controls.find(controlId);
+  return it != m_controls.end() ? it->second : ControlState{};
+}
+
+ContainerState CFixtureBackend::GetContainer(int, int controlId)
+{
+  auto it = m_containers.find(controlId);
+  return it != m_containers.end() ? it->second.state : ContainerState{};
+}
+
+std::vector<ChildInfo> CFixtureBackend::GetChildren(int, int groupId)
+{
+  auto it = m_groups.find(groupId);
+  return it != m_groups.end() ? it->second : std::vector<ChildInfo>{};
+}
+
+uint32_t CFixtureBackend::GetColor(const std::string& name)
+{
+  auto it = m_colors.find(Key(name));
+  return it != m_colors.end() ? it->second : 0;
+}
+
+// Images
+
+bool CFixtureBackend::LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image)
+{
+  std::string path = url;
+  auto mapped = m_images.find(url);
+  if (mapped != m_images.end())
+  {
+    path = mapped->second;
+  }
+  else
+  {
+    const auto startsWith = [&path](const char* prefix) {
+      return path.compare(0, std::strlen(prefix), prefix) == 0;
+    };
+    if (startsWith("special://skin/media/"))
+      path = m_media + "/" + path.substr(std::strlen("special://skin/media/"));
+    else if (startsWith("special://skin/"))
+      path = m_skinRoot + "/" + path.substr(std::strlen("special://skin/"));
+    else if (path.find("://") != std::string::npos)
+      return false;
+    else if (!path.empty() && path[0] != '/')
+      path = m_media + "/" + path;
+  }
+
+  QImageReader reader(QString::fromStdString(path));
+  reader.setAutoTransform(true);
+  const QSize size = reader.size();
+  QSize bounds(maxWidth > 0 ? maxWidth : INT_MAX, maxHeight > 0 ? maxHeight : INT_MAX);
+  if (size.isValid() && (size.width() > bounds.width() || size.height() > bounds.height()))
+    reader.setScaledSize(size.scaled(bounds, Qt::KeepAspectRatio));
+  QImage decoded = reader.read();
+  if (decoded.isNull())
+    return false;
+  if (decoded.width() > bounds.width() || decoded.height() > bounds.height())
+    decoded = decoded.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  decoded = decoded.convertToFormat(QImage::Format_ARGB32);
+
+  image.width = decoded.width();
+  image.height = decoded.height();
+  image.bgra.resize(static_cast<size_t>(image.width) * image.height * 4);
+  for (int y = 0; y < image.height; ++y)
+    std::memcpy(image.bgra.data() + static_cast<size_t>(y) * image.width * 4,
+                decoded.constScanLine(y), static_cast<size_t>(image.width) * 4);
+  return true;
+}

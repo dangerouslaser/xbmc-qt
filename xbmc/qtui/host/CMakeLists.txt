@@ -10,9 +10,50 @@ set_target_properties(qtuiplatform PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CO
 target_compile_definitions(qtuiplatform PRIVATE QT_NO_KEYWORDS)
 target_link_libraries(qtuiplatform PRIVATE Qt6::Core Qt6::Gui Qt6::GuiPrivate PkgConfig::QTUI_EGL)
 
-add_library(qtuihost STATIC QtUiHost.cpp QtUiHost.h)
-set_target_properties(qtuihost PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20)
+# Material shaders, compiled by the host tool qsb and compiled into the library.
+find_program(QTUI_QSB qsb
+             HINTS ${QT_HOST_PATH}/bin ${QT_HOST_PATH}/lib/qt6/bin ${QT_HOST_PATH}/libexec
+                   ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}
+                   ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_LIBEXECS} /usr/lib/qt6/bin
+             NO_CMAKE_FIND_ROOT_PATH)
+if(NOT QTUI_QSB)
+  message(FATAL_ERROR "qtui: qsb (Qt Shader Tools' shader baker) not found")
+endif()
+
+set(QTUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+set(QTUI_SHADER_HEADER ${QTUI_SHADER_DIR}/QtUiShaders.h)
+set(QTUI_SHADERS texture.vert texture.frag)
+set(QTUI_QSB_FILES)
+foreach(shader ${QTUI_SHADERS})
+  set(out ${QTUI_SHADER_DIR}/${shader}.qsb)
+  set(batchable)
+  if(shader MATCHES "\\.vert$")
+    set(batchable -b)
+  endif()
+  add_custom_command(OUTPUT ${out}
+                     COMMAND ${CMAKE_COMMAND} -E make_directory ${QTUI_SHADER_DIR}
+                     COMMAND ${QTUI_QSB} --glsl "100 es,300 es" ${batchable} -o ${out}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}
+                     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}
+                     VERBATIM)
+  list(APPEND QTUI_QSB_FILES ${out})
+endforeach()
+add_custom_command(OUTPUT ${QTUI_SHADER_HEADER}
+                   COMMAND ${CMAKE_COMMAND} -DOUTPUT=${QTUI_SHADER_HEADER}
+                           "-DINPUTS=${QTUI_QSB_FILES}"
+                           -P ${CMAKE_CURRENT_SOURCE_DIR}/EmbedFiles.cmake
+                   DEPENDS ${QTUI_QSB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/EmbedFiles.cmake
+                   VERBATIM)
+
+add_library(qtuihost STATIC
+            QtUiHost.cpp QtUiHost.h QtUiBackend.h
+            QtUiContext.cpp QtUiContext.h
+            QtUiTypes.cpp QtUiTypes.h
+            QtUiTexture.cpp QtUiTexture.h
+            ${QTUI_SHADER_HEADER})
+set_target_properties(qtuihost PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20)
 target_compile_definitions(qtuihost PRIVATE QT_NO_KEYWORDS)
-target_include_directories(qtuihost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(qtuihost PRIVATE qtuiplatform Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
-                                       PkgConfig::QTUI_EGL)
+target_include_directories(qtuihost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+                                    PRIVATE ${QTUI_SHADER_DIR})
+target_link_libraries(qtuihost PRIVATE qtuiplatform Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Qml
+                                       Qt6::Quick PkgConfig::QTUI_EGL)

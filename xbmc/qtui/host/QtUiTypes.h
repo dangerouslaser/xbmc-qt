@@ -1,0 +1,303 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include "QtUiBackend.h"
+#include "QtUiContext.h"
+
+#include <string>
+#include <vector>
+
+#include <QtCore/QHash>
+#include <QtCore/QObject>
+#include <QtCore/QVariantList>
+#include <QtGui/QColor>
+#include <QtQml/QQmlParserStatus>
+
+namespace KODI::QTUI
+{
+
+//! Registers the QML module Kodi.
+void RegisterQmlTypes();
+//! Forget what the singleton Kodi cached for the previous skin.
+void ResetQmlSingleton();
+
+/*!
+ * \brief Base of the types that follow application state.
+ *
+ * Inputs are applied once the component is complete; an object polls only
+ * while it has something to ask.
+ */
+class CBackendObject : public QObject, public QQmlParserStatus, public IPollable
+{
+  Q_OBJECT
+  Q_INTERFACES(QQmlParserStatus)
+
+public:
+  using QObject::QObject;
+  ~CBackendObject() override;
+
+  void classBegin() override {}
+  void componentComplete() override;
+
+protected:
+  //! The inputs changed: register with the backend and update the outputs.
+  virtual void Refresh(IBackend* backend) = 0;
+  void InputsChanged();
+  void SetPolled(bool polled);
+
+  int m_windowId{0};
+  bool m_complete{false};
+};
+
+class CInfoBool : public CBackendObject
+{
+  Q_OBJECT
+  Q_PROPERTY(QString expression READ expression WRITE setExpression NOTIFY expressionChanged)
+  Q_PROPERTY(int containerId READ containerId WRITE setContainerId NOTIFY containerIdChanged)
+  Q_PROPERTY(int itemIndex READ itemIndex WRITE setItemIndex NOTIFY itemIndexChanged)
+  Q_PROPERTY(bool value READ value NOTIFY valueChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+
+  QString expression() const { return m_expression; }
+  void setExpression(const QString& expression);
+  int containerId() const { return m_item.containerId; }
+  void setContainerId(int id);
+  int itemIndex() const { return m_item.index; }
+  void setItemIndex(int index);
+  bool value() const { return m_value; }
+
+  void Poll(IBackend& backend) override;
+
+Q_SIGNALS:
+  void expressionChanged();
+  void containerIdChanged();
+  void itemIndexChanged();
+  void valueChanged();
+
+protected:
+  void Refresh(IBackend* backend) override;
+
+private:
+  void SetValue(bool value);
+
+  QString m_expression;
+  ItemRef m_item;
+  int m_handle{-1};
+  bool m_value{false};
+};
+
+class CInfoLabel : public CBackendObject
+{
+  Q_OBJECT
+  Q_PROPERTY(QString text READ text WRITE setText NOTIFY textChanged)
+  Q_PROPERTY(QString fallback READ fallback WRITE setFallback NOTIFY fallbackChanged)
+  Q_PROPERTY(int containerId READ containerId WRITE setContainerId NOTIFY containerIdChanged)
+  Q_PROPERTY(int itemIndex READ itemIndex WRITE setItemIndex NOTIFY itemIndexChanged)
+  Q_PROPERTY(bool image READ image WRITE setImage NOTIFY imageChanged)
+  Q_PROPERTY(QString value READ value NOTIFY valueChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+
+  QString text() const { return m_text; }
+  void setText(const QString& text);
+  QString fallback() const { return m_fallback; }
+  void setFallback(const QString& fallback);
+  int containerId() const { return m_item.containerId; }
+  void setContainerId(int id);
+  int itemIndex() const { return m_item.index; }
+  void setItemIndex(int index);
+  //! True for a label that names a texture; see IBackend::RegisterImage().
+  bool image() const { return m_image; }
+  void setImage(bool image);
+  QString value() const { return m_value; }
+
+  void Poll(IBackend& backend) override;
+
+Q_SIGNALS:
+  void textChanged();
+  void fallbackChanged();
+  void containerIdChanged();
+  void itemIndexChanged();
+  void imageChanged();
+  void valueChanged();
+
+protected:
+  void Refresh(IBackend* backend) override;
+
+private:
+  void SetValue(const QString& value);
+
+  QString m_text;
+  QString m_fallback;
+  ItemRef m_item;
+  bool m_image{false};
+  int m_handle{-1};
+  std::string m_raw;
+  QString m_value;
+};
+
+class CControlState : public CBackendObject
+{
+  Q_OBJECT
+  Q_PROPERTY(int controlId READ controlId WRITE setControlId NOTIFY controlIdChanged)
+  Q_PROPERTY(bool exists READ exists NOTIFY existsChanged)
+  Q_PROPERTY(bool visible READ visible NOTIFY visibleChanged)
+  Q_PROPERTY(bool focused READ focused NOTIFY focusedChanged)
+  Q_PROPERTY(bool enabled READ enabled NOTIFY enabledChanged)
+  Q_PROPERTY(bool selected READ selected NOTIFY selectedChanged)
+  Q_PROPERTY(QString type READ type NOTIFY typeChanged)
+  Q_PROPERTY(QString label READ label NOTIFY labelChanged)
+  Q_PROPERTY(QString label2 READ label2 NOTIFY label2Changed)
+  Q_PROPERTY(QString texture READ texture NOTIFY textureChanged)
+  Q_PROPERTY(qreal value READ value NOTIFY valueChanged)
+  Q_PROPERTY(qreal scroll READ scroll NOTIFY scrollChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+
+  int controlId() const { return m_controlId; }
+  void setControlId(int id);
+  bool exists() const { return m_state.exists; }
+  bool visible() const { return m_state.visible; }
+  bool focused() const { return m_state.focused; }
+  bool enabled() const { return m_state.enabled; }
+  bool selected() const { return m_state.selected; }
+  QString type() const { return QString::fromStdString(m_state.type); }
+  QString label() const { return QString::fromStdString(m_state.label); }
+  QString label2() const { return QString::fromStdString(m_state.label2); }
+  QString texture() const { return QString::fromStdString(m_state.texture); }
+  qreal value() const { return m_state.value; }
+  qreal scroll() const { return m_state.scroll; }
+
+  void Poll(IBackend& backend) override;
+
+Q_SIGNALS:
+  void controlIdChanged();
+  void existsChanged();
+  void visibleChanged();
+  void focusedChanged();
+  void enabledChanged();
+  void selectedChanged();
+  void typeChanged();
+  void labelChanged();
+  void label2Changed();
+  void textureChanged();
+  void valueChanged();
+  void scrollChanged();
+
+protected:
+  void Refresh(IBackend* backend) override;
+
+private:
+  void SetState(const ControlState& state);
+
+  int m_controlId{0};
+  ControlState m_state;
+};
+
+class CContainerState : public CBackendObject
+{
+  Q_OBJECT
+  Q_PROPERTY(int controlId READ controlId WRITE setControlId NOTIFY controlIdChanged)
+  Q_PROPERTY(bool exists READ exists NOTIFY existsChanged)
+  Q_PROPERTY(bool focused READ focused NOTIFY focusedChanged)
+  Q_PROPERTY(int itemCount READ itemCount NOTIFY itemCountChanged)
+  Q_PROPERTY(int offset READ offset NOTIFY offsetChanged)
+  Q_PROPERTY(int cursor READ cursor NOTIFY cursorChanged)
+  Q_PROPERTY(qreal scroll READ scroll NOTIFY scrollChanged)
+  Q_PROPERTY(int generation READ generation NOTIFY generationChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+
+  int controlId() const { return m_controlId; }
+  void setControlId(int id);
+  bool exists() const { return m_state.exists; }
+  bool focused() const { return m_state.focused; }
+  int itemCount() const { return m_state.itemCount; }
+  int offset() const { return m_state.offset; }
+  int cursor() const { return m_state.cursor; }
+  qreal scroll() const { return m_state.scroll; }
+  int generation() const { return static_cast<int>(m_state.generation); }
+
+  void Poll(IBackend& backend) override;
+
+Q_SIGNALS:
+  void controlIdChanged();
+  void existsChanged();
+  void focusedChanged();
+  void itemCountChanged();
+  void offsetChanged();
+  void cursorChanged();
+  void scrollChanged();
+  void generationChanged();
+
+protected:
+  void Refresh(IBackend* backend) override;
+
+private:
+  void SetState(const ContainerState& state);
+
+  int m_controlId{0};
+  ContainerState m_state;
+};
+
+class CGroupState : public CBackendObject
+{
+  Q_OBJECT
+  Q_PROPERTY(int controlId READ controlId WRITE setControlId NOTIFY controlIdChanged)
+  Q_PROPERTY(QVariantList children READ children NOTIFY childrenChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+
+  int controlId() const { return m_controlId; }
+  void setControlId(int id);
+  QVariantList children() const;
+
+  void Poll(IBackend& backend) override;
+
+Q_SIGNALS:
+  void controlIdChanged();
+  void childrenChanged();
+
+protected:
+  void Refresh(IBackend* backend) override;
+
+private:
+  void SetChildren(std::vector<ChildInfo>&& children);
+
+  int m_controlId{0};
+  std::vector<ChildInfo> m_children;
+};
+
+//! The singleton Kodi.
+class CKodiSingleton : public QObject
+{
+  Q_OBJECT
+
+public:
+  using QObject::QObject;
+
+  //! A skin colour by name, else \p name read as AARRGGBB or RRGGBB hex.
+  Q_INVOKABLE QColor color(const QString& name);
+  //! Family of a font file of the skin's fonts directory.
+  Q_INVOKABLE QString fontFamily(const QString& fileName);
+
+  void Reset() { m_colors.clear(); }
+
+private:
+  QHash<QString, QColor> m_colors;
+};
+
+} // namespace KODI::QTUI

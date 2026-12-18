@@ -11,9 +11,12 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace KODI::QTUI
 {
+
+class IBackend;
 
 /*!
  * \brief A Qt Quick scene rendered into a texture of the host's OpenGL ES context.
@@ -29,7 +32,35 @@ public:
   CQtUiHost();
   ~CQtUiHost();
 
-  bool Initialize(void* eglDisplay, void* eglContext, int width, int height);
+  /*!
+   * \param backend answers the scene's questions about the application; may be
+   * null for a scene that uses none of the Kodi QML types. Must outlive the host.
+   */
+  bool Initialize(
+      void* eglDisplay, void* eglContext, int width, int height, IBackend* backend = nullptr);
+
+  /*!
+   * \brief Name the directory of a converted skin: one QML file per window,
+   * named after the window's XML file, and the QML modules they import.
+   */
+  void SetSkinDir(const std::string& dir);
+
+  //! \param name the window's XML file name without its extension, e.g. "Home"
+  bool HasWindow(const std::string& name) const;
+
+  /*!
+   * \brief Create the window's scene; it starts its open animation.
+   * \return false, with GetError(), if the QML could not be loaded
+   */
+  bool OpenWindow(int windowId, const std::string& name);
+
+  //! Start the window's close animation. The scene stays until DestroyWindow().
+  void CloseWindow(int windowId);
+  void DestroyWindow(int windowId);
+  void DestroyAllWindows();
+
+  //! Stacking order of the open windows, bottom first.
+  void SetWindowOrder(const std::vector<int>& windowIds);
 
   //! Load the scene's root item from QML source. \p url names it in error messages.
   bool LoadData(const std::string& qml, const std::string& url);
@@ -45,6 +76,9 @@ public:
 
   //! True while the scene has running animations, so the next frame will draw again.
   bool IsAnimating() const;
+
+  //! True while textures are being loaded; each one draws a frame when it arrives.
+  bool IsLoading() const;
 
   //! Premultiplied RGBA, rows bottom first.
   unsigned int GetTexture() const;

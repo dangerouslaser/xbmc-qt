@@ -1,0 +1,105 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include "QtUiBackend.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace KODI::QTUI
+{
+
+/*!
+ * \brief Answers a converted skin's questions from JSON: the skin's skin.json and a fixture.
+ *
+ * See README.md for both formats.
+ */
+class CFixtureBackend : public IBackend
+{
+public:
+  //! \return false, with \p error set, if a file cannot be read or parsed
+  bool Load(const std::string& skinDir, const std::string& fixturePath, std::string& error);
+
+  int WindowId() const { return m_windowId; }
+  int SkinWidth() const { return m_skinWidth; }
+  int SkinHeight() const { return m_skinHeight; }
+
+  int RegisterBool(int windowId, const std::string& expression) override;
+  bool GetBool(int handle, const ItemRef& item) override;
+  int RegisterLabel(int windowId, const std::string& label, const std::string& fallback) override;
+  std::string GetLabel(int handle, const ItemRef& item) override;
+  ControlState GetControl(int windowId, int controlId) override;
+  ContainerState GetContainer(int windowId, int controlId) override;
+  std::vector<ChildInfo> GetChildren(int windowId, int groupId) override;
+  uint32_t GetColor(const std::string& name) override;
+  bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) override;
+
+  //! Evaluate a condition or resolve a label directly; for tests.
+  bool Evaluate(const std::string& expression, const ItemRef& item = {});
+  std::string Resolve(const std::string& label, const ItemRef& item = {});
+
+  struct Node;
+
+private:
+  struct Item
+  {
+    std::unordered_map<std::string, std::string> labels; //!< lower-case names
+    std::unordered_map<std::string, bool> bools;
+  };
+  struct Container
+  {
+    ContainerState state;
+    std::vector<Item> items;
+  };
+  struct VariableValue
+  {
+    std::string condition;
+    std::string value;
+  };
+
+  const Item* FindItem(const ItemRef& item) const;
+  bool Leaf(const std::string& name, const ItemRef& item);
+  std::string Info(const std::string& name, const ItemRef& item) const;
+  std::string Variable(const std::string& name, const ItemRef& item, int depth);
+  std::string ResolveLabel(const std::string& label, const ItemRef& item, int depth);
+  bool EvaluateNode(const Node& node, const ItemRef& item);
+  std::shared_ptr<Node> Parse(const std::string& expression);
+
+  int m_windowId{10000};
+  int m_skinWidth{1920};
+  int m_skinHeight{1080};
+  std::string m_media;
+  std::string m_skinRoot;
+  std::unordered_map<std::string, uint32_t> m_colors; //!< lower-case names
+  std::unordered_map<std::string, std::string> m_strings;
+  std::unordered_map<std::string, std::vector<VariableValue>> m_variables; //!< lower-case
+  std::unordered_map<std::string, bool> m_bools; //!< lower-case, trimmed
+  std::unordered_map<std::string, std::string> m_labels; //!< lower-case
+  std::unordered_map<int, ControlState> m_controls;
+  std::unordered_map<int, Container> m_containers;
+  std::unordered_map<int, std::vector<ChildInfo>> m_groups;
+  std::unordered_map<std::string, std::string> m_images; //!< read by worker threads
+
+  std::vector<std::shared_ptr<Node>> m_boolHandles;
+  std::map<std::string, int> m_boolIndex;
+  std::unordered_map<std::string, std::shared_ptr<Node>> m_parsed;
+  struct Label
+  {
+    std::string label;
+    std::string fallback;
+  };
+  std::vector<Label> m_labelHandles;
+  std::map<std::pair<std::string, std::string>, int> m_labelIndex;
+};
+
+} // namespace KODI::QTUI
