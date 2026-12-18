@@ -80,6 +80,7 @@ protected:
   //! Switch codec if needed. Called when the sample rate gotten from the
   //! codec changes, in which case we may want to switch passthrough on/off.
   bool SwitchCodecIfNeeded();
+  int SyncTypeFor(CDVDAudioCodec& codec) const;
   void SetSyncType(bool passthrough);
 
   CDVDMessageQueue m_messageQueue;
