@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string>
 #include <vector>
+#include "DVBridgeEdid.h"
 
 struct di_info;
 struct di_cta_colorimetry_block;
@@ -62,8 +63,15 @@ public:
   ~CDisplayInfo();
 
   bool SupportsHDRStaticMetadataType1() const;
+  //! The display's desired content max luminance (HDR static metadata block), cd/m2; 0 unknown.
+  float GetDesiredMaxLuminance() const;
 
   bool SupportsEOTF(Eotf eotf) const;
+
+  bool SupportsDolbyVision() const { return m_dolbyVision; }
+  bool SupportsStandardDolbyVision() const { return m_dvCaps.status == DV_EDID_STANDARD; }
+  //! The HDR10+ application version of the display's HDR10+ VSVDB (0 or 1); -1 no HDR10+.
+  int GetHDR10PlusVersion() const { return m_hdr10PlusVersion; }
 
   bool SupportsColorimetry(Colorimetry colorimetry) const;
 
@@ -86,6 +94,9 @@ private:
 
   const di_cta_colorimetry_block* m_colorimetry = nullptr;
   const di_cta_hdr_static_metadata_block* m_hdr_static_metadata = nullptr;
+  bool m_dolbyVision = false;
+  dvbridge_sink_caps m_dvCaps{};
+  int m_hdr10PlusVersion = -1;
 };
 
 } // namespace UTILS

@@ -41,6 +41,7 @@ std::unique_ptr<CDisplayInfo> CDisplayInfo::Create(const std::vector<uint8_t>& e
 
 CDisplayInfo::CDisplayInfo(const std::vector<uint8_t>& edid)
 {
+  m_dvCaps = dvbridge_parse_edid(edid.data(), edid.size());
   m_info.reset(di_info_parse_edid(edid.data(), edid.size()));
 }
 
@@ -103,6 +104,22 @@ void CDisplayInfo::Parse()
 
           switch (cta_tag)
           {
+            case DI_CTA_DATA_BLOCK_DOLBY_VIDEO:
+            {
+              // Report the connected display's capability, not the current output mode.
+              const auto* dv = di_cta_data_block_get_dolby_video(block);
+              m_dolbyVision |= dv != nullptr;
+              // Native-output eligibility uses the same bounded EDID validation
+              // as the kernel. This UI capability remains libdisplay-info's.
+              break;
+            }
+            case DI_CTA_DATA_BLOCK_HDR10PLUS:
+            {
+              // HDR10+ Vendor-Specific Video Data Block: the application version the TV takes.
+              if (const auto* hdr10plus = di_cta_data_block_get_hdr10plus(block))
+                m_hdr10PlusVersion = hdr10plus->version;
+              break;
+            }
             case DI_CTA_DATA_BLOCK_COLORIMETRY:
             {
               m_colorimetry = di_cta_data_block_get_colorimetry(block);
@@ -165,6 +182,11 @@ void CDisplayInfo::LogInfo() const
     CLog::Log(LOGINFO, "[display-info]   st2113_rgb:  {}", m_colorimetry->st2113_rgb);
     CLog::Log(LOGINFO, "[display-info]   ictcp:       {}", m_colorimetry->ictcp);
   }
+}
+
+float CDisplayInfo::GetDesiredMaxLuminance() const
+{
+  return m_hdr_static_metadata ? m_hdr_static_metadata->desired_content_max_luminance : 0.0f;
 }
 
 bool CDisplayInfo::SupportsHDRStaticMetadataType1() const

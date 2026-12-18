@@ -37,6 +37,7 @@ namespace WINDOWING
 {
 namespace GBM
 {
+class CDVBridgeState;
 
 enum class ColorRange
 {
@@ -60,6 +61,18 @@ public:
   bool SetFullScreen(bool fullScreen, RESOLUTION_INFO& res, bool blankOtherDisplays) override;
 
   void FlipPage(bool rendered, bool videoLayer, bool async);
+#ifdef HAVE_DVBRIDGE
+  // external remains caller-owned until a successful replacement/restoration.
+  // It must be GPU-complete and belong to this DRM device; never use for restore.
+  // queued: see CDRMAtomic::FlipPageTransactional (external pictures only).
+  bool FlipDVBridgePage(CDVBridgeState& state, bool restore, gbm_bo* external = nullptr,
+                        bool* queued = nullptr);
+  bool SupportsNativeDVOutput() const;
+  //! The display's peak brightness from its EDID (desired content max luminance), nits; 0 unknown.
+  unsigned DisplayPeakNits() const;
+  //! The display's HDR10+ application version (EDID HDR10+ VSVDB), -1 without HDR10+.
+  int DisplayHDR10PlusVersion() const;
+#endif
 
   bool CanDoWindowed() override { return false; }
   void UpdateResolutions() override;
@@ -97,6 +110,8 @@ public:
 protected:
   void OnLostDevice();
   void OnResetDisplay();
+  // Commits the mode SetFullScreen() just selected; a subclass may carry it in its own commit.
+  virtual bool CompleteModeset();
 
   std::unique_ptr<CVideoSync> GetVideoSync(CVideoReferenceClock* clock) override;
 
@@ -138,6 +153,8 @@ private:
   uint64_t m_broadcastRangeTarget{0};
   int m_broadcastRangeRetries{0};
 
+  // The last Dolby Vision page committed was a caller's buffer, not one of the surface's.
+  bool m_dvExternalScanout = false;
   CDRMPropertyBlob m_hdrBlob;
   KODI::UTILS::Eotf m_eotf = KODI::UTILS::Eotf::TRADITIONAL_SDR;
   KODI::UTILS::Colorimetry m_colorimetry = KODI::UTILS::Colorimetry::DEFAULT;

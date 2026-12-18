@@ -127,9 +127,19 @@ public:
        */
       CGBMSurfaceBuffer& LockFrontBuffer();
 
+      // Blocking atomic presentation only: retain the current scanout on failure.
+      gbm_bo* LockTransactionalBuffer();
+      void CompleteTransactionalBuffer(bool presented);
+      void EndTransactionalMode();
+      bool HasPendingTransactionalBuffer() const { return m_pendingBuffer != nullptr; }
+      // Only after a successful blocking commit to caller-owned external storage.
+      void RetireTransactionalScanout();
+
     private:
       gbm_surface* m_surface{nullptr};
       std::queue<std::unique_ptr<CGBMSurfaceBuffer>> m_buffers;
+      std::unique_ptr<CGBMSurfaceBuffer> m_scanoutBuffer;
+      std::unique_ptr<CGBMSurfaceBuffer> m_pendingBuffer;
     };
 
     /**
