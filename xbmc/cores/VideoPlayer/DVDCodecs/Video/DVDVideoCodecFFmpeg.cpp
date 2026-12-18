@@ -902,6 +902,10 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecFFmpeg::GetPicture(VideoPicture* pVideoPi
         return VC_ERROR;
     }
 
+    // A decoded frame was consumed, but hardware may still be filling its queue.
+    // During drain, continue until FFmpeg and the hardware reach their EOFs.
+    if (ret == VC_BUFFER && (m_codecControlFlags & DVD_CODEC_CTRL_DRAIN))
+      return VC_NONE;
     return ret;
   }
   // process filters for sw decoding
