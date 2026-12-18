@@ -57,6 +57,9 @@
 #include "weather/GUIWindowWeather.h"
 #include "windowing/WinSystem.h"
 #include "windows/GUIWindowDebugInfo.h"
+#ifdef HAVE_QTUI
+#include "qtui/GUIDialogQtUi.h"
+#endif
 #include "windows/GUIWindowFileManager.h"
 #include "windows/GUIWindowHome.h"
 #include "windows/GUIWindowLoginScreen.h"
@@ -237,6 +240,9 @@ void CGUIWindowManager::CreateWindows()
   Add(new CGUIWindowAddonBrowser);
   Add(new CGUIWindowScreensaverDim);
   Add(new CGUIWindowDebugInfo);
+#ifdef HAVE_QTUI
+  Add(new CGUIDialogQtUi);
+#endif
   Add(new CGUIWindowPointer);
   Add(new CGUIDialogYesNo);
   Add(new CGUIDialogProgress);
@@ -422,6 +428,9 @@ bool CGUIWindowManager::DestroyWindows()
     DestroyWindow(WINDOW_DIALOG_SMART_PLAYLIST_RULE);
     DestroyWindow(WINDOW_DIALOG_BUSY);
     DestroyWindow(WINDOW_DIALOG_BUSY_NOCANCEL);
+#ifdef HAVE_QTUI
+    DestroyWindow(WINDOW_DIALOG_QTUI);
+#endif
     DestroyWindow(WINDOW_DIALOG_PICTURE_INFO);
     DestroyWindow(WINDOW_DIALOG_ADDON_INFO);
     DestroyWindow(WINDOW_DIALOG_ADDON_SETTINGS);

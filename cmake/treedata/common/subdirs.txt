@@ -41,4 +41,5 @@ xbmc/utils/i18n/Bcp47Registry                   utils_i18n_Bcp47Registry
 xbmc/view                                       view
 xbmc/weather                                    weather
 xbmc/windowing                                  windowing
+xbmc/qtui                                       qtui
 xbmc/windows                                    windows

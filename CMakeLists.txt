@@ -5,6 +5,11 @@ endif()
 
 project(kodi LANGUAGES CXX C ASM)
 
+option(ENABLE_QTUI "Build the Qt Quick UI host (OpenGL ES only)" OFF)
+if(ENABLE_QTUI)
+  add_compile_definitions(HAVE_QTUI=1)
+endif()
+
 option(ENABLE_DVBRIDGE "Build experimental native DV bridge (requires patched dependencies)" OFF)
 if(ENABLE_DVBRIDGE)
   # Headers change class layout: every translation unit must use the same ABI.
@@ -509,6 +514,10 @@ add_dependencies(${APP_NAME_LC} ${APP_NAME_LC}-libraries)
 
 whole_archive(_MAIN_LIBRARIES ${core_DEPENDS})
 target_link_libraries(${APP_NAME_LC} ${_MAIN_LIBRARIES} lib${APP_NAME_LC} ${DEPLIBS})
+if(ENABLE_QTUI)
+  add_subdirectory(xbmc/qtui/host)
+  target_link_libraries(${APP_NAME_LC} qtuihost)
+endif()
 unset(_MAIN_LIBRARIES)
 
 if(${CORE_SYSTEM_NAME} MATCHES "windows")
