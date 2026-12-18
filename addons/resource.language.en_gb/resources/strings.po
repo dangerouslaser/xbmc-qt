@@ -26455,3 +26455,23 @@ msgstr ""
 msgctxt "#45137"
 msgid "This display has no Dolby Vision. The video is converted to HDR10."
 msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45138"
+msgid "HDR videos on an SDR display"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45139"
+msgid "HDR10, HDR10+ and HLG videos on a display that does not show them as HDR. YBLOD's SDR conversion: the conversion Dolby Vision gets, with the same SDR display brightness and gamma; HDR10+ scene by scene from its metadata, HDR10 and HLG with one curve for the whole video. Kodi's tone mapping: Kodi's own (video settings, Tone mapping method), which is faster on a slow GPU. Videos the conversion does not take (software decoding, interlaced, 3D) always use Kodi's. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45140"
+msgid "YBLOD's SDR conversion"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45141"
+msgid "Kodi's tone mapping"
+msgstr ""

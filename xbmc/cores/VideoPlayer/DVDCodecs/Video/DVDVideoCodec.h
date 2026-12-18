@@ -85,6 +85,9 @@ public:
   std::shared_ptr<AVFrame> doviEnhancement;
   // Profile 7 MEL whose enhancement layer was not decoded: render it as if paired.
   bool doviElSkipped = false;
+  // doviMetadata was made for a video without Dolby Vision, for the SDR output alone
+  // (DVBRIDGE::PLAIN_*, DVPlaybackPolicy.h).
+  unsigned char doviPlain = 0;
 #endif
 
   bool hasDisplayMetadata = false;

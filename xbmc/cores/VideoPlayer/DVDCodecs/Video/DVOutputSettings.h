@@ -65,6 +65,11 @@ inline std::atomic<bool> playbackHDR10PlusFallback{false};
 // picture's HDR10+, dvvk_hdr10plus_to_dovi), 0 as Kodi plays them today.
 inline std::atomic<bool> playbackHDR10PlusToDV{false};
 
+// Settings > Player > Dolby Vision > HDR videos on an SDR display (dvbridge.sdrsources),
+// latched per video: HDR10, HDR10+ and HLG videos are converted by the Vulkan engine's SDR
+// output where Kodi would tone-map them (true), or left to Kodi's tone mapping.
+inline std::atomic<bool> playbackHDRSourcesSDR{true};
+
 // The HDR static metadata (CTA-861.3 type 1 units) of the last tunnel picture
 // the engine made in HDR10, for the HDR_OUTPUT_METADATA the tunnel's link
 // carries. The film's (L6 or its source peak, L9's primaries), so it changes
@@ -179,6 +184,7 @@ inline void SelectOutputSettings()
   }
   playbackFallback.store(!settings || settings->GetBool("dvbridge.outputfallback"));
   playbackHDR10PlusToDV.store(settings && settings->GetInt("dvbridge.hdr10plussources") == 1);
+  playbackHDRSourcesSDR.store(!settings || settings->GetInt("dvbridge.sdrsources") == 0);
 }
 
 // GUI white in the menu output (dvbridge.menubrightness). Read live, as the setting can change while

@@ -124,6 +124,10 @@ private:
   // The output mode the engine has (DVVK_OUTPUT_*): DVBRIDGE::playbackSDR and
   // playbackTunnelHDR10 for each frame, and the last HDR10 signal logged.
   uint32_t m_outputMode{DVVK_OUTPUT_DV};
+  // SDR output of a plain HLG video (dv_source_input.transfer): the frame's, and what the
+  // engine's mode was set for (DVVK_SDR_HLG).
+  bool m_sourceHLG{false};
+  bool m_outputHLG{false};
   uint32_t WantedOutputMode() const;
   void SelectOutputMode();
   void PublishSignal(int64_t pts);

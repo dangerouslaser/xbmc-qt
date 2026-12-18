@@ -106,6 +106,15 @@ protected:
   CDVMetadataBuffer m_dvHDR10PlusLast;         // the last picture's metadata
   bool m_dvHDR10PlusReported{false};
   void ConvertHDR10Plus(VideoPicture* picture, const AVFrameSideData* hdr10plus);
+  // HDR10, HDR10+ and HLG videos through the SDR output (DVBRIDGE::PlainSourceOutput, for
+  // PQ and for HLG): an HDR10+ picture gets its converted metadata as above, any other the
+  // metadata of the stream's static values (AttachPlainMetadata), and the picture says so
+  // (VideoPicture::doviPlain).
+  bool m_dvPlainPQ{false};
+  bool m_dvPlainHLG{false};
+  CDVMetadataBuffer m_dvPlainStatic;   // dvvk_hdr10_to_dovi's metadata ...
+  std::vector<uint8_t> m_dvPlainKey;   // ... and what it was made from
+  void AttachPlainMetadata(VideoPicture* picture);
 #endif
   void Dispose();
   CDVDVideoCodec::VCReturn HandleHwFatal();

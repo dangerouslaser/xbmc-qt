@@ -2,6 +2,8 @@
 #pragma once
 
 #include "ServiceBroker.h"
+#include "cores/VideoSettings.h"
+#include "settings/MediaSettings.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "settings/lib/ISettingCallback.h"
@@ -129,7 +131,9 @@ inline constexpr const char* kRemovedSettings[] = {
     "dvbridge.packahead",     "dvbridge.chromaupscaler", "dvbridge.qsvmode",
     "dvbridge.matchhardware",
 };
-inline constexpr int kSettingsVersion = 2; // 0.4.0: the Vulkan-only menu
+// 2 (0.4.0): the Vulkan-only menu. 3: Kodi's own tone mapping, which shows the HDR videos the
+// SDR conversion does not take, is Hable where it was saved as off.
+inline constexpr int kSettingsVersion = 3;
 
 inline void Apply(const Values& values)
 {
@@ -178,8 +182,16 @@ inline void Register()
   static Callback callback;
   settings->RegisterCallback(&callback, ids);
   CLog::Log(LOGINFO, "Dolby Vision settings applied ({} settings)", ids.size());
-  if (settings->GetInt("dvbridge.settingsversion") < kSettingsVersion)
+  if (const int version = settings->GetInt("dvbridge.settingsversion"); version < kSettingsVersion)
   {
+    // Every profile's first save wrote the tone mapping method's old default, off: an HDR
+    // video on an SDR display then plays washed out. (A user who chose off chooses it again.)
+    auto& video = CMediaSettings::GetInstance().GetDefaultVideoSettings();
+    if (version < 3 && video.m_ToneMapMethod == VS_TONEMAPMETHOD_OFF)
+    {
+      video.m_ToneMapMethod = VS_TONEMAPMETHOD_HABLE;
+      CLog::Log(LOGINFO, "Tone mapping method: Hable instead of off (settings version 3)");
+    }
     settings->SetInt("dvbridge.settingsversion", kSettingsVersion);
     settings->Save();
     std::string removed;

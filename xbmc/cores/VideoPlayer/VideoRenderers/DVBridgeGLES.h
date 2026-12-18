@@ -44,6 +44,8 @@ public:
     // Names one picture in the renderer's queue: the same number is the same
     // picture asked for again (0: not known).
     uint64_t sequence{0};
+    // A plain HLG video's picture (VideoPicture::doviPlain): its codes are HLG, not PQ.
+    bool hlg{false};
   };
 
   CDVBridgeGLES() = default;

@@ -17,16 +17,29 @@
  * AVDOVIMetadata the engine takes with an HDR10 base layer. The decoder calls
  * it for each picture, so the result travels with the picture exactly as a
  * Dolby Vision picture's AVDOVIMetadata does (VideoPicture::doviMetadata).
+ *
+ * For the SDR output the same goes for every HDR video without Dolby Vision: an HDR10+
+ * picture's metadata is this one, and a picture with static metadata only (HDR10, HLG) gets
+ * dvvk_hdr10_to_dovi's (no L1).
  */
 namespace DVHDR10PlusToDovi
 {
 using Convert = decltype(&dvvk_hdr10plus_to_dovi);
+// A video with static metadata only (HDR10, HLG), for the SDR output: dvvk_hdr10_to_dovi.
+using ConvertStatic = decltype(&dvvk_hdr10_to_dovi);
 
-//! The library's converter, or nullptr (no library, another ABI, or an engine without it).
-inline Convert Function()
+struct Functions
+{
+  Convert convert{nullptr};
+  ConvertStatic convertStatic{nullptr};
+};
+
+//! The library's converters, each nullptr without it (no library, another ABI, or an engine
+//! without that one).
+inline const Functions& Library()
 {
   static std::once_flag probed;
-  static Convert convert = nullptr;
+  static Functions functions;
   std::call_once(probed, [] {
     const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
     if (!library || !library[0])
@@ -37,13 +50,28 @@ inline Convert Function()
       return;
     auto abi = reinterpret_cast<uint32_t (*)()>(dlsym(handle, "dvvk_abi_version"));
     if (abi && abi() == DVVK_ABI_VERSION)
-      convert = reinterpret_cast<Convert>(dlsym(handle, "dvvk_hdr10plus_to_dovi"));
-    if (!convert)
+    {
+      functions.convert = reinterpret_cast<Convert>(dlsym(handle, "dvvk_hdr10plus_to_dovi"));
+      functions.convertStatic =
+          reinterpret_cast<ConvertStatic>(dlsym(handle, "dvvk_hdr10_to_dovi"));
+    }
+    if (!functions.convert && !functions.convertStatic)
       dlclose(handle);
-    CLog::Log(LOGINFO, "Vulkan engine {}: HDR10+ to Dolby Vision {}", library,
-              convert ? "available" : "not available");
+    CLog::Log(LOGINFO, "Vulkan engine {}: HDR10+ to Dolby Vision {}, HDR10 and HLG metadata {}",
+              library, functions.convert ? "available" : "not available",
+              functions.convertStatic ? "available" : "not available");
   });
-  return convert;
+  return functions;
+}
+
+inline Convert Function()
+{
+  return Library().convert;
+}
+
+inline ConvertStatic StaticFunction()
+{
+  return Library().convertStatic;
 }
 
 inline bool Available()

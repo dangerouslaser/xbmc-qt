@@ -85,6 +85,10 @@ public:
    * mapping it: CWinSystemGbm::SetHDR's conditions (the display's HDR setting,
    * the connector's HDR metadata, the EDID's static metadata and that EOTF). */
   bool ShowsHDR(bool hlg);
+  /* HDR10, HDR10+ and HLG videos (hlg: an HLG one) are shown by the SDR output:
+   * Kodi would tone-map this video for this display (it does not show it as
+   * HDR), the SDR output is here and the setting asks for it. */
+  bool PlainSourceSDR(bool hlg);
   /* The output a Dolby Vision video gets (DVBRIDGE::playbackMode is what was
    * selected): the selected one where this connection has it; else, with
    * Automatic fallback, the next one it has: Dolby Vision, the HDR10
@@ -202,6 +206,8 @@ private:
   bool m_dvMenuModeset = false;
   bool m_dvMenuFailed = false;
   bool m_dvVideo = false;
+  // The video configured has no Dolby Vision (VideoPicture::doviPlain): the SDR output's.
+  bool m_dvPlainVideo = false;
 #endif
 };
 

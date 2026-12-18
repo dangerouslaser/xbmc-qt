@@ -11,6 +11,9 @@
 #include "../RenderFactory.h"
 #include "cores/VideoPlayer/DVDCodecs/DVDCodecUtils.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/VAAPI.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
+#endif
 #include "settings/AdvancedSettings.h"
 #include "settings/Settings.h"
 #include "utils/EGLFence.h"
@@ -206,6 +209,7 @@ bool CRendererVAAPIGLES::RenderDVBridge(int idx)
   layer.chromaPosition = picture->DVDPic.chroma_position;
   layer.pairedSiting = picture->DVDPic.doviElSkipped;
   layer.sequence = buffer.doviSequence;
+  layer.hlg = picture->DVDPic.doviPlain == DVBRIDGE::PLAIN_HLG;
   if (m_sourceRect.x1 != 0 || m_sourceRect.y1 != 0 ||
       m_sourceRect.Width() != m_sourceWidth || m_sourceRect.Height() != m_sourceHeight)
     return false;

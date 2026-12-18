@@ -17,6 +17,13 @@ constexpr bool Eligible(bool standardDVDisplay, bool transportAvailable,
 bool WantsNativeOutput(const CDVDStreamInfo& stream);
 bool WantsNativeOutput(const VideoPicture* picture);
 
+// VideoPicture::doviPlain: the picture's metadata was made for a video without Dolby Vision
+// that the SDR output shows (HDR10 or HDR10+, whose codes are PQ; or HLG).
+enum : unsigned char { PLAIN_NONE = 0, PLAIN_PQ = 1, PLAIN_HLG = 2 };
+// HDR10, HDR10+ and HLG videos are shown by the SDR output here (the window's
+// PlainSourceSDR): the display is one Kodi would tone-map this video for (hlg: an HLG one).
+bool PlainSourceOutput(bool hlg);
+
 // Set around a refresh-rate switch made for a stream that will use native output, so the
 // window system can leave the mode change for the bridge's first commit (one HDMI change).
 void ExpectNativeOutput(bool expected);

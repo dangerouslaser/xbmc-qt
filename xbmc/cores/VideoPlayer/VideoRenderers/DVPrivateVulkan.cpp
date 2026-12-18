@@ -242,7 +242,8 @@ namespace
 //                  "Use limited colour range" (videoscreen.limitedrange)
 //   DV_SDR_DITHER  0: rounded codes instead of the dither pattern
 //   DV_SDR_BLACK   the display's black in cd/m2 (0: white / 1000)
-dvvk_output_mode SdrMode()
+// hlg: the pictures are a plain HLG video's (DVVK_SDR_HLG).
+dvvk_output_mode SdrMode(bool hlg)
 {
   dvvk_output_mode mode{};
   mode.mode = DVVK_OUTPUT_SDR;
@@ -262,6 +263,8 @@ dvvk_output_mode SdrMode()
     mode.flags |= DVVK_SDR_LIMITED;
   if (EnvIs("DV_SDR_DITHER", "0"))
     mode.flags |= DVVK_SDR_NO_DITHER;
+  if (hlg)
+    mode.flags |= DVVK_SDR_HLG;
   return mode;
 }
 } // namespace
@@ -286,7 +289,7 @@ uint32_t CDVPrivateVulkan::WantedOutputMode() const
 void CDVPrivateVulkan::SelectOutputMode()
 {
   const uint32_t want = WantedOutputMode();
-  if (want == m_outputMode)
+  if (want == m_outputMode && (want != DVVK_OUTPUT_SDR || m_sourceHLG == m_outputHLG))
     return;
   if (!m_setOutputMode)
   {
@@ -300,7 +303,7 @@ void CDVPrivateVulkan::SelectOutputMode()
   dvvk_output_mode mode{};
   mode.mode = want;
   if (want == DVVK_OUTPUT_SDR)
-    mode = SdrMode();
+    mode = SdrMode(m_sourceHLG);
   const int result = m_setOutputMode(m_engine, &mode);
   if (result != 0)
   {
@@ -313,8 +316,10 @@ void CDVPrivateVulkan::SelectOutputMode()
     return;
   }
   m_outputMode = want;
+  m_outputHLG = want == DVVK_OUTPUT_SDR && m_sourceHLG;
   if (want == DVVK_OUTPUT_SDR)
-    CLog::Log(LOGINFO, "Vulkan engine output: SDR (BT.709, {}, white {:.0f} cd/m2{}, {} range, {})",
+    CLog::Log(LOGINFO, "Vulkan engine output: SDR{} (BT.709, {}, white {:.0f} cd/m2{}, {} range, {})",
+              m_outputHLG ? " of an HLG video" : "",
               mode.flags & DVVK_SDR_GAMMA22 ? "gamma 2.2" : "BT.1886", mode.peak_nits,
               mode.min_nits > 0.0f ? StringUtils::Format(", black {:.3f}", mode.min_nits) : "",
               mode.flags & DVVK_SDR_LIMITED ? "limited" : "full",
@@ -652,7 +657,8 @@ bool CDVPrivateVulkan::Repeats(unsigned blSurface, unsigned elSurface, const voi
 {
   if (!m_engine || m_failed || !m_last.valid || overlay || m_last.overlay || m_last.overlayBefore ||
       m_outputMode == DVVK_OUTPUT_HDR10PLUS || WantedOutputMode() != m_outputMode ||
-      m_last.outputMode != m_outputMode)
+      m_last.outputMode != m_outputMode ||
+      (input.transfer == DV_SOURCE_TRANSFER_HLG) != m_outputHLG)
     return false;
   const dvvk_frame frame = Frame(blSurface, elSurface, metadata, size, pts, geometry, input, refresh, nullptr);
   const dvvk_plan_in& a = frame.plan;
@@ -756,10 +762,12 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   if (cb1)
     m_cb1Refresh = frame.plan.refresh != 0;
   uint64_t ticket = 0;
+  m_sourceHLG = input.transfer == DV_SOURCE_TRANSFER_HLG;
   SelectOutputMode();
   // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
   // picture of the other kind is never written, whatever kept the engine from changing.
-  if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR))
+  if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR) ||
+      m_sourceHLG != m_outputHLG)
     return -1;
   const int result = m_submit(m_engine, &frame, &ticket);
   if (result == 0)
@@ -893,6 +901,7 @@ bool CDVPrivateVulkan::Close()
     m_engine = nullptr;
     // an engine made again starts in Dolby Vision
     m_outputMode = DVVK_OUTPUT_DV;
+    m_outputHLG = false;
     DVBRIDGE::PublishTunnelHDR10(nullptr);
     DVBRIDGE::PublishTunnelHDR10Plus({});
   }

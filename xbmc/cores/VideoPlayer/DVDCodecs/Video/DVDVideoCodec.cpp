@@ -55,6 +55,7 @@ void VideoPicture::Reset()
 #ifdef HAVE_DVBRIDGE
   doviEnhancement.reset();
   doviElSkipped = false;
+  doviPlain = 0;
 #endif
 
   hasDisplayMetadata = false;
