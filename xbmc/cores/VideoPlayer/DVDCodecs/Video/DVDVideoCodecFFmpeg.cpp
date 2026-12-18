@@ -400,9 +400,13 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
   // picture is shown as Dolby Vision is then decided as for any Dolby Vision picture.
   const bool asDolbyVision = DVBRIDGE::playbackHDR10PlusToDV.load() &&
                              DVBRIDGE::DolbyVisionOutput();
+  // HDR10 -> Dolby Vision (the video OSD's choice): with the static metadata of the SDR
+  // output's HDR10 videos (AttachPlainMetadata), on the same terms as HDR10+ above.
+  m_dvStaticDV = hints.dovi.dv_profile == 0 && DVBRIDGE::playbackHDR10ToDV.load() &&
+                 DVBRIDGE::DolbyVisionOutput() && DVHDR10PlusToDovi::StaticFunction() != nullptr;
   // HDR videos without Dolby Vision where the SDR output shows them: the same conversion
   // for their HDR10+ pictures, and static metadata for the others (AttachPlainMetadata).
-  const bool plain = hints.dovi.dv_profile == 0 && !asDolbyVision &&
+  const bool plain = hints.dovi.dv_profile == 0 && !asDolbyVision && !m_dvStaticDV &&
                      DVBRIDGE::playbackHDRSourcesSDR.load() &&
                      DVHDR10PlusToDovi::StaticFunction() != nullptr;
   m_dvPlainPQ = plain && DVBRIDGE::PlainSourceOutput(false);
@@ -1341,7 +1345,7 @@ void CDVDVideoCodecFFmpeg::AttachPlainMetadata(VideoPicture* picture)
   const bool hlg = picture->hdrType == StreamHdrType::HDR_TYPE_HLG;
   const auto convert = DVHDR10PlusToDovi::StaticFunction();
   // The metadata says BT.2020 limited-range 10-bit Y'CbCr: what HDR10 and HLG videos are.
-  if (!(hlg ? m_dvPlainHLG : m_dvPlainPQ) || !convert ||
+  if (!(hlg ? m_dvPlainHLG : (m_dvPlainPQ || m_dvStaticDV)) || !convert ||
       picture->color_primaries != AVCOL_PRI_BT2020 || picture->color_range ||
       picture->colorBits != 10)
     return;
@@ -1357,9 +1361,10 @@ void CDVDVideoCodecFFmpeg::AttachPlainMetadata(VideoPicture* picture)
     if (result != 0 ||
         !m_dvPlainStatic.Assign(reinterpret_cast<const uint8_t*>(buffer.data()), size))
     {
-      CLog::Log(LOGWARNING, "SDR output: no metadata for this {} video ({}); Kodi's tone mapping "
-                "shows it", hlg ? "HLG" : "HDR10", result);
-      m_dvPlainPQ = m_dvPlainHLG = false;
+      CLog::Log(LOGWARNING, "{}: no metadata for this {} video ({}); {}",
+                m_dvStaticDV ? "HDR10 to Dolby Vision" : "SDR output", hlg ? "HLG" : "HDR10",
+                result, m_dvStaticDV ? "it plays as HDR10" : "Kodi's tone mapping shows it");
+      m_dvPlainPQ = m_dvPlainHLG = m_dvStaticDV = false;
       m_dvPlainStatic.Reset();
       return;
     }
@@ -1367,14 +1372,17 @@ void CDVDVideoCodecFFmpeg::AttachPlainMetadata(VideoPicture* picture)
     if (hlg)
       CLog::Log(LOGINFO, "SDR output: an HLG video (the engine's conversion, static)");
     else
-      CLog::Log(LOGINFO, "SDR output: an HDR10 video (the engine's conversion, static): mastering "
+      CLog::Log(LOGINFO, "{}: an HDR10 video (the engine's conversion, static): mastering "
                 "{:.4f}..{:.0f} cd/m2, MaxCLL {}, MaxFALL {}, primaries {}",
+                m_dvStaticDV ? "HDR10 to Dolby Vision Profile 8.1" : "SDR output",
                 hdr10.min_luminance, hdr10.max_luminance, hdr10.max_cll, hdr10.max_fall,
                 hdr10.primaries == DVVK_PRIMARIES_P3D65 ? "P3-D65"
                 : hdr10.primaries == DVVK_PRIMARIES_BT709 ? "BT.709" : "BT.2020");
   }
   picture->doviMetadata = m_dvPlainStatic;
-  picture->doviPlain = hlg ? DVBRIDGE::PLAIN_HLG : DVBRIDGE::PLAIN_PQ;
+  picture->doviPlain = m_dvStaticDV ? DVBRIDGE::PLAIN_NONE
+                       : hlg        ? DVBRIDGE::PLAIN_HLG
+                                    : DVBRIDGE::PLAIN_PQ;
 }
 
 void CDVDVideoCodecFFmpeg::ConvertHDR10Plus(VideoPicture* picture,
@@ -1784,6 +1792,9 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
         pVideoPicture->hdrTypeAlt = StreamHdrType::HDR_TYPE_HDR10PLUS;
 #ifdef HAVE_DVBRIDGE
       if (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS &&
+          !DVBRIDGE::playbackSourceHDR10Plus.load())
+        DVBRIDGE::playbackSourceHDR10Plus.store(true);
+      if (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS &&
           m_dvHDR10Plus != HDR10PlusToDV::Off && m_dvHDR10Plus != HDR10PlusToDV::Plain)
         ConvertHDR10Plus(pVideoPicture, sd);
 #endif
@@ -1798,8 +1809,8 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
     pVideoPicture->doviPlain = m_dvPlainPQ ? DVBRIDGE::PLAIN_PQ : DVBRIDGE::PLAIN_NONE;
   }
   // The SDR output's static metadata for an HDR10 or HLG picture, and for an HDR10+ one whose
-  // title could not be converted.
-  if ((m_dvPlainPQ || m_dvPlainHLG) && !pVideoPicture->doviMetadata.Data() &&
+  // title could not be converted; an HDR10 one's as Dolby Vision.
+  if ((m_dvPlainPQ || m_dvPlainHLG || m_dvStaticDV) && !pVideoPicture->doviMetadata.Data() &&
       (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10 ||
        pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS ||
        pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HLG))

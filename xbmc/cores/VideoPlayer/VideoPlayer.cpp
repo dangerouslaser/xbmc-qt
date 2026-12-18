@@ -1442,7 +1442,7 @@ void CVideoPlayer::CheckBetterStream(CCurrentStream& current, CDemuxStream* stre
 void CVideoPlayer::Prepare()
 {
 #ifdef HAVE_DVBRIDGE
-  DVBRIDGE::SelectOutputSettings();
+  DVBRIDGE::SelectOutputSettings(m_item.GetDynPath());
 #endif
   CFFmpegLog::SetLogLevel(1);
   SetPlaySpeed(DVD_PLAYSPEED_NORMAL);

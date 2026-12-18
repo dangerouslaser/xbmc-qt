@@ -5,6 +5,7 @@
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "settings/lib/SettingDefinitions.h"
+#include "utils/log.h"
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -69,6 +70,84 @@ inline std::atomic<bool> playbackHDR10PlusToDV{false};
 // latched per video: HDR10, HDR10+ and HLG videos are converted by the Vulkan engine's SDR
 // output where Kodi would tone-map them (true), or left to Kodi's tone mapping.
 inline std::atomic<bool> playbackHDRSourcesSDR{true};
+
+// The video OSD's Output mode (CGUIDialogVideoSettings, during playback): another output for
+// the playing title alone, applied over the settings above when that title's playback is
+// prepared (SelectOutputSettings) and forgotten when playback stops. The settings are not
+// changed. The choices are the outputs this display and the engine have for the video
+// (TitleOutputOptions): what it is, and the conversions to Dolby Vision, HDR10, HDR10+, SDR.
+enum class TitleOutput : int
+{
+  None = -1,
+  DolbyVision = 0,
+  HDR10 = 1,
+  HDR10Plus = 2,
+  HLG = 3,
+  SDR = 4,
+};
+inline const char* TitleOutputName(TitleOutput output)
+{
+  static constexpr const char* names[]{"Dolby Vision", "HDR10", "HDR10+", "HLG", "SDR"};
+  const int index = static_cast<int>(output);
+  return index >= 0 && index < 5 ? names[index] : "none";
+}
+
+// HDR10 videos as Dolby Vision (TitleOutput DolbyVision of an HDR10 video): each picture with
+// dvvk_hdr10_to_dovi's static metadata, where the HDR10+ conversion makes metadata from the
+// picture's HDR10+ (playbackHDR10PlusToDV). The same Dolby Vision output only.
+inline std::atomic<bool> playbackHDR10ToDV{false};
+// HDR10, HDR10+ and HLG videos through the SDR output also where Kodi would show them as HDR
+// (TitleOutput SDR of such a video).
+inline std::atomic<bool> playbackPlainSDR{false};
+// The playing video's pictures carry HDR10+ (the decoder says so): its OSD choices are an
+// HDR10+ video's.
+inline std::atomic<bool> playbackSourceHDR10Plus{false};
+
+namespace detail
+{
+struct TitleOverride
+{
+  std::string path; // the title it was chosen for
+  TitleOutput output{TitleOutput::None};
+  OutputMode mode{OutputMode::Standard};
+  bool hdr10PlusToDV{false};
+  bool hdr10ToDV{false};
+  bool plainSDR{false};
+};
+inline std::mutex titleLock;
+inline TitleOverride title;
+inline std::string titlePath; // the title whose playback was prepared last
+// 1 from a choice that restarts the title until the title has configured its video again (a
+// stop in between is the restart's), 2 while it plays: the next stop forgets the choice.
+inline std::atomic<int> titleState{0};
+} // namespace detail
+
+// The window: a video configured its output.
+inline void TitleOutputConfigured()
+{
+  int restarting = 1;
+  detail::titleState.compare_exchange_strong(restarting, 2);
+}
+
+// The window: no video is playing.
+inline void TitleOutputIdle()
+{
+  int playing = 2;
+  if (!detail::titleState.compare_exchange_strong(playing, 0))
+    return;
+  std::lock_guard lock(detail::titleLock);
+  detail::title = {};
+}
+
+// The video OSD's Output mode (WinSystemGbmGLESContext): offered (two choices or more), the
+// filler of its list, the playing title's output now (TitleOutput), and a choice made (true:
+// the title restarts).
+bool TitleOutputOffered();
+void TitleOutputOptions(const std::shared_ptr<const CSetting>& setting,
+                        IntegerSettingOptions& list,
+                        int& current);
+int TitleOutputCurrent();
+bool SelectTitleOutput(int output);
 
 // The HDR static metadata (CTA-861.3 type 1 units) of the last tunnel picture
 // the engine made in HDR10, for the HDR_OUTPUT_METADATA the tunnel's link
@@ -164,7 +243,8 @@ bool SDROutputAvailable(const std::string& condition,
                         const std::string& value,
                         const std::shared_ptr<const CSetting>& setting);
 
-inline void SelectOutputSettings()
+// path: the title whose playback is prepared (the video OSD's choice is that title's).
+inline void SelectOutputSettings(const std::string& path)
 {
   const auto component = CServiceBroker::GetSettingsComponent();
   const auto settings = component ? component->GetSettings() : nullptr;
@@ -185,6 +265,28 @@ inline void SelectOutputSettings()
   playbackFallback.store(!settings || settings->GetBool("dvbridge.outputfallback"));
   playbackHDR10PlusToDV.store(settings && settings->GetInt("dvbridge.hdr10plussources") == 1);
   playbackHDRSourcesSDR.store(!settings || settings->GetInt("dvbridge.sdrsources") == 0);
+  playbackHDR10ToDV.store(false);
+  playbackPlainSDR.store(false);
+  playbackSourceHDR10Plus.store(false);
+  std::lock_guard lock(detail::titleLock);
+  detail::titlePath = path;
+  if (detail::title.output == TitleOutput::None)
+    return;
+  if (detail::title.path != path)
+  {
+    // Another title (the next one of a playlist, or the restart did not happen).
+    detail::title = {};
+    detail::titleState = 0;
+    return;
+  }
+  playbackMode.store(detail::title.mode);
+  playbackHDR10PlusToDV.store(detail::title.hdr10PlusToDV);
+  playbackHDR10ToDV.store(detail::title.hdr10ToDV);
+  playbackPlainSDR.store(detail::title.plainSDR);
+  if (detail::title.plainSDR)
+    playbackHDRSourcesSDR.store(true);
+  CLog::Log(LOGINFO, "DVBridge: this title's output from the video OSD: {} (output mode {})",
+            TitleOutputName(detail::title.output), static_cast<int>(detail::title.mode));
 }
 
 // GUI white in the menu output (dvbridge.menubrightness). Read live, as the setting can change while

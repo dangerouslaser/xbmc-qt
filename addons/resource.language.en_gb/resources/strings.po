@@ -26475,3 +26475,23 @@ msgstr ""
 msgctxt "#45141"
 msgid "Kodi's tone mapping"
 msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45142"
+msgid "HDR10 (original)"
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45143"
+msgid "HDR10+ (original)"
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45144"
+msgid "HLG (original)"
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45145"
+msgid "Convert to Dolby Vision"
+msgstr ""

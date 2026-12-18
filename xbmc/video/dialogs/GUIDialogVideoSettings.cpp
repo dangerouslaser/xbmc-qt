@@ -32,6 +32,9 @@
 #include "video/VideoStreamSelect.h"
 #include "video/ViewModeSettings.h"
 #include "windowing/WinSystem.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#endif
 
 #include <utility>
 
@@ -60,6 +63,7 @@
 #define SETTING_VIDEO_MAKE_DEFAULT        "video.save"
 #define SETTING_VIDEO_CALIBRATION         "video.calibration"
 #define SETTING_VIDEO_STREAM              "video.stream"
+#define SETTING_VIDEO_DVBRIDGE_OUTPUT     "video.dvbridgeoutput"
 
 CGUIDialogVideoSettings::CGUIDialogVideoSettings()
     : CGUIDialogSettingsManualBase(WINDOW_DIALOG_VIDEO_OSD_SETTINGS, "DialogSettings.xml")
@@ -99,6 +103,15 @@ void CGUIDialogVideoSettings::OnSettingChanged(const std::shared_ptr<const CSett
       appPlayer->SetVideoStream(m_videoStream); // Set the video stream to the one selected
     }
   }
+#ifdef HAVE_DVBRIDGE
+  else if (settingId == SETTING_VIDEO_DVBRIDGE_OUTPUT)
+  {
+    // This title only; a new signal restarts it, shown without the dialog over it.
+    const int output = std::static_pointer_cast<const CSettingInt>(setting)->GetValue();
+    if (DVBRIDGE::SelectTitleOutput(output))
+      Close();
+  }
+#endif
   else if (settingId == SETTING_VIDEO_VIEW_MODE)
   {
     int value = std::static_pointer_cast<const CSettingInt>(setting)->GetValue();
@@ -404,6 +417,12 @@ void CGUIDialogVideoSettings::InitializeSettings()
   AddSpinner(groupVideo, SETTING_VIDEO_SCALINGMETHOD, 16300, SettingLevel::Basic, static_cast<int>(videoSettings.m_ScalingMethod), entries);
 
   AddVideoStreams(groupVideoStream, SETTING_VIDEO_STREAM);
+#ifdef HAVE_DVBRIDGE
+  // YBLOD: the playing title's output (Dolby Vision, the conversions), where it has a choice.
+  if (DVBRIDGE::TitleOutputOffered())
+    AddList(groupVideoStream, SETTING_VIDEO_DVBRIDGE_OUTPUT, 45011, SettingLevel::Basic,
+            DVBRIDGE::TitleOutputCurrent(), DVBRIDGE::TitleOutputOptions, 45011);
+#endif
 
   if (appPlayer->Supports(RENDERFEATURE_STRETCH) || appPlayer->Supports(RENDERFEATURE_PIXEL_RATIO))
   {

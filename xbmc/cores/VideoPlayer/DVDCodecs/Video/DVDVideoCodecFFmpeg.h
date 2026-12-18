@@ -112,6 +112,9 @@ protected:
   // (VideoPicture::doviPlain).
   bool m_dvPlainPQ{false};
   bool m_dvPlainHLG{false};
+  // An HDR10 video played as Dolby Vision (DVBRIDGE::playbackHDR10ToDV): the same static
+  // metadata, the picture a Dolby Vision one.
+  bool m_dvStaticDV{false};
   CDVMetadataBuffer m_dvPlainStatic;   // dvvk_hdr10_to_dovi's metadata ...
   std::vector<uint8_t> m_dvPlainKey;   // ... and what it was made from
   void AttachPlainMetadata(VideoPicture* picture);
