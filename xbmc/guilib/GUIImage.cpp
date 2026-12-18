@@ -20,6 +20,12 @@
 
 using namespace KODI::GUILIB;
 
+namespace
+{
+// Longer than any frame: the image was hidden in between (ms).
+constexpr unsigned int ANIMATION_RESTART_GAP = 250;
+} // namespace
+
 CGUIImage::CGUIImage(int parentID,
                      int controlID,
                      float posX,
@@ -63,6 +69,13 @@ CGUIImage::~CGUIImage(void) = default;
 void CGUIImage::UpdateVisibility(const CGUIListItem *item)
 {
   CGUIControl::UpdateVisibility(item);
+
+  // A hidden image's animated texture doesn't advance: restart it, so it plays
+  // from its first frame each time the image shows (an image that stays
+  // allocated while hidden, as in the pointer window, would otherwise carry on
+  // from the frame it was hidden on).
+  if (!IsVisible())
+    m_textureCurrent->RestartAnimation();
 
   // now that we've checked for conditional info, we can
   // check for allocation
@@ -140,6 +153,9 @@ void CGUIImage::Process(unsigned int currentTime, CDirtyRegionList &dirtyregions
   unsigned int frameTime = 0;
   if (m_lastRenderTime)
     frameTime = currentTime - m_lastRenderTime;
+  // Not processed for a while, as its group or window was hidden: the same.
+  if (frameTime > ANIMATION_RESTART_GAP)
+    m_textureCurrent->RestartAnimation();
   if (!frameTime)
     frameTime = (unsigned int)(1000 / CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS());
   m_lastRenderTime = currentTime;

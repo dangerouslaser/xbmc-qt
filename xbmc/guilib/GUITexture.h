@@ -123,6 +123,8 @@ public:
     return CRect(m_posX, m_posY, m_posX + m_width, m_posY + m_height).PtInRect(point);
   }
   bool IsAllocated() const { return m_isAllocated != NO; }
+  /*! \brief An animated texture plays from its first frame when next processed. */
+  void RestartAnimation() { ResetAnimState(); }
   bool FailedToAlloc() const
   {
     return m_isAllocated == NORMAL_FAILED || m_isAllocated == LARGE_FAILED;
