@@ -13,7 +13,9 @@
 
 /* yblod's engine on Vulkan compute (DVVK_LIBRARY, yblod-engine/vk), YBLOD's
  * only Dolby Vision renderer. It writes the private scanout buffers itself
- * and reads the GUI in place (or from a GBM copy of Kodi's GUI texture).
+ * and reads the GUI in place (or from a GBM copy of Kodi's GUI texture). Its
+ * canvas is the scanout buffers' size (3840x2160 for the tunnel; another
+ * needs an engine with dvvk_create_canvas).
  * Frames are submitted without waiting (DV_VULKAN_ASYNC=0 waits for each):
  * the engine puts the frame's fence on the scanout buffer as an implicit
  * write fence, which the atomic commit waits for, and the caller keeps the
@@ -98,6 +100,9 @@ private:
   void* m_library{nullptr};
   dvvk_engine* m_engine{nullptr};
   decltype(&dvvk_create) m_create{nullptr};
+  decltype(&dvvk_create_canvas) m_createCanvas{nullptr};       // optional (another canvas)
+  // The canvas: the scanout buffers' size, the GUI's and the engine's.
+  unsigned m_width{3840}, m_height{2160};
   decltype(&dvvk_set_output) m_setOutput{nullptr};
   decltype(&dvvk_set_overlay) m_setOverlay{nullptr};
   decltype(&dvvk_submit) m_submit{nullptr};

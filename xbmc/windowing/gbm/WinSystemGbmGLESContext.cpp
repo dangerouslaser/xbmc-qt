@@ -648,11 +648,10 @@ bool CWinSystemGbmGLESContext::BeginGuiComposite(bool guiWillRender)
   }
   m_guiHalf = guiHalf;
 
-  // Shared with the Vulkan engine (a 4K GUI only); DV_VULKAN_GUI_COPY=1
-  // keeps the per-frame copy (for comparison).
+  // Shared with the Vulkan engine (the GUI has its canvas's size);
+  // DV_VULKAN_GUI_COPY=1 keeps the per-frame copy (for comparison).
   const char* copy = std::getenv("DV_VULKAN_GUI_COPY");
-  const bool share = nativeCoverage && width == 3840 && height == 2160 &&
-                     !(copy && std::strcmp(copy, "1") == 0) && !m_guiShareFailed;
+  const bool share = nativeCoverage && !(copy && std::strcmp(copy, "1") == 0) && !m_guiShareFailed;
   // create or recreate FBO if size or attachments changed
   const bool attachDepth = GetEnabledFrontToBackRendering();
   if (!m_guiFbo.IsValid() || m_guiFboWidth != width || m_guiFboHeight != height ||
@@ -1317,6 +1316,7 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
     m_dvBridge = std::make_unique<CDVBridgeGLES>();
   if (!m_dvBridge->Initialize())
     return failure("renderer-init");
+  m_dvBridge->SetCanvas(m_nWidth, m_nHeight);
   if (!m_dvState.Captured() && !m_dvState.Capture(*drm))
     return failure("drm-state-capture");
   // HDR10 through the tunnel is the tunnel's output with the engine in HDR10.
@@ -1403,7 +1403,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
   if (m_nativeGuiCoverage)
   {
     if (!m_guiRasterReady || !m_guiFbo.IsValid() ||
-        m_guiFboWidth != 3840 || m_guiFboHeight != 2160)
+        m_guiFboWidth != m_nWidth || m_guiFboHeight != m_nHeight)
       return false;
     if (!overlayFree)
     {

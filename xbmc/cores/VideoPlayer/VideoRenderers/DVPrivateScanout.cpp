@@ -1,15 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "DVPrivateScanout.h"
 
-bool CDVPrivateScanout::Initialize(gbm_device* device, unsigned buffers)
+bool CDVPrivateScanout::Initialize(gbm_device* device, unsigned width, unsigned height,
+                                   unsigned buffers)
 {
-  if (!device || m_initialized || buffers < 2 || buffers > kMaxBuffers) return false;
+  if (!device || m_initialized || !width || !height || buffers < 2 || buffers > kMaxBuffers)
+    return false;
   dv_scanout_slots_init(&m_slots);
   m_initialized = true;
   m_buffers = buffers;
+  m_width = width;
+  m_height = height;
   for (unsigned slot = 0; slot < m_buffers; ++slot)
   {
-    m_bo[slot] = gbm_bo_create(device, 3840, 2160, GBM_FORMAT_ARGB8888,
+    m_bo[slot] = gbm_bo_create(device, width, height, GBM_FORMAT_ARGB8888,
         GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT | GBM_BO_USE_LINEAR);
     if (!m_bo[slot]) return false;
   }

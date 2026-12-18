@@ -85,6 +85,12 @@ bool CDVBridgeGLES::Initialize()
   return (m_packer && m_graphics) || Failure("packer-init");
 }
 
+void CDVBridgeGLES::SetCanvas(int width, int height)
+{
+  m_canvasWidth = width;
+  m_canvasHeight = height;
+}
+
 void CDVBridgeGLES::Reset()
 {
   if (m_source) m_source->Reset();
@@ -113,9 +119,10 @@ bool CDVBridgeGLES::SourceEligible(const Layer& base, const AVFrame* enhancement
       base.width % align == 0 && base.height % align == 0 &&
       (base.format == Format::P010 || (allowNV12 && base.format == Format::NV12)) &&
       geometry.x >= 0 && geometry.y >= 0 && geometry.x % 2 == 0 && geometry.y % 2 == 0 &&
-      geometry.width > 0 && geometry.width <= 3840 && geometry.height > 0 && geometry.height <= 2160 &&
+      geometry.width > 0 && geometry.width <= m_canvasWidth && geometry.height > 0 &&
+      geometry.height <= m_canvasHeight &&
       geometry.width % align == 0 && geometry.height % align == 0 &&
-      geometry.x <= 3840 - geometry.width && geometry.y <= 2160 - geometry.height &&
+      geometry.x <= m_canvasWidth - geometry.width && geometry.y <= m_canvasHeight - geometry.height &&
       (paired || base.chromaPosition == AVCHROMA_LOC_TOPLEFT ||
        base.chromaPosition == AVCHROMA_LOC_LEFT) &&
       base.vaOwner && base.vaDisplay && std::isfinite(base.pts) &&
@@ -155,7 +162,9 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
     if (!m_source) m_source = new CDVPrivateSource;
     if (!m_wasSource) m_source->Reset();
     const dv_source_geometry placement{static_cast<unsigned>(base.width), static_cast<unsigned>(base.height),
-                                       3840, 2160, static_cast<unsigned>(geometry.x), static_cast<unsigned>(geometry.y),
+                                       static_cast<unsigned>(m_canvasWidth),
+                                       static_cast<unsigned>(m_canvasHeight),
+                                       static_cast<unsigned>(geometry.x), static_cast<unsigned>(geometry.y),
                                        PlaneSiting(VulkanCB1(m_source->MasterReference(), base.width,
                                                              base.height, geometry),
                                                    enhancement || base.pairedSiting, base.chromaPosition),

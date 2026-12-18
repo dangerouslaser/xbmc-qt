@@ -393,8 +393,21 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   // Reading Kodi's GUI framebuffer in place needs the flag and the read fences.
   m_setOverlayEx = reinterpret_cast<decltype(m_setOverlayEx)>(dlsym(m_library, "dvvk_set_overlay_ex"));
   m_implicitFailed = reinterpret_cast<decltype(m_implicitFailed)>(dlsym(m_library, "dvvk_implicit_failed"));
+  // The canvas is the scanout buffers' size; another than 3840x2160 needs dvvk_create_canvas.
+  m_createCanvas = reinterpret_cast<decltype(m_createCanvas)>(dlsym(m_library, "dvvk_create_canvas"));
+  m_width = gbm_bo_get_width(outputs[0]);
+  m_height = gbm_bo_get_height(outputs[0]);
+  const bool standard = m_width == 3840 && m_height == 2160;
+  if (!standard && !m_createCanvas)
+  {
+    CLog::Log(LOGERROR, "Vulkan engine {}: no dvvk_create_canvas for a {}x{} output", library,
+              m_width, m_height);
+    return false;
+  }
   // The engine logs its reasons on stderr (the journal).
-  if (m_create(drmFd, vaDisplay, &m_engine) != 0 || !m_engine)
+  if ((standard ? m_create(drmFd, vaDisplay, &m_engine)
+                : m_createCanvas(drmFd, vaDisplay, m_width, m_height, &m_engine)) != 0 ||
+      !m_engine)
   {
     m_engine = nullptr;
     CLog::Log(LOGERROR, "Vulkan engine did not start (no Vulkan device for the DRM node?)");
@@ -422,8 +435,8 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_async = !EnvIs("DV_VULKAN_ASYNC", "0");
   m_dmOptions = DmOptions();
   m_device = device;
-  CLog::Log(LOGINFO, "Vulkan engine started ({}): el_scaler={} fel={} async={} cb1_reference={} dm_options={:#x}",
-            library, m_elScaler, m_fel, m_async, m_cb1, m_dmOptions);
+  CLog::Log(LOGINFO, "Vulkan engine started ({}): canvas={}x{} el_scaler={} fel={} async={} cb1_reference={} dm_options={:#x}",
+            library, m_width, m_height, m_elScaler, m_fel, m_async, m_cb1, m_dmOptions);
   return true;
 }
 
@@ -448,13 +461,14 @@ bool CDVPrivateVulkan::InitializeGui(unsigned index)
   using Target = void (*)(GLenum, void*);
   auto target = reinterpret_cast<Target>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
   if (!create || !m_destroyImage || !target || m_display == EGL_NO_DISPLAY) return false;
-  gui.bo = gbm_bo_create(m_device, 3840, 2160, GBM_FORMAT_ABGR8888,
+  gui.bo = gbm_bo_create(m_device, m_width, m_height, GBM_FORMAT_ABGR8888,
                          GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR);
   if (!gui.bo) return false;
   gui.fd = gbm_bo_get_fd(gui.bo);
   if (gui.fd < 0) return false;
   const uint32_t stride = gbm_bo_get_stride(gui.bo);
-  const EGLint attrs[] = {EGL_WIDTH, 3840, EGL_HEIGHT, 2160, EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ABGR8888,
+  const EGLint attrs[] = {EGL_WIDTH, static_cast<EGLint>(m_width), EGL_HEIGHT,
+      static_cast<EGLint>(m_height), EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ABGR8888,
       EGL_DMA_BUF_PLANE0_FD_EXT, gui.fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
       EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(stride), EGL_NONE};
   gui.image = create(m_display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
@@ -472,8 +486,8 @@ bool CDVPrivateVulkan::InitializeGui(unsigned index)
   const bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
   if (!complete || glGetError() != GL_NO_ERROR) return false;
-  gui.dmabuf.width = 3840;
-  gui.dmabuf.height = 2160;
+  gui.dmabuf.width = m_width;
+  gui.dmabuf.height = m_height;
   gui.dmabuf.format = DRM_FORMAT_ABGR8888;
   gui.dmabuf.modifier = DRM_FORMAT_MOD_LINEAR;
   gui.dmabuf.num_planes = 1;
@@ -496,10 +510,11 @@ bool CDVPrivateVulkan::CopyGui(const DVPrivateOverlay& overlay, unsigned index)
   glBindFramebuffer(GL_READ_FRAMEBUFFER, m_readFramebuffer);
   glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, overlay.texture, 0);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_guis[index].framebuffer);
+  const GLint width = static_cast<GLint>(m_width), height = static_cast<GLint>(m_height);
   if (overlay.flipY)
-    glBlitFramebuffer(0, 0, 3840, 2160, 0, 2160, 3840, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   else
-    glBlitFramebuffer(0, 0, 3840, 2160, 0, 0, 3840, 2160, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
@@ -612,8 +627,8 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
       // read fence on it makes the next GUI drawing wait on the GPU.
       glFlush();
       dvvk_dmabuf gui{};
-      gui.width = 3840;
-      gui.height = 2160;
+      gui.width = m_width;
+      gui.height = m_height;
       gui.format = overlay->dmabufFormat;
       gui.modifier = overlay->dmabufModifier;
       gui.num_planes = 1;

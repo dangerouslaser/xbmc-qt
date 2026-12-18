@@ -52,6 +52,9 @@ public:
   CDVBridgeGLES& operator=(const CDVBridgeGLES&) = delete;
 
   bool Initialize();
+  // The size of the output the pictures are placed in (the display mode's; 3840x2160 unless
+  // set): the Vulkan engine's canvas.
+  void SetCanvas(int width, int height);
   void Reset();
   // mayHold: when the picture is the one on screen already, nothing is rendered and Held()
   // says so; the caller then presents nothing for this refresh.
@@ -84,6 +87,7 @@ private:
   dvbridge_context* m_graphics = nullptr;
   dvbridge_candidate* m_graphicsCandidate = nullptr;
   bool m_graphicsFrame = false;
+  int m_canvasWidth{3840}, m_canvasHeight{2160};
   CDVPrivateSource* m_source{nullptr};
   bool m_sourceFrame{false}, m_wasSource{false}, m_held{false};
   unsigned m_unsupportedReports{0};

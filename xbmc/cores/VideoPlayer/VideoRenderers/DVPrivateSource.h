@@ -46,7 +46,7 @@ public:
   bool MasterReference();
   bool DisplayReplaced();
 private:
-  bool Initialize(void* display);
+  bool Initialize(void* display, unsigned width, unsigned height);
   bool CloseVulkan();
   void ReleaseInputs();
   bool RetireVulkan(bool wait, size_t keep = 0);

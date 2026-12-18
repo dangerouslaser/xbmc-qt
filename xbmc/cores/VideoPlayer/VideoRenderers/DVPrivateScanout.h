@@ -4,8 +4,8 @@
 #include <gbm.h>
 #include <cstddef>
 
-/* The private scanout buffers the Vulkan engine writes (linear ARGB8888,
- * 3840x2160) and their ownership (dv_scanout_slots.h): which one may be
+/* The private scanout buffers the Vulkan engine writes (linear ARGB8888, the
+ * size of the display mode: the engine's canvas) and their ownership (dv_scanout_slots.h): which one may be
  * written, which one is ready, which one the display scans out, and which one
  * it has taken in a flip that is still to come. Two buffers; three when flips
  * are queued, so that a picture can be written while one is on screen and one
@@ -14,7 +14,9 @@ class CDVPrivateScanout
 {
 public:
   static constexpr unsigned kMaxBuffers = 3;
-  bool Initialize(gbm_device* device, unsigned buffers = 2);
+  bool Initialize(gbm_device* device, unsigned width, unsigned height, unsigned buffers = 2);
+  unsigned Width() const { return m_width; }
+  unsigned Height() const { return m_height; }
   bool Begin(uint64_t frame, int64_t pts);
   bool Written(dv_scanout_outcome outcome);
   bool Presented(bool success);
@@ -45,5 +47,6 @@ private:
   dv_scanout_lease m_lease{};
   bool m_initialized{false};
   unsigned m_buffers{2};
+  unsigned m_width{0}, m_height{0};
   gbm_bo* m_bo[kMaxBuffers]{};
 };

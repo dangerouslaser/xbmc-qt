@@ -89,12 +89,21 @@ bool CDVPrivateSource::MasterReference()
   return m_masterReference != 0;
 }
 
-bool CDVPrivateSource::Initialize(void* display)
+bool CDVPrivateSource::Initialize(void* display, unsigned width, unsigned height)
 {
   if (eglGetCurrentContext() == EGL_NO_CONTEXT)
     return false;
   auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbm*>(CServiceBroker::GetWinSystem());
-  const auto drm = window ? window->GetDrm() : nullptr;
+  auto drm = window ? window->GetDrm() : nullptr;
+  // The scanout buffers have the size of the canvas the pictures are placed in, the display
+  // mode's. The window ends the bridge, and with it this source, before another mode, so
+  // buffers of another size mean a start that cannot work.
+  if (m_scanout && (m_scanout->Width() != width || m_scanout->Height() != height))
+  {
+    CLog::Log(LOGERROR, "Private source: the canvas is {}x{} now, the scanout buffers are {}x{}",
+              width, height, m_scanout->Width(), m_scanout->Height());
+    drm = nullptr;
+  }
   if (drm)
   {
     const int fd = drm->GetRenderNodeFileDescriptor() >= 0 ? drm->GetRenderNodeFileDescriptor()
@@ -106,7 +115,7 @@ bool CDVPrivateSource::Initialize(void* display)
     if (!m_scanout)
     {
       m_scanout = new CDVPrivateScanout;
-      if (!m_scanout->Initialize(window->GetGBMDevice().Get(),
+      if (!m_scanout->Initialize(window->GetGBMDevice().Get(), width, height,
                                  KODI::WINDOWING::GBM::CDRMAtomic::DVNonblock() ? 3 : 2))
       {
         m_scanout->Close();
@@ -124,8 +133,8 @@ bool CDVPrivateSource::Initialize(void* display)
                                m_scanout->Buffers(), MasterReference()))
       {
         m_display = display;
-        CLog::Log(LOGINFO, "Private source direct scanout initialized: {} cached buffers, Vulkan engine",
-                  m_scanout->Buffers());
+        CLog::Log(LOGINFO, "Private source direct scanout initialized: {} cached {}x{} buffers, Vulkan engine",
+                  m_scanout->Buffers(), width, height);
         return true;
       }
     }
@@ -283,10 +292,11 @@ int CDVPrivateSource::AcquireFrame(void* display, CVideoBuffer* owner,
     if (m_startFailed && !CDVPrivateVulkan::Usable())
       return -1;
     m_startFailed = false;
-    if (!Initialize(display))
+    if (!Initialize(display, geometry.canvas_width, geometry.canvas_height))
       return -1;
   }
-  if (m_display != display)
+  if (m_display != display || !m_scanout || m_scanout->Width() != geometry.canvas_width ||
+      m_scanout->Height() != geometry.canvas_height)
     return -1;
   // Surfaces from another allocation may have the ids of the ones the engine
   // imported: the frames reading the old ones finish, and the engine forgets
