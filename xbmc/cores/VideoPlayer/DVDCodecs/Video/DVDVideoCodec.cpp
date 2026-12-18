@@ -90,10 +90,14 @@ bool VideoPicture::CompareDisplayMetadata(const VideoPicture& pic) const
     return true;
 
   // both this and pic has display metadata
-  return this->displayMetadata.max_luminance.num == pic.displayMetadata.max_luminance.num &&
-         this->displayMetadata.max_luminance.den == pic.displayMetadata.max_luminance.den &&
-         this->displayMetadata.min_luminance.num == pic.displayMetadata.min_luminance.num &&
-         this->displayMetadata.min_luminance.den == pic.displayMetadata.min_luminance.den;
+  // A stream may repeat its mastering luminance as another fraction (1000/1, then 10000000/10000):
+  // compare the values, as CDVDStreamInfo::Equal does, or the renderer is configured again each
+  // time (a periodic stutter). Equal fields stay equal: av_cmp_q has no order for a zero
+  // denominator.
+  const auto same = [](const AVRational& a, const AVRational& b)
+  { return (a.num == b.num && a.den == b.den) || av_cmp_q(a, b) == 0; };
+  return same(this->displayMetadata.max_luminance, pic.displayMetadata.max_luminance) &&
+         same(this->displayMetadata.min_luminance, pic.displayMetadata.min_luminance);
 }
 
 bool VideoPicture::IsSameParams(const VideoPicture& pic) const
