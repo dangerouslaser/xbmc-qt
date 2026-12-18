@@ -921,6 +921,18 @@ CVideoPlayerVideo::EOutputState CVideoPlayerVideo::OutputPicture(const VideoPict
     m_messageParent.Put(std::make_shared<CDVDMsg>(CDVDMsg::PLAYER_AVCHANGE));
   }
 
+  if (m_bFpsInvalid && m_processInfo.IsRealtimeStream())
+  {
+    const float decoderFps = m_processInfo.GetVideoFps();
+    if (decoderFps >= 5.0f && decoderFps <= 120.0f)
+    {
+      m_fFrameRate = DVD_TIME_BASE /
+                     CDVDCodecUtils::NormalizeFrameduration(DVD_TIME_BASE / decoderFps);
+      m_bFpsInvalid = false;
+      CLog::Log(LOGINFO, "Live startup: configuring renderer at {:.3f} fps", m_fFrameRate);
+    }
+  }
+
   double config_framerate = m_bFpsInvalid ? 0.0 : m_fFrameRate;
   if (m_processInfo.GetVideoInterlaced())
   {

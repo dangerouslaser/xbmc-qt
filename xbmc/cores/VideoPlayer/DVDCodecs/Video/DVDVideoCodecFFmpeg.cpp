@@ -1033,6 +1033,19 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
   if (!m_pFrame)
     return false;
 
+  // Live demuxers may omit FPS even when the decoder has parsed stream timing.
+  if (m_processInfo.IsRealtimeStream() && m_processInfo.GetVideoFps() == 0.0f &&
+      m_pCodecContext->framerate.num > 0 && m_pCodecContext->framerate.den > 0)
+  {
+    const double fps = av_q2d(m_pCodecContext->framerate);
+    if (fps >= 5.0 && fps <= 120.0)
+    {
+      m_processInfo.SetVideoFps(static_cast<float>(fps));
+      CLog::Log(LOGINFO, "Live startup: decoder supplied framerate {}/{}",
+                m_pCodecContext->framerate.num, m_pCodecContext->framerate.den);
+    }
+  }
+
   pVideoPicture->iWidth = m_pFrame->width;
   pVideoPicture->iHeight = m_pFrame->height;
 
