@@ -406,6 +406,11 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
           return;
         case CActiveAEControlProtocol::DISPLAYRESET:
           return;
+        case CActiveAEControlProtocol::DISPLAYLOST:
+          // Only the configured states have a sink to suspend; elsewhere the caller (a display
+          // mode change, waiting synchronously) only needs the reply.
+          msg->Reply(CActiveAEControlProtocol::ACC);
+          return;
         case CActiveAEControlProtocol::APPFOCUSED:
           m_sink.m_controlPort.SendOutMessage(CSinkControlProtocol::APPFOCUSED, msg->data, sizeof(bool));
           return;
@@ -539,8 +544,26 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
           case CActiveAEControlProtocol::DEVICECHANGE:
           case CActiveAEControlProtocol::DEFAULTDEVICECHANGE:
           case CActiveAEControlProtocol::DEVICECOUNTCHANGE:
-            if (m_extTimeout != 0ms)
+            // During a display mode change the HDMI device comes and goes; DISPLAYRESET
+            // re-enumerates and retries once the display is back.
+            if (m_extTimeout != 0ms && !m_extDisplayLost)
             {
+              m_sink.EnumerateSinkList(true, "");
+              m_extErrorRetries = 0;
+              m_extTimeout = 0ms;
+            }
+            return;
+          case CActiveAEControlProtocol::DISPLAYLOST:
+            // The HDMI device goes away with the display, so retrying now only fails. Wait for
+            // DISPLAYRESET, but retry anyway if it never comes.
+            m_extDisplayLost = true;
+            m_extTimeout = 3s;
+            msg->Reply(CActiveAEControlProtocol::ACC);
+            return;
+          case CActiveAEControlProtocol::DISPLAYRESET:
+            if (m_extDisplayLost)
+            {
+              m_extDisplayLost = false;
               m_sink.EnumerateSinkList(true, "");
               m_extErrorRetries = 0;
               m_extTimeout = 0ms;
@@ -560,6 +583,7 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
         {
         case CActiveAEControlProtocol::TIMEOUT:
           m_extError = false;
+          m_extDisplayLost = false;
           LoadSettings();
           Configure();
           if (!m_extError)
@@ -1266,12 +1290,17 @@ void CActiveAE::Configure(AEAudioFormat *desiredFmt)
   const AESinkDevice dev = CAESinkFactory::ParseDevice(device);
   const bool requestedDefaultDevice = IsDefaultDevice(dev);
 
-  if ((!CompareFormat(m_sinkRequestFormat, m_sinkFormat) &&
+  // After a failed InitSink() m_sinkRequestFormat already holds the failed
+  // request, so the format comparison below would skip reopening the sink on
+  // retry and configure buffers and resamplers against the stale m_sinkFormat.
+  if (m_sinkInitFailed ||
+      (!CompareFormat(m_sinkRequestFormat, m_sinkFormat) &&
        !CompareFormat(m_sinkRequestFormat, oldSinkRequestFormat)) ||
       m_currDevice.compare(dev.name) != 0 || m_settings.driver.compare(dev.driver) != 0)
   {
     FlushEngine();
-    if (!InitSink())
+    m_sinkInitFailed = !InitSink();
+    if (m_sinkInitFailed)
       return;
     m_settings.driver = dev.driver;
     m_currDevice = dev.name;
