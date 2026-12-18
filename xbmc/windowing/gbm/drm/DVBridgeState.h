@@ -48,6 +48,10 @@ public:
   bool SetHDR10Plus(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10PlusPacket* packet, bool& toggled);
   /* The connector has HDR10PLUS_METADATA. */
   static bool SupportsHDR10Plus(CDRMObject& connector);
+  /* An ordinary picture's gamut from the next Stage: BT.2020 (Colorspace BT2020_RGB) or
+   * BT.709 (Default). changed: the commit changes it, which the kernel makes a modeset.
+   * False when the connector cannot signal it. The tunnel's is always Default. */
+  bool SetSDRGamut(CDRMAtomic& drm, bool bt2020, bool& changed);
   /* A commit with this state sends an HDR10+ packet. */
   bool HDR10PlusStaged();
 

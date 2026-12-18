@@ -15,9 +15,11 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 namespace
 {
@@ -242,21 +244,92 @@ bool CDVPrivateVulkan::HasSDR()
   return has;
 }
 
+uint32_t CDVPrivateVulkan::SDRFlags()
+{
+  static std::once_flag probed;
+  static uint32_t flags = 0;
+  if (!HasSDR())
+    return 0;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    // (a library from before CroqueMr's CB1 targets has no dvvk_sdr_flags)
+    auto sdrFlags = reinterpret_cast<decltype(&dvvk_sdr_flags)>(dlsym(handle, "dvvk_sdr_flags"));
+    flags = sdrFlags ? sdrFlags()
+                     : DVVK_SDR_GAMMA22 | DVVK_SDR_LIMITED | DVVK_SDR_NO_DITHER | DVVK_SDR_HLG;
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: SDR display flags {:#x}", library, flags);
+  });
+  return flags;
+}
+
 namespace
 {
 // SDR output's display (DVVK_OUTPUT_SDR's dvvk_output_mode), from the environment that
 // Settings > Player > Dolby Vision and native-dv.env set (DVEngineSettings.h):
+//   DV_SDR_TARGET  default (or unset): the display DV_SDR_WHITE, _GAMMA and _BLACK describe;
+//                  reference, brightroom: CroqueMr's CB1 presets; custom: DV_SDR_CUSTOM_*
 //   DV_SDR_WHITE   the display's white in cd/m2 (203; 100 for a projector)
 //   DV_SDR_GAMMA   2.2 for a pure 2.2 power, anything else BT.1886 (gamma 2.4)
 //   DV_SDR_RANGE   full or limited; auto (the default) follows Kodi's
 //                  "Use limited colour range" (videoscreen.limitedrange)
 //   DV_SDR_DITHER  0: rounded codes instead of the dither pattern
 //   DV_SDR_BLACK   the display's black in cd/m2 (0: white / 1000)
-// hlg: the pictures are a plain HLG video's (DVVK_SDR_HLG).
-dvvk_output_mode SdrMode(bool hlg)
+//   DV_SDR_CUSTOM_WHITE, DV_SDR_CUSTOM_GAMMA, DV_SDR_CUSTOM_BLACK  the custom display's
+//                  white (20-500 cd/m2), pure power (1.8-2.8) and black (0-5 cd/m2, 0 a
+//                  true zero)
+// RANGE and DITHER apply to every display. False: DV_SDR_TARGET names no display, or a
+// custom one is out of those ranges; the SDR output is then not offered (SDRDisplayUsable)
+// rather than made for another display.
+bool SdrDisplay(dvvk_output_mode& mode, std::string& name)
 {
-  dvvk_output_mode mode{};
+  mode = {};
   mode.mode = DVVK_OUTPUT_SDR;
+  const char* target = std::getenv("DV_SDR_TARGET");
+  const auto power = [&mode](float white, float black, float gamma) {
+    mode.flags = DVVK_SDR_POWER | DVVK_SDR_BLACK;
+    mode.peak_nits = white;
+    mode.min_nits = black;
+    mode.reserved[DVVK_SDR_GAMMA_WORD] = static_cast<uint32_t>(std::lround(gamma * 1000.0f));
+  };
+  if (EnvIs("DV_SDR_TARGET", "reference"))
+  {
+    power(100.0f, 0.0f, 2.4f);
+    name = "Reference";
+    return true;
+  }
+  if (EnvIs("DV_SDR_TARGET", "brightroom"))
+  {
+    power(200.0f, 0.0f, 2.2f);
+    name = "Bright room";
+    return true;
+  }
+  if (EnvIs("DV_SDR_TARGET", "custom"))
+  {
+    const auto number = [](const char* variable, float fallback) {
+      const char* value = std::getenv(variable);
+      if (!value || !value[0])
+        return fallback;
+      char* end = nullptr;
+      const float parsed = std::strtof(value, &end);
+      return *end ? -1.0f : parsed;
+    };
+    const float white = number("DV_SDR_CUSTOM_WHITE", 100.0f);
+    const float gamma = number("DV_SDR_CUSTOM_GAMMA", 2.4f);
+    const float black = number("DV_SDR_CUSTOM_BLACK", 0.0f);
+    name = StringUtils::Format("Custom (white {:g}, gamma {:g}, black {:g})", white, gamma, black);
+    if (!(white >= 20.0f && white <= 500.0f && gamma >= 1.8f && gamma <= 2.8f && black >= 0.0f &&
+          black <= 5.0f))
+      return false;
+    power(white, black, gamma);
+    return true;
+  }
+  name = target && target[0] ? target : "default";
+  if (target && target[0] && std::strcmp(target, "default") != 0)
+    return false;
   const unsigned white = EnvNumber("DV_SDR_WHITE", 203, 1000);
   mode.peak_nits = white >= 40 ? static_cast<float>(white) : 203.0f;
   if (const char* black = std::getenv("DV_SDR_BLACK"); black && black[0])
@@ -267,6 +340,16 @@ dvvk_output_mode SdrMode(bool hlg)
   }
   if (EnvIs("DV_SDR_GAMMA", "2.2"))
     mode.flags |= DVVK_SDR_GAMMA22;
+  return true;
+}
+
+// hlg: the pictures are a plain HLG video's (DVVK_SDR_HLG); bt2020: the display's primaries
+// are BT.2020 (DVVK_SDR_BT2020).
+dvvk_output_mode SdrMode(bool hlg, bool bt2020)
+{
+  dvvk_output_mode mode{};
+  std::string name;
+  SdrDisplay(mode, name); // (SDRDisplayUsable before the output began)
   auto* window = CServiceBroker::GetWinSystem();
   if (EnvIs("DV_SDR_RANGE", "limited") ||
       (!EnvIs("DV_SDR_RANGE", "full") && window && window->UseLimitedColor()))
@@ -275,9 +358,34 @@ dvvk_output_mode SdrMode(bool hlg)
     mode.flags |= DVVK_SDR_NO_DITHER;
   if (hlg)
     mode.flags |= DVVK_SDR_HLG;
+  if (bt2020)
+    mode.flags |= DVVK_SDR_BT2020;
   return mode;
 }
 } // namespace
+
+bool CDVPrivateVulkan::SDRDisplayUsable()
+{
+  dvvk_output_mode mode;
+  std::string name;
+  const bool valid = SdrDisplay(mode, name);
+  const uint32_t missing = mode.flags & ~SDRFlags();
+  if (valid && !missing)
+    return true;
+  // Asked often (the settings, the output's choice): said once for each display.
+  static std::mutex lock;
+  static std::string reported;
+  std::lock_guard guard(lock);
+  if (reported != name)
+  {
+    reported = name;
+    CLog::Log(LOGERROR, "Vulkan engine: no SDR output for the SDR display {}: {}", name,
+              valid ? StringUtils::Format("this engine library does not take it (flags {:#x})",
+                                          missing)
+                    : std::string("not a display this Kodi knows, or out of range"));
+  }
+  return false;
+}
 
 uint32_t CDVPrivateVulkan::WantedOutputMode() const
 {
@@ -299,7 +407,9 @@ uint32_t CDVPrivateVulkan::WantedOutputMode() const
 void CDVPrivateVulkan::SelectOutputMode()
 {
   const uint32_t want = WantedOutputMode();
-  if (want == m_outputMode && (want != DVVK_OUTPUT_SDR || m_sourceHLG == m_outputHLG))
+  const bool bt2020 = want == DVVK_OUTPUT_SDR && DVBRIDGE::playbackSDRBT2020.load();
+  if (want == m_outputMode &&
+      (want != DVVK_OUTPUT_SDR || (m_sourceHLG == m_outputHLG && bt2020 == m_outputBT2020)))
     return;
   if (!m_setOutputMode)
   {
@@ -313,10 +423,13 @@ void CDVPrivateVulkan::SelectOutputMode()
   dvvk_output_mode mode{};
   mode.mode = want;
   if (want == DVVK_OUTPUT_SDR)
-    mode = SdrMode(m_sourceHLG);
+    mode = SdrMode(m_sourceHLG, bt2020);
   const int result = m_setOutputMode(m_engine, &mode);
   if (result != 0)
   {
+    // BT.2020 only where it is taken: the window signals BT.709 for the next picture.
+    if (bt2020 && DVBRIDGE::playbackSDRBT2020.exchange(false))
+      CLog::Log(LOGWARNING, "Vulkan engine refused the SDR output in BT.2020 ({}); BT.709", result);
     // (an SDR picture never goes out as the tunnel's: the frames fail until the mode is taken)
     if (m_reports < 16)
     {
@@ -327,11 +440,17 @@ void CDVPrivateVulkan::SelectOutputMode()
   }
   m_outputMode = want;
   m_outputHLG = want == DVVK_OUTPUT_SDR && m_sourceHLG;
+  m_outputBT2020 = bt2020;
   if (want == DVVK_OUTPUT_SDR)
-    CLog::Log(LOGINFO, "Vulkan engine output: SDR{} (BT.709, {}, white {:.0f} cd/m2{}, {} range, {})",
-              m_outputHLG ? " of an HLG video" : "",
-              mode.flags & DVVK_SDR_GAMMA22 ? "gamma 2.2" : "BT.1886", mode.peak_nits,
-              mode.min_nits > 0.0f ? StringUtils::Format(", black {:.3f}", mode.min_nits) : "",
+    CLog::Log(LOGINFO, "Vulkan engine output: SDR{} ({}, {}, white {:.0f} cd/m2{}, {} range, {})",
+              m_outputHLG ? " of an HLG video" : "", bt2020 ? "BT.2020" : "BT.709",
+              mode.flags & DVVK_SDR_POWER
+                  ? StringUtils::Format("gamma {:.2f}", mode.reserved[DVVK_SDR_GAMMA_WORD] / 1000.0)
+                  : mode.flags & DVVK_SDR_GAMMA22 ? "gamma 2.2" : "BT.1886",
+              mode.peak_nits,
+              mode.min_nits > 0.0f || (mode.flags & DVVK_SDR_BLACK)
+                  ? StringUtils::Format(", black {:.3f}", mode.min_nits)
+                  : "",
               mode.flags & DVVK_SDR_LIMITED ? "limited" : "full",
               mode.flags & DVVK_SDR_NO_DITHER ? "rounded" : "dithered");
   else
@@ -668,7 +787,8 @@ bool CDVPrivateVulkan::Repeats(unsigned blSurface, unsigned elSurface, const voi
   if (!m_engine || m_failed || !m_last.valid || overlay || m_last.overlay || m_last.overlayBefore ||
       m_outputMode == DVVK_OUTPUT_HDR10PLUS || WantedOutputMode() != m_outputMode ||
       m_last.outputMode != m_outputMode ||
-      (input.transfer == DV_SOURCE_TRANSFER_HLG) != m_outputHLG)
+      (input.transfer == DV_SOURCE_TRANSFER_HLG) != m_outputHLG ||
+      (m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020 != DVBRIDGE::playbackSDRBT2020.load()))
     return false;
   const dvvk_frame frame = Frame(blSurface, elSurface, metadata, size, pts, geometry, input, refresh, nullptr);
   const dvvk_plan_in& a = frame.plan;
@@ -777,11 +897,13 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
   // picture of the other kind is never written, whatever kept the engine from changing.
   if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR) ||
-      m_sourceHLG != m_outputHLG)
+      m_sourceHLG != m_outputHLG ||
+      (m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020 != DVBRIDGE::playbackSDRBT2020.load()))
     return -1;
   const int result = m_submit(m_engine, &frame, &ticket);
   if (result == 0)
   {
+    DVBRIDGE::pictureSDRBT2020.store(m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020);
     PublishSignal(pts);
     PublishHDR10Plus(ticket, pts);
   }
@@ -912,6 +1034,8 @@ bool CDVPrivateVulkan::Close()
     // an engine made again starts in Dolby Vision
     m_outputMode = DVVK_OUTPUT_DV;
     m_outputHLG = false;
+    m_outputBT2020 = false;
+    DVBRIDGE::pictureSDRBT2020.store(false);
     DVBRIDGE::PublishTunnelHDR10(nullptr);
     DVBRIDGE::PublishTunnelHDR10Plus({});
   }

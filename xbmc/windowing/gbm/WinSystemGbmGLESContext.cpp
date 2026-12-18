@@ -68,6 +68,8 @@ extern "C"
 #include "settings/DisplaySettings.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "settings/lib/Setting.h"
+#include "utils/StringUtils.h"
 #include "windowing/GraphicContext.h"
 
 #include <atomic>
@@ -303,6 +305,13 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
       const bool packetStaged = presented && m_dvState.HDR10PlusStaged();
       if (presented && toggled)
         drm->RequireDVModeset();
+      // An SDR picture's gamut is signalled with it (the connector's Colorspace); changing it
+      // is a modeset for the kernel.
+      const bool sdrBT2020 = !m_dvState.Tunnel() && DVBRIDGE::pictureSDRBT2020.load();
+      bool gamutChanged = false;
+      presented = presented && m_dvState.SetSDRGamut(*drm, sdrBT2020, gamutChanged);
+      if (presented && gamutChanged)
+        drm->RequireDVModeset();
       // DV_PRIVATE_NONBLOCK=1: a picture of a stable scanout is queued instead of waited for,
       // so the next one is prepared while the GPU finishes this one. It is committed one
       // refresh after its preparation began (the queued flip's completion is that refresh),
@@ -318,6 +327,8 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
         TunnelHDR10PlusPresented(presented);
       else if (hdr10)
         TunnelHDR10Presented(presented);
+      else if (sdrBT2020)
+        SDRBT2020Presented(presented);
     }
     if (m_dvBridge)
       m_dvBridge->Presented(presented, queued);
@@ -1235,7 +1246,7 @@ bool CWinSystemGbmGLESContext::ShowsHDR(bool hlg)
   return hlg ? display.SupportsHLG() : display.SupportsHDR10();
 }
 
-bool CWinSystemGbmGLESContext::SupportsSDROutput()
+bool CWinSystemGbmGLESContext::SupportsSDROutput(bool anyDisplay)
 {
   // DV_SDR_OUTPUT=0 (native-dv.env): no SDR output at all, selected or as the fallback.
   const char* enabled = std::getenv("DV_SDR_OUTPUT");
@@ -1249,7 +1260,60 @@ bool CWinSystemGbmGLESContext::SupportsSDROutput()
   return connector && connector->IsConnected() && mode && sized(mode->hdisplay) &&
          sized(mode->vdisplay) &&
          !(mode->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) &&
-         CDVPrivateVulkan::HasSDR();
+         CDVPrivateVulkan::HasSDR() && (anyDisplay || CDVPrivateVulkan::SDRDisplayUsable());
+}
+
+namespace
+{
+// Whether an SDR commit in BT.2020 ever worked on this connection (1), or the kernel refused
+// every one (2: not asked for again until Kodi restarts).
+std::atomic<int> sdrBT2020Verdict{0};
+} // namespace
+
+bool CWinSystemGbmGLESContext::SDRBT2020()
+{
+  // DV_SDR_BT2020=1 (BT.2020 colours). The picture is BT.2020 only where the link says so: the
+  // driver signals BT.2020 RGB (the connector's Colorspace) and the display takes it (its
+  // EDID's colorimetry block), as CroqueMr's CB1 asks; else BT.709, as without the setting.
+  const char* wanted = std::getenv("DV_SDR_BT2020");
+  if (!wanted || std::strcmp(wanted, "1") != 0)
+    return false;
+  auto* connector = m_DRM ? m_DRM->GetConnector() : nullptr;
+  const char* missing =
+      !(CDVPrivateVulkan::SDRFlags() & DVVK_SDR_BT2020) ? "the engine library has no BT.2020"
+      : !connector || !connector->GetPropertyEnumValue("Colorspace", "BT2020_RGB")
+          ? "the driver cannot signal BT.2020 RGB on this connector (Colorspace)"
+      : !DisplayBT2020RGB() ? "the display's EDID does not list BT.2020 RGB"
+      : sdrBT2020Verdict.load() == 2 ? "this connection refused it before"
+                                     : nullptr;
+  if (missing)
+  {
+    CLog::Log(LOGINFO, "DVBridge output: SDR in BT.709, not BT.2020: {}", missing);
+    return false;
+  }
+  return true;
+}
+
+void CWinSystemGbmGLESContext::SDRBT2020Presented(bool presented)
+{
+  if (presented)
+  {
+    sdrBT2020Verdict = 1;
+    m_dvSDRBT2020Failures = 0;
+    return;
+  }
+  // Three refused commits, so that the link settling does not count; BT.709 from the next
+  // picture, and where none ever worked, for the rest of the Kodi run.
+  if (++m_dvSDRBT2020Failures < 3 || !DVBRIDGE::playbackSDRBT2020.exchange(false))
+    return;
+  if (sdrBT2020Verdict.load() == 0)
+    sdrBT2020Verdict = 2;
+  CLog::Log(LOGERROR, "DVBridge: the kernel refuses the SDR picture in BT.2020 on this "
+            "connection; BT.709 for the rest of this video{}",
+            sdrBT2020Verdict.load() == 2 ? " and until Kodi restarts" : "");
+  auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Warning, strings.Get(45010),
+                                        strings.Get(45160));
 }
 
 bool CWinSystemGbmGLESContext::PlainSourceSDR(bool hlg)
@@ -1278,7 +1342,44 @@ bool DVBRIDGE::SDROutputAvailable(const std::string& /*condition*/, const std::s
                                   const std::shared_ptr<const CSetting>& /*setting*/)
 {
   auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
-  return window && window->SupportsSDROutput();
+  return window && window->SupportsSDROutput(true);
+}
+
+bool DVBRIDGE::SDRTargetAvailable(const std::string& condition, const std::string& value,
+                                  const std::shared_ptr<const CSetting>& setting)
+{
+  constexpr uint32_t targets = DVVK_SDR_POWER | DVVK_SDR_BLACK;
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
+  return SDROutputAvailable(condition, value, setting) &&
+         ((CDVPrivateVulkan::SDRFlags() & targets) == targets ||
+          settings->GetInt("dvbridge.sdrtarget") != 0);
+}
+
+bool DVBRIDGE::SDRBT2020Available(const std::string& condition, const std::string& value,
+                                  const std::shared_ptr<const CSetting>& setting)
+{
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSettings();
+  return SDROutputAvailable(condition, value, setting) &&
+         ((CDVPrivateVulkan::SDRFlags() & DVVK_SDR_BT2020) || settings->GetBool("dvbridge.sdrbt2020"));
+}
+
+void DVBRIDGE::SDRCustomOptions(const std::shared_ptr<const CSetting>& setting,
+                                IntegerSettingOptions& list,
+                                int& /*current*/)
+{
+  // The engine's ranges for CB1's custom display: white 20 to 500 cd/m2, a pure power of 1.8
+  // to 2.8 (thousandths), black 0 (a true zero) to 5 cd/m2 (thousandths).
+  const std::string id = setting ? setting->GetId() : "";
+  if (id == "dvbridge.sdrcustomwhite")
+    for (const int nits : {20, 30, 40, 48, 50, 60, 70, 80, 90, 100, 120, 140, 160, 180, 200, 250,
+                           300, 350, 400, 450, 500})
+      list.emplace_back(std::to_string(nits), nits);
+  else if (id == "dvbridge.sdrcustomgamma")
+    for (int gamma = 1800; gamma <= 2800; gamma += 50)
+      list.emplace_back(StringUtils::Format("{:.2f}", gamma / 1000.0), gamma);
+  else if (id == "dvbridge.sdrcustomblack")
+    for (const int black : {0, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000})
+      list.emplace_back(StringUtils::Format("{:g}", black / 1000.0), black);
 }
 
 DVBRIDGE::OutputMode CWinSystemGbmGLESContext::DVOutput()
@@ -1634,10 +1735,15 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
     return failure("drm-state-capture");
   if (output != DVBRIDGE::playbackMode.load() && !m_dvPlainVideo)
     ReportFallback(DVBRIDGE::playbackMode.load(), output);
-  // SDR output: the engine converts, the scanout is an ordinary picture.
+  // SDR output: the engine converts, the scanout is an ordinary picture (BT.2020 where asked
+  // for and the link has it).
+  const bool bt2020 = sdr && SDRBT2020();
+  DVBRIDGE::playbackSDRBT2020.store(bt2020);
+  m_dvSDRBT2020Failures = 0;
   if (DVBRIDGE::playbackSDR.exchange(sdr) != sdr && sdr)
-    CLog::Log(LOGINFO, "DVBridge output: SDR (Vulkan engine, an ordinary RGB picture, {}x{}{})",
-              m_nWidth, m_nHeight, m_dvPlainVideo ? "; a video without Dolby Vision" : "");
+    CLog::Log(LOGINFO, "DVBridge output: SDR (Vulkan engine, an ordinary RGB picture, {}x{}{}{})",
+              m_nWidth, m_nHeight, bt2020 ? ", BT.2020 (Colorspace BT2020_RGB)" : "",
+              m_dvPlainVideo ? "; a video without Dolby Vision" : "");
   // HDR10 through the tunnel is the tunnel's output with the engine in HDR10.
   const bool tunnelHDR10 = !sdr && TunnelHDR10Selected();
   // HDR10+ on top where asked for and the TV has it (else HDR10), with the TV's version.
@@ -1770,6 +1876,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
 bool CWinSystemGbmGLESContext::EndDVBridge()
 {
   DVBRIDGE::playbackSDR.store(false);
+  DVBRIDGE::playbackSDRBT2020.store(false);
   DVBRIDGE::playbackTunnelHDR10.store(false);
   DVBRIDGE::PublishTunnelHDR10(nullptr);
   // HDR10+ ends with the output (the restore commit clears HDR10PLUS_METADATA).

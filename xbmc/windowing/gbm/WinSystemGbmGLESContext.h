@@ -79,8 +79,10 @@ public:
   bool SupportsTunnelHDR10Plus();
   /* SDR output (OutputMode SDR, or the fallback to it): the Vulkan engine's SDR
    * output on the bridge's scanout as an ordinary RGB picture. Any connector,
-   * any progressive mode of a size the engine takes; no kernel support needed. */
-  bool SupportsSDROutput();
+   * any progressive mode of a size the engine takes; no kernel support needed.
+   * Also the SDR display the settings ask for must be one the engine takes,
+   * unless anyDisplay (the settings themselves are shown either way). */
+  bool SupportsSDROutput(bool anyDisplay = false);
   /* Kodi sends a PQ (or HLG) video to this display as HDR instead of tone
    * mapping it: CWinSystemGbm::SetHDR's conditions (the display's HDR setting,
    * the connector's HDR metadata, the EDID's static metadata and that EOTF). */
@@ -172,6 +174,11 @@ private:
   bool DVQueueing() const;
   void TunnelHDR10Presented(bool presented);
   void TunnelHDR10PlusPresented(bool presented);
+  // The SDR output in BT.2020 (BT.2020 colours): asked for, and the engine, the driver and the
+  // display have it; else BT.709. A link that refuses it falls back to BT.709 (Presented).
+  bool SDRBT2020();
+  void SDRBT2020Presented(bool presented);
+  unsigned m_dvSDRBT2020Failures{0};
   // The output in use differs from the selected one (DVOutput): said once per kind.
   void ReportFallback(DVBRIDGE::OutputMode selected, DVBRIDGE::OutputMode output);
   unsigned m_dvTunnelHDR10PlusFailures{0};

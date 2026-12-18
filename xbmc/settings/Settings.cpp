@@ -383,6 +383,8 @@ void CSettings::InitializeOptionFillers()
 #ifdef HAVE_DVBRIDGE
   GetSettingsManager()->RegisterSettingOptionsFiller("dvbridgeoutputmodes",
                                                      DVBRIDGE::OutputModeOptions);
+  GetSettingsManager()->RegisterSettingOptionsFiller("dvbridgesdrcustom",
+                                                     DVBRIDGE::SDRCustomOptions);
 #endif
   GetSettingsManager()->RegisterSettingOptionsFiller("charsets", CCharsetConverter::SettingOptionsCharsetsFiller);
   GetSettingsManager()->RegisterSettingOptionsFiller("fonts", GUIFontManager::SettingOptionsFontsFiller);
@@ -469,6 +471,7 @@ void CSettings::UninitializeOptionFillers()
   GetSettingsManager()->UnregisterSettingOptionsFiller("audiocdencoders");
 #ifdef HAVE_DVBRIDGE
   GetSettingsManager()->UnregisterSettingOptionsFiller("dvbridgeoutputmodes");
+  GetSettingsManager()->UnregisterSettingOptionsFiller("dvbridgesdrcustom");
 #endif
   GetSettingsManager()->UnregisterSettingOptionsFiller("charsets");
   GetSettingsManager()->UnregisterSettingOptionsFiller("fontheights");
@@ -542,6 +545,9 @@ void CSettings::InitializeConditions()
                                             DVBRIDGE::HDR10PlusToDVAvailable);
   // Settings > Player > Dolby Vision > SDR display brightness, SDR gamma
   GetSettingsManager()->AddDynamicCondition("dvbridgesdroutput", DVBRIDGE::SDROutputAvailable);
+  // SDR display, BT.2020 colours
+  GetSettingsManager()->AddDynamicCondition("dvbridgesdrtarget", DVBRIDGE::SDRTargetAvailable);
+  GetSettingsManager()->AddDynamicCondition("dvbridgesdrbt2020", DVBRIDGE::SDRBT2020Available);
 #endif
 }
 

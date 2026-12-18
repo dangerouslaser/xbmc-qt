@@ -26463,7 +26463,7 @@ msgstr ""
 
 #: system/settings/settings.xml
 msgctxt "#45139"
-msgid "HDR10, HDR10+ and HLG videos on a display that does not show them as HDR. YBLOD's SDR conversion: the conversion Dolby Vision gets, with the same SDR display brightness and gamma; HDR10+ scene by scene from its metadata, HDR10 and HLG with one curve for the whole video. Kodi's tone mapping: Kodi's own (video settings, Tone mapping method), which is faster on a slow GPU. Videos the conversion does not take (software decoding, interlaced, 3D) always use Kodi's. Applies to the next video."
+msgid "HDR10, HDR10+ and HLG videos on a display that does not show them as HDR. YBLOD's SDR conversion: the conversion Dolby Vision gets, for the same SDR display; HDR10+ scene by scene from its metadata, HDR10 and HLG with one curve for the whole video. Kodi's tone mapping: Kodi's own (video settings, Tone mapping method), which is faster on a slow GPU. Videos the conversion does not take (software decoding, interlaced, 3D) always use Kodi's. Applies to the next video."
 msgstr ""
 
 #: system/settings/settings.xml
@@ -26494,4 +26494,79 @@ msgstr ""
 #: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
 msgctxt "#45145"
 msgid "Convert to Dolby Vision"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45146"
+msgid "SDR display"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45147"
+msgid "Convert to SDR only. The display the picture is converted for. Brightness and gamma: SDR display brightness and SDR gamma below, as before. Reference: CB1's reference display, 100 nits with a pure 2.4 gamma and a true black, for a dark room. Bright room: 200 nits with a pure 2.2 gamma and a true black. Custom: the white, gamma and black of your own display, for a projector or a calibrated TV. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45148"
+msgid "Brightness and gamma"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45149"
+msgid "Reference (100 nits, 2.4)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45150"
+msgid "Bright room (200 nits, 2.2)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45151"
+msgid "Custom"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45152"
+msgid "White (nits)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45153"
+msgid "Custom SDR display only. The brightness of white on the display, 20 to 500 nits: about 100 for a TV in a dark room, about 48 for a cinema screen or a dim projector. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45154"
+msgid "Gamma"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45155"
+msgid "Custom SDR display only. The display's gamma, a pure power from 1.8 to 2.8: 2.4 for a dark room, 2.2 for a lit one, 2.6 for a cinema projector. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45156"
+msgid "Black (nits)"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45157"
+msgid "Custom SDR display only. The brightness of black on the display, 0 to 5 nits. 0 is a true black (an OLED TV); a projector or an LCD shows some light in its black, and with its measured value the darkest parts of the film stay above it instead of being lost in it. Applies to the next video."
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45158"
+msgid "BT.2020 colours"
+msgstr ""
+
+#: system/settings/settings.xml
+msgctxt "#45159"
+msgid "Convert to SDR only. The picture is made in BT.2020 colours instead of BT.709 and the display is told so, for a display with wide colours in its SDR mode. Used only where the graphics driver can signal BT.2020 and the display says that it takes it; elsewhere, or when the connection refuses it, the picture stays BT.709. Off by default: most displays expect BT.709 in SDR. Applies to the next video."
+msgstr ""
+
+#: xbmc/windowing/gbm/WinSystemGbmGLESContext.cpp
+msgctxt "#45160"
+msgid "This connection does not take BT.2020 for the SDR picture. BT.709 is used."
 msgstr ""

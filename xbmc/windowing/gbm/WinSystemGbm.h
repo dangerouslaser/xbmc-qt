@@ -104,6 +104,10 @@ public:
 
   CGBMUtils::CGBMDevice& GetGBMDevice() const { return m_GBM->GetDevice(); }
   std::shared_ptr<CDRMUtils> GetDrm() const { return m_DRM; }
+#ifdef HAVE_DVBRIDGE
+  //! The display's EDID lists BT.2020 RGB (its CTA-861 colorimetry data block).
+  bool DisplayBT2020RGB() const;
+#endif
 
   std::vector<std::string> GetConnectedOutputs() override;
 

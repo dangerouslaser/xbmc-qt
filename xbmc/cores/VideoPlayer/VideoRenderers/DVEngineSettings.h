@@ -9,6 +9,7 @@
 #include "settings/lib/ISettingCallback.h"
 #include "settings/lib/Setting.h"
 #include "settings/SettingsContainer.h"
+#include "utils/StringUtils.h"
 #include "utils/log.h"
 
 #include <cstdlib>
@@ -90,6 +91,36 @@ inline const std::vector<Mapping>& Mappings()
        [](const Settings& s) -> Values {
          return {{"DV_SDR_GAMMA", s->GetInt("dvbridge.sdrgamma") == 1 ? "2.2" : "bt1886"}};
        }},
+      // ... or another display (DVPrivateVulkan SdrDisplay): the two settings above (default),
+      // CroqueMr's CB1 Reference and Bright room, or a custom one; and BT.2020 colours
+      // (WinSystemGbmGLESContext SDRBT2020).
+      {"dvbridge.sdrtarget",
+       [](const Settings& s) -> Values {
+         static constexpr const char* targets[] = {"default", "reference", "brightroom", "custom"};
+         const int target = s->GetInt("dvbridge.sdrtarget");
+         return {{"DV_SDR_TARGET", targets[target >= 0 && target <= 3 ? target : 0]}};
+       }},
+      {"dvbridge.sdrcustomwhite",
+       [](const Settings& s) -> Values {
+         const int nits = s->GetInt("dvbridge.sdrcustomwhite");
+         return {{"DV_SDR_CUSTOM_WHITE", std::to_string(nits >= 20 && nits <= 500 ? nits : 100)}};
+       }},
+      // (thousandths in the settings, as the engine takes the gamma)
+      {"dvbridge.sdrcustomgamma",
+       [](const Settings& s) -> Values {
+         const int gamma = s->GetInt("dvbridge.sdrcustomgamma");
+         return {{"DV_SDR_CUSTOM_GAMMA", StringUtils::Format("{:.3f}", (gamma >= 1800 && gamma <= 2800
+                                                                        ? gamma : 2400) / 1000.0)}};
+       }},
+      {"dvbridge.sdrcustomblack",
+       [](const Settings& s) -> Values {
+         const int black = s->GetInt("dvbridge.sdrcustomblack");
+         return {{"DV_SDR_CUSTOM_BLACK",
+                  StringUtils::Format("{:.3f}", (black >= 0 && black <= 5000 ? black : 0) / 1000.0)}};
+       }},
+      {"dvbridge.sdrbt2020",
+       [](const Settings& s) { return Bool(s, "dvbridge.sdrbt2020", {{"DV_SDR_BT2020", "1"}},
+                                           {{"DV_SDR_BT2020", "0"}}); }},
       // Performance (Kodi's GUI composition over the video)
       {"dvbridge.guicache",
        [](const Settings& s) { return Bool(s, "dvbridge.guicache", {{"DV_PRIVATE_GUI_CACHE", "1"}},

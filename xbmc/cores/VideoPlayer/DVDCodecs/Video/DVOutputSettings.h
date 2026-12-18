@@ -40,6 +40,13 @@ inline std::atomic<int> playbackBaseLayerHDR{1};
 // ordinary RGB framebuffer with no tunnel and no HDR signalling. The window sets it for
 // the output it begins and clears it at the end; the engine reads it for every frame.
 inline std::atomic<bool> playbackSDR{false};
+// The SDR output maps to BT.2020 (DVVK_SDR_BT2020, Settings > Player > Dolby Vision > BT.2020
+// colours): the window sets it for an SDR output it begins where the engine, the driver and
+// the display all have BT.2020 RGB, and clears it when the link refuses it (BT.709 from the
+// next picture). The engine reads it for every frame and says of each SDR picture it made
+// whether it is BT.2020 (pictureSDRBT2020), which the commit that shows it signals.
+inline std::atomic<bool> playbackSDRBT2020{false};
+inline std::atomic<bool> pictureSDRBT2020{false};
 
 // HDR10 output through the tunnel: the Vulkan engine's HDR10 (the Master
 // Reference conversion, dvvk_set_output_mode) sent as the tunnel's 12-bit
@@ -242,6 +249,21 @@ bool DolbyVisionOutput();
 bool SDROutputAvailable(const std::string& condition,
                         const std::string& value,
                         const std::shared_ptr<const CSetting>& setting);
+
+// The SDR display setting is shown: the SDR output's settings are, and the engine library takes
+// CroqueMr's CB1 targets (dvvk_sdr_flags), or one is saved (so it can be set back). Settings
+// condition "dvbridgesdrtarget"; "dvbridgesdrbt2020" the same for BT.2020 colours.
+bool SDRTargetAvailable(const std::string& condition,
+                        const std::string& value,
+                        const std::shared_ptr<const CSetting>& setting);
+bool SDRBT2020Available(const std::string& condition,
+                        const std::string& value,
+                        const std::shared_ptr<const CSetting>& setting);
+// The values of the custom SDR display's white, gamma and black (settings.xml's
+// "dvbridgesdrcustom" filler).
+void SDRCustomOptions(const std::shared_ptr<const CSetting>& setting,
+                      IntegerSettingOptions& list,
+                      int& current);
 
 // path: the title whose playback is prepared (the video OSD's choice is that title's).
 inline void SelectOutputSettings(const std::string& path)

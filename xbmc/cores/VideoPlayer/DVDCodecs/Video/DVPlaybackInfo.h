@@ -7,7 +7,7 @@
 // This is output telemetry, never a source-format or TV certification flag.
 struct CDVPlaybackInfo
 {
-  enum : unsigned { HDMI = 1, FEL = 2, CM4 = 4, HDR10 = 8, SDR = 16 };
+  enum : unsigned { HDMI = 1, FEL = 2, CM4 = 4, HDR10 = 8, SDR = 16, BT2020 = 32 };
   inline static std::atomic<unsigned> presented{0};
 
   static std::string Detail(std::string source, unsigned output)

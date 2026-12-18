@@ -39,6 +39,12 @@ public:
   /* ... and SDR output (DVVK_OUTPUT_SDR among dvvk_output_modes(), an optional
    * symbol, and dvvk_create_canvas for displays that are not 3840x2160). */
   static bool HasSDR();
+  /* The DVVK_SDR_* flags the library's SDR output takes (dvvk_sdr_flags, an
+   * optional symbol; without it GAMMA22, LIMITED, NO_DITHER and HLG). */
+  static uint32_t SDRFlags();
+  /* The SDR display the settings ask for (DV_SDR_TARGET) is one the library
+   * takes: without that there is no SDR output, rather than another display's. */
+  static bool SDRDisplayUsable();
   /* Enhancement layer upscaling Annex B (Master Reference), not Bilinear:
    * the setting as it is now. An engine keeps the value it started with
    * (CDVPrivateSource::MasterReference). */
@@ -133,6 +139,8 @@ private:
   // engine's mode was set for (DVVK_SDR_HLG).
   bool m_sourceHLG{false};
   bool m_outputHLG{false};
+  // ... and in BT.2020 (DVBRIDGE::playbackSDRBT2020, DVVK_SDR_BT2020).
+  bool m_outputBT2020{false};
   uint32_t WantedOutputMode() const;
   void SelectOutputMode();
   void PublishSignal(int64_t pts);

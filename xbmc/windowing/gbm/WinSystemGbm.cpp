@@ -936,6 +936,11 @@ int CWinSystemGbm::DisplayHDR10PlusVersion() const
   return m_info ? m_info->GetHDR10PlusVersion() : -1;
 }
 
+bool CWinSystemGbm::DisplayBT2020RGB() const
+{
+  return m_info && m_info->SupportsColorimetry(UTILS::Colorimetry::BT2020_RGB);
+}
+
 CHDRCapabilities CWinSystemGbm::GetDisplayHDRCapabilities() const
 {
   if (!m_info)

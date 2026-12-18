@@ -226,6 +226,25 @@ bool CDVBridgeState::SetHDR10Plus(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Pl
   return true;
 }
 
+bool CDVBridgeState::SetSDRGamut(CDRMAtomic& drm, bool bt2020, bool& changed)
+{
+  changed = false;
+  if (!Captured() || m_owner != &drm)
+    return false;
+  auto* colorspace = Find("Colorspace");
+  if (m_tunnel || !colorspace)
+    return !bt2020;
+  const auto value = colorspace->object->GetPropertyEnumValue("Colorspace",
+                                                              bt2020 ? "BT2020_RGB" : "Default");
+  if (!value)
+    return false;
+  changed = colorspace->transport != *value;
+  colorspace->transport = *value;
+  if (changed)
+    CLog::Log(LOGINFO, "DVBridge SDR picture: Colorspace {}", bt2020 ? "BT2020_RGB" : "Default");
+  return true;
+}
+
 void CDVBridgeState::RestoreSDR()
 {
   // Renderer teardown invalidates the previous video's HDR/colorimetry snapshot.
@@ -234,8 +253,9 @@ void CDVBridgeState::RestoreSDR()
     // no HDR metadata (an HDR10 tunnel's transport is its blob, not SDR's 0)
     if (property.name == "HDR_OUTPUT_METADATA")
       property.original = 0;
-    else if (property.name == "Colorspace")
-      property.original = property.transport;
+    else if (property.name == "Colorspace") // (Default, also after a BT.2020 SDR picture)
+      property.original = property.object->GetPropertyEnumValue("Colorspace", "Default")
+                              .value_or(property.transport);
   }
 }
 
