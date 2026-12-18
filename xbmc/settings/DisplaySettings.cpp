@@ -709,7 +709,13 @@ RESOLUTION CDisplaySettings::FindBestMatchingResolution(const std::map<RESOLUTIO
     float score = 10 * (square_error((float)info.iScreenWidth, (float)width) +
                   square_error((float)info.iScreenHeight, (float)height) +
                   square_error(info.fRefreshRate, refreshrate));
-    if (score < bestScore)
+    // A mode the display switches to and from without resynchronising (variable refresh
+    // rate) wins over an ordinary mode of the same size and rate.
+    const auto best = resolutionInfos.find(bestRes);
+    const bool vrrTieBreak = score == bestScore && (info.dwFlags & D3DPRESENTFLAG_VRR) &&
+                             best != resolutionInfos.end() &&
+                             !(best->second.dwFlags & D3DPRESENTFLAG_VRR);
+    if (score < bestScore || vrrTieBreak)
     {
       bestScore = score;
       bestRes = it->first;

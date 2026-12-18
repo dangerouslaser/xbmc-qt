@@ -25,6 +25,7 @@
 #include <mutex>
 
 const char* CWinSystemBase::SETTING_WINSYSTEM_IS_HDR_DISPLAY = "winsystem.ishdrdisplay";
+const char* CWinSystemBase::SETTING_WINSYSTEM_VRR = "winsystem.vrr";
 
 RESOLUTION_WHR::RESOLUTION_WHR(int newWidth,
                                int newHeight,

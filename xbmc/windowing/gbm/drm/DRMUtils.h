@@ -83,6 +83,10 @@ public:
   // means "video is over" states it here before revalidating the gui plane.
   void ReleaseVideoPlane() { m_video_plane = nullptr; }
   bool HasQuirk(int quirk) const { return m_drm_quirks & quirk; }
+  //! The driver can drive the connector with variable refresh rate.
+  bool SupportsVrr() const { return m_vrrCapable; }
+  //! Variable refresh rate is supported and turned on in the settings.
+  bool UseVrr() const;
 
   std::vector<std::string> GetConnectedConnectorNames();
 
@@ -111,6 +115,8 @@ protected:
   CDRMPlane* m_video_plane{nullptr};
   CDRMPlane* m_gui_plane{nullptr};
   drmModeModeInfo* m_mode = nullptr;
+  //! The driver drives the connector with variable refresh rate once VRR_ENABLED is set.
+  bool m_vrrCapable{false};
 
   int m_width = 0;
   int m_height = 0;
@@ -127,6 +133,8 @@ private:
   bool FindPreferredMode();
   bool RestoreOriginalMode();
   RESOLUTION_INFO GetResolutionInfo(drmModeModeInfoPtr mode);
+  bool IsVrrMode(const drmModeModeInfo& mode) const;
+  bool IsReplacedByVrrMode(const drmModeModeInfo& mode) const;
   void PrintDrmDeviceInfo(drmDevicePtr device);
 
   int m_renderFd{-1};

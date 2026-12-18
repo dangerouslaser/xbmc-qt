@@ -216,6 +216,10 @@ bool CDRMAtomic::DrmAtomicCommit(int fb_id, int flags, bool rendered, bool video
 
     if (!AddProperty(m_crtc, "ACTIVE", m_active ? 1 : 0))
       return reject("active-property", EINVAL);
+
+    // yblod-36: FreeSync (the driver switches the VRR modes without a modeset)
+    if (m_vrrCapable)
+      AddProperty(m_crtc, "VRR_ENABLED", UseVrr() ? 1 : 0);
   }
 
   // In Direct-To-Plane (dual plane) mode m_gui_plane is the output

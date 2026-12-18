@@ -137,6 +137,13 @@ bool IsHDRDisplay(const std::string& /*condition*/,
   return CServiceBroker::GetWinSystem()->IsHDRDisplay();
 }
 
+bool IsVRRDisplay(const std::string& /*condition*/,
+                  const std::string& /*value*/,
+                  const SettingConstPtr& /*setting*/)
+{
+  return CServiceBroker::GetWinSystem()->IsVRRDisplay();
+}
+
 bool IsMasterUser(const std::string& /*condition*/,
                   const std::string& /*value*/,
                   const SettingConstPtr& /*setting*/)
@@ -468,6 +475,7 @@ void CSettingConditions::Initialize()
   m_complexConditions.try_emplace("supportsvideosuperresolution", SupportsVideoSuperResolution);
   m_complexConditions.try_emplace("supportsdolbyvision", SupportsDolbyVision);
   m_complexConditions.try_emplace("ishdrdisplay", IsHDRDisplay);
+  m_complexConditions.try_emplace("isvrrdisplay", IsVRRDisplay);
   m_complexConditions.try_emplace("ismasteruser", IsMasterUser);
   m_complexConditions.try_emplace("hassubtitlesfontextensions", HasSubtitlesFontExtensions);
   m_complexConditions.try_emplace("profilecanwritedatabase", ProfileCanWriteDatabase);

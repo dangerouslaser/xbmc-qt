@@ -237,6 +237,16 @@
           </dependencies>
           <control type="list" format="string" />
         </setting>
+        <setting id="winsystem.vrr" type="boolean" label="45000" help="45001">
+          <dependencies>
+            <dependency type="visible">
+              <condition on="property" name="isvrrdisplay" />
+            </dependency>
+          </dependencies>
+          <level>1</level>
+          <default>false</default>
+          <control type="toggle" />
+        </setting>
         <setting id="videoscreen.limitedrange" type="boolean" label="36042" help="36359">
           <level>3</level>
           <default>false</default>

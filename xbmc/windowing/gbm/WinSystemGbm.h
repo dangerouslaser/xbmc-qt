@@ -93,6 +93,7 @@ public:
   KODI::UTILS::Eotf GetEotf() const override { return m_eotf; }
   bool SetHDR(const VideoPicture* videoPicture) override;
   bool IsHDRDisplay() override;
+  bool IsVRRDisplay() override;
   CHDRCapabilities GetDisplayHDRCapabilities() const override;
 
   // holding the returned reference defers video plane teardown until it is released

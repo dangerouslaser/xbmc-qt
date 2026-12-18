@@ -26001,6 +26001,18 @@ msgstr ""
 # YBLOD: the fork's strings use ids 45000 to 45999, a block Kodi does not use, so that
 # they cannot collide with strings Kodi adds.
 
+#. Label of setting "System / Display / Variable refresh rate"
+#: system/settings/linux.xml
+msgctxt "#45000"
+msgid "Variable refresh rate"
+msgstr ""
+
+#. Description of setting with label #45000 "Variable refresh rate"
+#: system/settings/linux.xml
+msgctxt "#45001"
+msgid "Change the refresh rate for playback without the display blanking, on a display with variable refresh rate (FreeSync). Variable refresh rate has to be turned on for this input in the display's settings."
+msgstr ""
+
 #: system/settings/settings.xml
 msgctxt "#45010"
 msgid "Dolby Vision"

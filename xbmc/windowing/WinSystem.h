@@ -256,6 +256,8 @@ public:
   virtual bool SetHDR(const VideoPicture* videoPicture) { return false; }
   // UWP refreshes cached HDR state on the UI thread when this is queried.
   virtual bool IsHDRDisplay() { return false; }
+  //! The display can be driven with variable refresh rate.
+  virtual bool IsVRRDisplay() { return false; }
   virtual HDR_STATUS ToggleHDR() { return HDR_STATUS::HDR_UNSUPPORTED; }
   virtual HDR_STATUS GetOSHDRStatus() { return HDR_STATUS::HDR_UNSUPPORTED; }
   virtual CHDRCapabilities GetDisplayHDRCapabilities() const { return {}; }
@@ -265,6 +267,7 @@ public:
     return KODI::UTILS::Colorimetry::DEFAULT;
   }
   static const char* SETTING_WINSYSTEM_IS_HDR_DISPLAY;
+  static const char* SETTING_WINSYSTEM_VRR;
   virtual float GetGuiSdrPeakLuminance() const { return .0f; }
   virtual bool HasSystemSdrPeakLuminance() { return false; }
 

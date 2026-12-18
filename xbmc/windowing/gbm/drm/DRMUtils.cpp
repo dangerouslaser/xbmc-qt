@@ -9,6 +9,7 @@
 #include "DRMUtils.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "ServiceBroker.h"
 #include "settings/Settings.h"
@@ -17,6 +18,7 @@
 #include "utils/StringUtils.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
+#include "windowing/WinSystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -645,6 +647,11 @@ bool CDRMUtils::InitDrm()
   if (!FindPreferredMode())
     return false;
 
+  m_vrrCapable = m_connector->GetPropertyValue("vrr_capable").value_or(0) == 1 &&
+                 m_crtc->SupportsProperty("VRR_ENABLED");
+  if (m_vrrCapable)
+    CLog::LogF(LOGINFO, "Variable refresh rate supported by {}", m_connector->GetName());
+
   ret = drmSetMaster(m_fd);
   if (ret < 0)
   {
@@ -821,6 +828,76 @@ void CDRMUtils::DestroyDrm()
   m_gui_plane = nullptr;
 }
 
+namespace
+{
+bool IsProgressive2D(const drmModeModeInfo& mode)
+{
+  return !(mode.flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN | DRM_MODE_FLAG_DBLCLK |
+                         DRM_MODE_FLAG_3D_MASK));
+}
+
+double ProgressiveRate(const drmModeModeInfo& mode)
+{
+  return mode.clock * 1000.0 / (static_cast<double>(mode.htotal) * mode.vtotal);
+}
+
+//! Whether the modes only differ in their vertical front porch.
+bool SameTimingButFrontPorch(const drmModeModeInfo& a, const drmModeModeInfo& b)
+{
+  return a.clock == b.clock && a.hdisplay == b.hdisplay && a.hsync_start == b.hsync_start &&
+         a.hsync_end == b.hsync_end && a.htotal == b.htotal && a.hskew == b.hskew &&
+         a.vdisplay == b.vdisplay && a.vsync_end - a.vsync_start == b.vsync_end - b.vsync_start &&
+         a.vtotal - a.vsync_end == b.vtotal - b.vsync_end && a.vscan == b.vscan &&
+         a.flags == b.flags;
+}
+} // namespace
+
+//! With variable refresh rate, the driver switches between the modes of a size that only
+//! differ in their vertical front porch without a modeset.
+bool CDRMUtils::UseVrr() const
+{
+  if (!m_vrrCapable)
+    return false;
+
+  const auto settingsComponent = CServiceBroker::GetSettingsComponent();
+  const auto settings = settingsComponent ? settingsComponent->GetSettings() : nullptr;
+  return !settings || settings->GetBool(CWinSystemBase::SETTING_WINSYSTEM_VRR);
+}
+
+bool CDRMUtils::IsVrrMode(const drmModeModeInfo& mode) const
+{
+  if (!UseVrr() || !IsProgressive2D(mode))
+    return false;
+
+  for (int i = 0; i < m_connector->GetModesCount(); i++)
+  {
+    const drmModeModeInfo* other = m_connector->GetModeForIndex(i);
+    if (other->vtotal != mode.vtotal && SameTimingButFrontPorch(*other, mode))
+      return true;
+  }
+
+  return false;
+}
+
+//! An ordinary mode that a VRR mode of the same size and refresh rate (within the
+//! tolerance of the refresh rate matching) stands in for.
+bool CDRMUtils::IsReplacedByVrrMode(const drmModeModeInfo& mode) const
+{
+  if (!UseVrr() || !IsProgressive2D(mode) || !mode.htotal || !mode.vtotal || IsVrrMode(mode))
+    return false;
+
+  const double rate = ProgressiveRate(mode);
+  for (int i = 0; i < m_connector->GetModesCount(); i++)
+  {
+    const drmModeModeInfo* other = m_connector->GetModeForIndex(i);
+    if (other->hdisplay == mode.hdisplay && other->vdisplay == mode.vdisplay &&
+        std::abs(ProgressiveRate(*other) - rate) < 0.01 && IsVrrMode(*other))
+      return true;
+  }
+
+  return false;
+}
+
 RESOLUTION_INFO CDRMUtils::GetResolutionInfo(drmModeModeInfoPtr mode)
 {
   RESOLUTION_INFO res;
@@ -896,6 +973,8 @@ RESOLUTION_INFO CDRMUtils::GetResolutionInfo(drmModeModeInfoPtr mode)
     res.dwFlags = D3DPRESENTFLAG_INTERLACED;
   else
     res.dwFlags = D3DPRESENTFLAG_PROGRESSIVE;
+  if (IsVrrMode(*mode))
+    res.dwFlags |= D3DPRESENTFLAG_VRR;
 
   res.strMode =
       StringUtils::Format("{}x{}{} @ {:.6f} Hz", res.iScreenWidth, res.iScreenHeight,
@@ -915,6 +994,11 @@ std::vector<RESOLUTION_INFO> CDRMUtils::GetModes()
 
   for (auto i = 0; i < m_connector->GetModesCount(); i++)
   {
+    // With VRR, offering the ordinary mode next to the one the display switches to
+    // without resynchronising would let a refresh rate change pick a full mode change.
+    if (IsReplacedByVrrMode(*m_connector->GetModeForIndex(i)))
+      continue;
+
     RESOLUTION_INFO res = GetResolutionInfo(m_connector->GetModeForIndex(i));
     res.strId = std::to_string(i);
     resolutions.push_back(res);

@@ -24,6 +24,9 @@
 #define D3DPRESENTFLAG_PROGRESSIVE  4
 #define D3DPRESENTFLAG_MODE3DSBS    8
 #define D3DPRESENTFLAG_MODE3DTB    16
+// The display switches between the modes with this flag without resynchronising
+// (variable refresh rate). Not a mode-setting flag.
+#define D3DPRESENTFLAG_VRR         32
 
 /* what types are important for mode setting */
 #define D3DPRESENTFLAG_MODEMASK ( D3DPRESENTFLAG_INTERLACED \

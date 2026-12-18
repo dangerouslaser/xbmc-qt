@@ -114,7 +114,8 @@ CWinSystemGbm::CWinSystemGbm()
   // registered for the lifetime of the object: applying the setting cycles the window system,
   // which would otherwise unregister the callback that is doing the applying
   CServiceBroker::GetSettingsComponent()->GetSettings()->GetSettingsManager()->RegisterCallback(
-      this, {SETTING_VIDEOSCREEN_LIMITGUISIZE, SETTING_VIDEOSCREEN_COLORRANGE});
+      this,
+      {SETTING_VIDEOSCREEN_LIMITGUISIZE, SETTING_VIDEOSCREEN_COLORRANGE, SETTING_WINSYSTEM_VRR});
 }
 
 CWinSystemGbm::~CWinSystemGbm()
@@ -304,6 +305,13 @@ void CWinSystemGbm::OnSettingChanged(const std::shared_ptr<const CSetting>& sett
       return;
 
     CServiceBroker::GetAppMessenger()->PostMsg(TMSG_CALLBACK, -1, -1, &m_colorRangeCallback);
+  }
+  else if (setting->GetId() == SETTING_WINSYSTEM_VRR && m_DRM)
+  {
+    // The modes the display switches between without resynchronising are flagged
+    // only while VRR is on, and VRR_ENABLED goes with the next modeset.
+    UpdateResolutions();
+    m_DRM->RequestModeset();
   }
 }
 
@@ -909,6 +917,11 @@ bool CWinSystemGbm::SetHDR(const VideoPicture* videoPicture)
   }
 
   return m_hdrBlob.IsValid();
+}
+
+bool CWinSystemGbm::IsVRRDisplay()
+{
+  return m_DRM && m_DRM->SupportsVrr();
 }
 
 bool CWinSystemGbm::IsHDRDisplay()

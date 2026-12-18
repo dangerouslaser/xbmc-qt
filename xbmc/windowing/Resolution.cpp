@@ -19,8 +19,10 @@
 #include "utils/log.h"
 #include "windowing/WinSystem.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <vector>
 
 namespace
 {
@@ -39,6 +41,73 @@ bool MatchesMode(int width, int height, const RESOLUTION_INFO& info)
 
   return (withinTolerance(height, info.iScreenHeight, 32) && width <= info.iScreenWidth + 8) ||
          (withinTolerance(width, info.iScreenWidth, 8) && height <= info.iScreenHeight + 32);
+}
+
+//! The display's mode for a whitelist entry.
+const RESOLUTION_INFO& NativeModeInfo(const CVariant& mode)
+{
+  CDisplaySettings& displaySettings = CDisplaySettings::GetInstance();
+  return displaySettings.GetResolutionInfo(displaySettings.GetResFromString(mode.asString()));
+}
+
+//! @brief Pick a variable refresh rate mode for the frame rate, or twice it, of a size
+//!        the whitelist allows that fits the video. The display switches between those
+//!        modes without resynchronising. They are matched as resolutions: their whitelist
+//!        string can be the same as that of an ordinary mode of the same rate.
+bool FindVrrResolution(const std::vector<CVariant>& indexList,
+                       int width,
+                       int height,
+                       float fps,
+                       const RESOLUTION_INFO& curr,
+                       RESOLUTION& resolution)
+{
+  std::vector<RESOLUTION> candidates;
+  CServiceBroker::GetWinSystem()->GetGfxContext().GetAllowedResolutions(candidates);
+
+  for (const float rate : {fps, fps * 2})
+  {
+    RESOLUTION best = RES_INVALID;
+    unsigned int penalty = std::numeric_limits<unsigned int>::max();
+
+    for (const RESOLUTION c : candidates)
+    {
+      const RESOLUTION_INFO& native = CDisplaySettings::GetInstance().GetResolutionInfo(c);
+      if (!(native.dwFlags & D3DPRESENTFLAG_VRR) ||
+          !MathUtils::FloatEquals(native.fRefreshRate, rate, 0.01f) ||
+          native.iScreenWidth + 8 < width || native.iScreenHeight + 32 < height)
+        continue;
+
+      if (std::ranges::none_of(indexList,
+                               [&native](const CVariant& mode)
+                               {
+                                 const RESOLUTION_INFO& allowed = NativeModeInfo(mode);
+                                 return allowed.iScreenWidth == native.iScreenWidth &&
+                                        allowed.iScreenHeight == native.iScreenHeight;
+                               }))
+        continue;
+
+      const RESOLUTION_INFO info = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(c);
+      if ((info.dwFlags & D3DPRESENTFLAG_MODEMASK) != (curr.dwFlags & D3DPRESENTFLAG_MODEMASK))
+        continue;
+
+      const unsigned int pen = abs(info.iScreenHeight - height) + abs(info.iScreenWidth - width);
+      if (pen < penalty)
+      {
+        best = c;
+        penalty = pen;
+      }
+    }
+
+    if (best != RES_INVALID)
+    {
+      resolution = best;
+      CLog::Log(LOGDEBUG, "[WHITELIST] Matched a variable refresh rate mode {} ({})",
+                CDisplaySettings::GetInstance().GetResolutionInfo(best).strMode, best);
+      return true;
+    }
+  }
+
+  return false;
 }
 
 } // namespace
@@ -125,6 +194,12 @@ void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int hei
       }
     }
   }
+
+  // yblod-36: not for native Dolby Vision, which keeps its CTA-861 modes (the
+  // kernel sends no FreeSync with the Dolby Vision tunnel).
+  if (!is3D && !allowNativeProgressiveRates &&
+      FindVrrResolution(indexList, width, height, fps, curr, resolution))
+    return;
 
   CLog::Log(LOGDEBUG, "[WHITELIST] Searching for an exact resolution with an exact refresh rate");
 
