@@ -29,6 +29,8 @@ namespace
 {
 constexpr auto ALL_ADDON_IDS = "";
 constexpr auto ALL_REPOSITORIES = nullptr;
+// The repository that updates the optional system add-ons YBLOD pre-installs.
+constexpr auto YBLOD_REPOSITORY = "repository.dangerouslaser";
 } // anonymous namespace
 
 using namespace ADDON;
@@ -261,6 +263,18 @@ bool CAddonRepos::DoAddonUpdateCheck(const std::shared_ptr<IAddon>& addon,
         return false;
       }
     }
+  }
+  // YBLOD: the optional system add-ons YBLOD pre-installs from its own repository (Estuary
+  // YBLOD, the LG edition's webOS add-on and the repository itself) keep the system origin, so
+  // they would only ever be updated from the official repositories. Take their updates from that
+  // repository and no other: like an add-on installed from a third-party repository, which
+  // updates from its origin repository whatever the update mode.
+  else if (addon->Origin() == ORIGIN_SYSTEM && !hasOfficialUpdate &&
+           CServiceBroker::GetAddonMgr().IsOptionalSystemAddon(addon->ID()))
+  {
+    const auto repoEntryIt = m_latestVersionsByRepo.find(YBLOD_REPOSITORY);
+    if (repoEntryIt != m_latestVersionsByRepo.end())
+      FindAddonAndCheckForUpdate(addon, repoEntryIt->second, update);
   }
 
   if (update)
