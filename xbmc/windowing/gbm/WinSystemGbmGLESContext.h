@@ -135,7 +135,8 @@ private:
   void ScaleGuiRaster(bool viewport);
   // The GUI framebuffer's texture on a GBM buffer, for the Vulkan engine to
   // read in place: no per-frame copy.
-  bool ShareGuiFbo(int width, int height);
+  // failure: the step that failed and its value, for the log (empty on success)
+  bool ShareGuiFbo(int width, int height, std::string& failure);
   void CleanupGuiFbo();
   struct gbm_bo* m_guiBo{nullptr};
   EGLImageKHR m_guiImage{EGL_NO_IMAGE_KHR};
