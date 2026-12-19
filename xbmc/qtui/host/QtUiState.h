@@ -676,6 +676,7 @@ public:
   void AddMediaWindow(int handle, CMediaWindow* window);
   void RemoveMediaWindow(int handle);
   //! Ask for an item's details, given to the item when they arrive. \return false if there are none
+  //! (known at once only inside a rendezvous: between them the request waits for the next)
   bool RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId);
   void CancelDetails(CMediaItem* item);
 
@@ -729,6 +730,7 @@ private:
   std::map<int, QPointer<CItemListModel>> m_lists;
   std::map<int, QPointer<CMediaWindow>> m_mediaWindows;
   std::map<int, QPointer<CMediaItem>> m_detailRequests;
+  std::vector<QPointer<CMediaItem>> m_detailsLater; //!< asked between rendezvous, for the next
 
   std::array<int, 32> m_subscribers{};
   uint32_t m_subscribed{0};

@@ -74,6 +74,13 @@ size_t Marked(const std::vector<bool>& marks)
   return static_cast<size_t>(std::count(marks.begin(), marks.end(), true));
 }
 
+// Between rendezvous the list is closed at the next one, the Qt thread not waiting for it.
+void CloseList(IBackend& backend, int handle)
+{
+  if (!backend.Later([&backend, handle] { backend.CloseList(handle); }))
+    backend.CloseList(handle);
+}
+
 } // namespace
 
 CItemListModel::CItemListModel(QObject* parent) : QAbstractListModel(parent)
@@ -525,7 +532,7 @@ void CDirectoryModel::Close()
   const bool wasUpdating = updating();
   Attach(-1);
   if (IBackend* backend = Backend())
-    backend->CloseList(handle);
+    CloseList(*backend, handle);
   if (wasUpdating)
     Q_EMIT updatingChanged();
 }
@@ -683,7 +690,7 @@ CMediaWindow::~CMediaWindow()
   if (CStateHub* hub = CStateHub::Instance(); hub && m_handle >= 0)
     hub->RemoveMediaWindow(m_handle);
   if (IBackend* backend = Backend(); backend && m_handle >= 0)
-    backend->CloseList(m_handle);
+    CloseList(*backend, m_handle);
 }
 
 void CMediaWindow::componentComplete()
@@ -1106,7 +1113,7 @@ void CWindowItems::Close()
     return;
   Attach(-1);
   if (IBackend* backend = Backend())
-    backend->CloseList(handle);
+    CloseList(*backend, handle);
   ClearRows();
 }
 

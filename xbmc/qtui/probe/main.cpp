@@ -1605,7 +1605,8 @@ Item {
 }
 )";
 
-// A list activated by an animation, which runs on the Qt thread outside the driver's calls.
+// A list activated by an animation, an item's details asked for and the list closed by timers: all
+// on the Qt thread outside the driver's calls.
 const char* LATER_QML = R"(
 import QtQuick
 import Kodi
@@ -1614,11 +1615,19 @@ Item {
     id: root
     property bool go: false
     property bool due: false
-    DirectoryModel { path: "test://later"; active: root.due }
+    property bool hold: false
+    property var held: null
+    onHoldChanged: held = dir.itemAt(0)
+    property bool ask: false
+    property bool leave: false
+    property bool gone: false
+    DirectoryModel { id: dir; path: "test://later"; active: root.due && !root.gone }
     NumberAnimation on opacity {
         running: root.go; from: 1; to: 0.99; duration: 50
         onFinished: root.due = true
     }
+    Timer { running: root.ask; interval: 50; onTriggered: root.held.loadDetails() }
+    Timer { running: root.leave; interval: 50; onTriggered: root.gone = true }
 }
 )";
 
@@ -1920,6 +1929,15 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   Check(drawn == 0 && presenter.Pages().size() == published,
         "idle Frame() calls while presenting publish nothing");
 
+  ItemData laterMovie;
+  laterMovie.title = "Movie";
+  laterMovie.mediaType = "movie";
+  laterMovie.dbId = 5;
+  laterMovie.key = "db:movie:5";
+  auto& laterList = backend.native.lists["test://later"];
+  laterList.items = {laterMovie};
+  laterList.generation = 1;
+  backend.native.details["db:movie:5"] = ItemDetails{};
   Check(host.LoadData(LATER_QML, "later.qml"), "the list scene loads", host.GetError());
   host.Frame(now += 16);
   const uint64_t unscheduled = host.GetPresentInfo().unscheduled;
@@ -1935,6 +1953,38 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         std::to_string(openedBefore) + " opened before it, " +
             std::to_string(backend.native.opened - opened) + " after; " +
             std::to_string(waits) + " calls waited");
+
+  // the timers ask between calls; the driver's next call takes each
+  const auto between = [&](const char* property, const auto& count)
+  {
+    for (int i = 0; i < 5; ++i)
+    {
+      host.Frame(now += 16);
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+    const uint64_t before = host.GetPresentInfo().unscheduled;
+    const int at = count();
+    host.SetRootProperty(property, true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const int early = count() - at;
+    host.Frame(now += 16);
+    return std::tuple{early, count() - at, host.GetPresentInfo().unscheduled - before};
+  };
+  host.SetRootProperty("hold", true);
+  const auto [askedEarly, asked, askWaits] =
+      between("ask", [&] { return backend.native.detailRequests; });
+  Check(askedEarly == 0 && asked == 1 && askWaits == 0,
+        "details a timer asks for are requested at the driver's next call, the Qt thread not "
+        "waiting for it",
+        std::to_string(askedEarly) + " requested before it, " + std::to_string(asked) +
+            " after; " + std::to_string(askWaits) + " calls waited");
+  const auto [closedEarly, closed, closeWaits] =
+      between("leave", [&] { return backend.native.closed; });
+  Check(closedEarly == 0 && closed == 1 && closeWaits == 0,
+        "a list a timer deactivates closes at the driver's next call, the Qt thread not waiting "
+        "for it",
+        std::to_string(closedEarly) + " closed before it, " + std::to_string(closed) +
+            " after; " + std::to_string(closeWaits) + " calls waited");
 
   host.StopPresenting();
   const PresentInfo info = host.GetPresentInfo();

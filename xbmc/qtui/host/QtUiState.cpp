@@ -836,7 +836,21 @@ void CStateHub::RemoveMediaWindow(int handle)
 
 bool CStateHub::RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId)
 {
-  const int request = m_backend ? m_backend->RequestItemDetails(mediaType, dbId) : 0;
+  if (!m_backend)
+    return false;
+  // between rendezvous the request goes out at the next one, the Qt thread not waiting for it
+  if (m_backend->Later(
+          [hub = QPointer<CStateHub>(this), item = QPointer<CMediaItem>(item), mediaType, dbId]
+          {
+            // also forgets the requests of items gone meanwhile
+            if (hub && std::erase(hub->m_detailsLater, item) && item)
+              hub->RequestDetails(item, mediaType, dbId);
+          }))
+  {
+    m_detailsLater.emplace_back(item);
+    return true;
+  }
+  const int request = m_backend->RequestItemDetails(mediaType, dbId);
   if (request == 0)
     return false;
   m_detailRequests[request] = item;
@@ -846,6 +860,7 @@ bool CStateHub::RequestDetails(CMediaItem* item, const std::string& mediaType, i
 void CStateHub::CancelDetails(CMediaItem* item)
 {
   std::erase_if(m_detailRequests, [item](const auto& request) { return request.second == item; });
+  std::erase(m_detailsLater, item);
 }
 
 void CStateHub::Execute(const std::string& builtin)
