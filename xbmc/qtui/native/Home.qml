@@ -172,7 +172,7 @@ FocusScope {
             text: Kodi.clock.date
             font.family: Style.font
             font.pixelSize: 22
-            color: Style.dimText
+            color: "#d8f0f0f0"
         }
     }
 

@@ -83,7 +83,7 @@ FocusScope {
         text: (list.currentIndex + 1) + " / " + list.count
         font.family: Style.font
         font.pixelSize: 24
-        color: Style.dimText
+        color: "#d8f0f0f0"
         opacity: row.lit ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
     }

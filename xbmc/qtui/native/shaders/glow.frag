@@ -2,7 +2,8 @@
 
 // Light that the focused artwork casts on what is behind it: the image's
 // edge colours, taken from its smallest mipmaps, spread out and faded with
-// distance from the card. Colours are premultiplied.
+// distance from the card; a quarter as far upwards, where the row's header
+// is. Colours are premultiplied.
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -30,7 +31,9 @@ void main()
 {
   vec2 p = qt_TexCoord0 * size;
   vec2 halfSize = box.zw * 0.5;
-  float d = roundedBox(p - box.xy - halfSize, halfSize, radius);
+  vec2 q = p - box.xy - halfSize;
+  q.y = min(q.y, -halfSize.y + (q.y + halfSize.y) * 4.0);
+  float d = roundedBox(q, halfSize, radius);
 
   vec2 local = clamp((p - box.xy) / box.zw, 0.0, 1.0);
   vec2 uv = crop.xy + local * crop.zw;

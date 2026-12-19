@@ -360,7 +360,7 @@ Item {
                     }
                     font.family: Style.font
                     font.pixelSize: 23
-                    color: Style.dimText
+                    color: "#d8f0f0f0"
                 }
             }
 
