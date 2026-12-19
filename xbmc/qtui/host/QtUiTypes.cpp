@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <utility>
 
+#include <QtCore/QPointer>
 #include <QtQml/QQmlEngine>
 #include <QtQml/qqml.h>
 #include <QtQuick/QQuickItem>
@@ -44,6 +45,15 @@ IBackend* Backend()
 
 CKodiSingleton* g_singleton = nullptr;
 
+struct SBoolHandles
+{
+  using Key = QPair<int, QString>;
+  QHash<Key, int> handles; //!< by window and expression; < -1 provisional
+  QHash<int, QList<QPointer<CInfoBool>>> waiting; //!< by provisional handle
+  int next{-2};
+};
+SBoolHandles g_bools;
+
 } // namespace
 
 void KODI::QTUI::RegisterQmlTypes()
@@ -69,8 +79,62 @@ void KODI::QTUI::RegisterQmlTypes()
 
 void KODI::QTUI::ResetQmlSingleton(IBackend* backend)
 {
+  g_bools.handles.clear();
+  g_bools.waiting.clear();
   if (g_singleton)
     g_singleton->Reset(backend);
+}
+
+namespace
+{
+
+void Resolve(IBackend& backend, int provisional, int handle)
+{
+  for (const QPointer<CInfoBool>& object : g_bools.waiting.take(provisional))
+    if (object)
+      object->Registered(provisional, handle, backend);
+}
+
+} // namespace
+
+int KODI::QTUI::BoolHandle(IBackend& backend,
+                           int windowId,
+                           const QString& expression,
+                           CInfoBool* waiting)
+{
+  const SBoolHandles::Key key{windowId, expression};
+  const auto it = g_bools.handles.constFind(key);
+  const int known = it != g_bools.handles.constEnd() ? *it : -1;
+  if (known >= 0 || (known < -1 && waiting))
+  {
+    if (known < -1)
+      g_bools.waiting[known].append(waiting);
+    return known;
+  }
+  if (known == -1 && waiting)
+  {
+    const int provisional = g_bools.next;
+    if (backend.Later(
+            [&backend, key, provisional]
+            {
+              if (g_bools.handles.value(key) != provisional)
+                return;
+              const int handle = backend.RegisterBool(key.first, key.second.toStdString());
+              g_bools.handles.insert(key, handle);
+              Resolve(backend, provisional, handle);
+            }))
+    {
+      --g_bools.next;
+      g_bools.handles.insert(key, provisional);
+      g_bools.waiting[provisional].append(waiting);
+      return provisional;
+    }
+  }
+  const int handle = backend.RegisterBool(windowId, expression.toStdString());
+  g_bools.handles.insert(key, handle);
+  if (known < -1)
+    Resolve(backend, known, handle);
+  return handle;
 }
 
 void CKodiSingleton::Reset(IBackend* backend)
@@ -236,8 +300,8 @@ void CInfoBool::Refresh(IBackend* backend)
   }
   const bool compiled =
       m_item.containerId == 0 && m_item.index < 0 && Compile(m_expression, false);
-  if (m_handle < 0 && (!compiled || Verify()))
-    m_handle = backend->RegisterBool(m_windowId, m_expression.toStdString());
+  if (m_handle == -1 && (!compiled || Verify()))
+    m_handle = BoolHandle(*backend, m_windowId, m_expression, this);
   if (compiled)
   {
     SetPolled(Verify(), 1000);
@@ -248,8 +312,32 @@ void CInfoBool::Refresh(IBackend* backend)
   Poll(*backend);
 }
 
+void CInfoBool::setProvisional(bool provisional)
+{
+  if (m_provisional == provisional)
+    return;
+  m_provisional = provisional;
+  Q_EMIT provisionalChanged();
+  if (m_handle < -1 && !m_condition)
+    SetValue(m_provisional);
+}
+
+void CInfoBool::Registered(int provisional, int handle, IBackend& backend)
+{
+  if (m_handle != provisional)
+    return;
+  m_handle = handle;
+  Poll(backend);
+}
+
 void CInfoBool::Poll(IBackend& backend)
 {
+  if (m_handle < -1)
+  {
+    if (!m_condition)
+      SetValue(m_provisional);
+    return;
+  }
   if (!m_condition)
   {
     SetValue(backend.GetBool(m_handle, m_item));

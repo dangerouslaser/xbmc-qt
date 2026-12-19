@@ -544,7 +544,7 @@ bool CKodiNative::evaluate(const QString& condition)
   IBackend* backend = Backend();
   if (!backend)
     return false;
-  const int handle = backend->RegisterBool(g_inputWindow, condition.toStdString());
+  const int handle = BoolHandle(*backend, g_inputWindow, condition, nullptr);
   return backend->GetBool(handle, ItemRef{});
 }
 

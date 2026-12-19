@@ -119,6 +119,8 @@ class CInfoBool : public CInfoObject
   Q_PROPERTY(int containerId READ containerId WRITE setContainerId NOTIFY containerIdChanged)
   Q_PROPERTY(int itemIndex READ itemIndex WRITE setItemIndex NOTIFY itemIndexChanged)
   Q_PROPERTY(bool value READ value NOTIFY valueChanged)
+  //! The value until Kodi first answers for a condition registered between two rendezvous.
+  Q_PROPERTY(bool provisional READ provisional WRITE setProvisional NOTIFY provisionalChanged)
 
 public:
   using CInfoObject::CInfoObject;
@@ -130,14 +132,19 @@ public:
   int itemIndex() const { return m_item.index; }
   void setItemIndex(int index);
   bool value() const { return m_value; }
+  bool provisional() const { return m_provisional; }
+  void setProvisional(bool provisional);
 
   void Poll(IBackend& backend) override;
+  //! At a rendezvous: \p provisional, if still this object's handle, is registered as \p handle.
+  void Registered(int provisional, int handle, IBackend& backend);
 
 Q_SIGNALS:
   void expressionChanged();
   void containerIdChanged();
   void itemIndexChanged();
   void valueChanged();
+  void provisionalChanged();
 
 protected:
   void Refresh(IBackend* backend) override;
@@ -149,9 +156,18 @@ private:
 
   QString m_expression;
   ItemRef m_item;
-  int m_handle{-1};
+  int m_handle{-1}; //!< -1 none, < -1 provisional
   bool m_value{false};
+  bool m_provisional{false};
 };
+
+/*!
+ * \brief A condition's handle by window and expression; the backend gives the same one until
+ * the skin unloads. Asked for between two rendezvous with \p waiting, a new condition gets a
+ * provisional handle (< -1) at once; the next rendezvous registers it and tells \p waiting.
+ * Without \p waiting the handle is registered at once.
+ */
+int BoolHandle(IBackend& backend, int windowId, const QString& expression, CInfoBool* waiting);
 
 class CInfoLabel : public CInfoObject
 {
