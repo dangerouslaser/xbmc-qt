@@ -120,6 +120,10 @@ bool CRendererVAAPIGLES::Configure(const VideoPicture& picture, float fps, unsig
     }
   }
 
+#ifdef HAVE_DVBRIDGE
+  m_dvEngineVideo = picture.doviPlain == DVBRIDGE::PLAIN_SDR ||
+                    picture.doviPlain == DVBRIDGE::PLAIN_HDR10;
+#endif
   return CLinuxRendererGLES::Configure(picture, fps, orientation);
 }
 
@@ -211,6 +215,7 @@ bool CRendererVAAPIGLES::GetDVPicture(int idx, DVPresenterFrame& frame)
   layer.pairedSiting = picture->DVDPic.doviElSkipped;
   layer.sequence = buffer.doviSequence;
   layer.hlg = picture->DVDPic.doviPlain == DVBRIDGE::PLAIN_HLG;
+  layer.sdr = picture->DVDPic.doviPlain == DVBRIDGE::PLAIN_SDR;
   frame.enhancement = buffer.doviEnhancement;
   frame.metadata = buffer.doviMetadata;
   return true;
@@ -228,12 +233,21 @@ bool CRendererVAAPIGLES::DVGeometry(dvbridge_geometry& geometry) const
   return true;
 }
 
+void CRendererVAAPIGLES::CheckEngineVideo() const
+{
+  if (!m_dvEngineVideo)
+    return;
+  if (const char* reason = DVBRIDGE::EngineVideoRefuses(m_videoSettings))
+    DVBRIDGE::DeclineEngineVideo(reason);
+}
+
 void CRendererVAAPIGLES::PlaceDVPicture()
 {
   auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
       CServiceBroker::GetWinSystem());
   if (!window || !m_bConfigured)
     return;
+  CheckEngineVideo();
   ManageRenderArea();
   dvbridge_geometry geometry;
   window->PlaceDVPicture(DVGeometry(geometry) ? &geometry : nullptr);
@@ -245,6 +259,7 @@ bool CRendererVAAPIGLES::RenderDVBridge(int idx)
       CServiceBroker::GetWinSystem());
   DVPresenterFrame frame;
   dvbridge_geometry geometry;
+  CheckEngineVideo();
   if (!window || !GetDVPicture(idx, frame) || !DVGeometry(geometry))
     return false;
   return window->RenderDVBridge(frame.layer, frame.enhancement.get(), frame.metadata, geometry);

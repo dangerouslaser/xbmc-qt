@@ -46,6 +46,8 @@ public:
     uint64_t sequence{0};
     // A plain HLG video's picture (VideoPicture::doviPlain): its codes are HLG, not PQ.
     bool hlg{false};
+    // An SDR video shown as it is (DV_SOURCE_TRANSFER_SDR).
+    bool sdr{false};
   };
 
   CDVBridgeGLES() = default;

@@ -63,6 +63,7 @@ extern "C"
 #include "cores/VideoPlayer/DVDCodecs/Video/VAAPI.h"
 #endif
 #include "cores/VideoPlayer/DVDStreamInfo.h"
+#include "cores/VideoSettings.h"
 #include "drm/DRMAtomic.h"
 #include "dialogs/GUIDialogKaiToast.h"
 #include "messaging/ApplicationMessenger.h"
@@ -1791,11 +1792,14 @@ bool NativeDVEligible(bool source, bool software, bool interlaced, bool stereo,
   // The Vulkan engine is the only Dolby Vision renderer: without it (its library missing, or it
   // did not start), Dolby Vision titles play as plain base-layer video. The output is the
   // selected one, or the one this connection has in its place (DVOutput); a video without
-  // Dolby Vision (plain) has the SDR output alone.
+  // Dolby Vision (plain) has the SDR output alone, or the engine's own for an SDR or HDR10
+  // video shown as it is.
   const bool available =
       window && CDVPrivateVulkan::Usable() &&
-      (plain ? window->PlainSourceSDR(plain == DVBRIDGE::PLAIN_HLG)
-             : window->DVOutput() != DVBRIDGE::OutputMode::Disabled);
+      (plain == DVBRIDGE::PLAIN_SDR     ? DVBRIDGE::EngineSDROutput()
+       : plain == DVBRIDGE::PLAIN_HDR10 ? DVBRIDGE::EngineHDR10Output()
+       : plain ? window->PlainSourceSDR(plain == DVBRIDGE::PLAIN_HLG)
+               : window->DVOutput() != DVBRIDGE::OutputMode::Disabled);
   return DVBRIDGE::Eligible(available, available, source, software, interlaced, stereo);
 }
 } // namespace
@@ -2209,6 +2213,53 @@ bool DVBRIDGE::PlainSourceOutput(bool hlg)
 {
   auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
   return window && window->PlainSourceSDR(hlg) && CDVPrivateVulkan::Usable();
+}
+
+bool DVBRIDGE::EngineVideo()
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("KODI_ENGINE_VIDEO");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+
+bool DVBRIDGE::EngineSDROutput()
+{
+  auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
+  return EngineVideo() && window && window->SupportsSDROutput() && CDVPrivateVulkan::Usable() &&
+         (CDVPrivateVulkan::SDRFlags() & DVVK_SDR_VIDEO) && DVHDR10PlusToDovi::SDRFunction();
+}
+
+bool DVBRIDGE::EngineHDR10Output()
+{
+  auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem());
+  return EngineVideo() && window && window->ShowsHDR(false) && window->SupportsTunnelHDR10() &&
+         CDVPrivateVulkan::Usable() &&
+         (DVHDR10PlusToDovi::Library().hdr10Flags & DVVK_HDR10_SOURCE) &&
+         DVHDR10PlusToDovi::StaticFunction();
+}
+
+const char* DVBRIDGE::EngineVideoRefuses(const CVideoSettings& settings)
+{
+  // The engine places the whole picture, scaled bilinearly, and changes nothing of it.
+  if (settings.m_ViewMode != ViewModeNormal || settings.m_CustomZoomAmount != 1.0f ||
+      settings.m_CustomPixelRatio != 1.0f || settings.m_CustomVerticalShift != 0.0f ||
+      settings.m_CustomNonLinStretch)
+    return "a zoom or view mode is set";
+  if (settings.m_Brightness != 50.0f || settings.m_Contrast != 50.0f)
+    return "brightness or contrast is set";
+  if (settings.m_ScalingMethod != VS_SCALINGMETHOD_LINEAR &&
+      settings.m_ScalingMethod != VS_SCALINGMETHOD_AUTO)
+    return "a scaler other than bilinear is set";
+  if (settings.m_Orientation != 0)
+    return "a rotation is set";
+  return nullptr;
+}
+
+void DVBRIDGE::DeclineEngineVideo(const char* reason)
+{
+  CDVPrivateVulkan::TitleDeclined(reason);
 }
 
 bool DVBRIDGE::DolbyVisionOutput()
@@ -2661,7 +2712,9 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
   // An output already begun stays what it is; a new one is the video's (DVOutput; the SDR
   // output for a video without Dolby Vision). The tunnel is 3840x2160; SDR output takes
   // the mode's size where the engine does.
-  const auto output = m_dvPlainVideo ? DVBRIDGE::OutputMode::SDR : DVOutput();
+  const auto output = m_dvPlainVideo == DVBRIDGE::PLAIN_HDR10 ? DVBRIDGE::OutputMode::HDR10
+                     : m_dvPlainVideo                       ? DVBRIDGE::OutputMode::SDR
+                                                            : DVOutput();
   const bool sdr = m_dvState.Captured() ? !m_dvState.Tunnel()
                                         : output == DVBRIDGE::OutputMode::SDR;
   const auto sized = [](int value) { return value >= 64 && value <= 4096 && value % 4 == 0; };
@@ -2690,7 +2743,7 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
     ReportFallback(DVBRIDGE::playbackMode.load(), output);
   // SDR output: the engine converts, the scanout is an ordinary picture (BT.2020 where asked
   // for and the link has it).
-  const bool bt2020 = sdr && SDRBT2020();
+  const bool bt2020 = sdr && m_dvPlainVideo != DVBRIDGE::PLAIN_SDR && SDRBT2020();
   DVBRIDGE::playbackSDRBT2020.store(bt2020);
   m_dvSDRBT2020Failures = 0;
   if (DVBRIDGE::playbackSDR.exchange(sdr) != sdr && sdr)
@@ -2708,9 +2761,11 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
     CLog::Log(LOGINFO, "DVBridge output: player-led Dolby Vision through the tunnel (Vulkan "
               "engine, DVBRIDGE_TUNNEL_FORMAT lldv, {} useful bits)", lldvTarget.bits);
   // HDR10 through the tunnel is the tunnel's output with the engine in HDR10.
-  const bool tunnelHDR10 = !sdr && TunnelHDR10Selected();
+  const bool hdr10Source = !sdr && m_dvPlainVideo == DVBRIDGE::PLAIN_HDR10;
+  DVBRIDGE::playbackHDR10Source.store(hdr10Source);
+  const bool tunnelHDR10 = !sdr && (TunnelHDR10Selected() || hdr10Source);
   // HDR10+ on top where asked for and the TV has it (else HDR10), with the TV's version.
-  const bool tunnelHDR10Plus = tunnelHDR10 &&
+  const bool tunnelHDR10Plus = tunnelHDR10 && !hdr10Source &&
                                DVBRIDGE::playbackMode.load() == DVBRIDGE::OutputMode::HDR10Plus &&
                                SupportsTunnelHDR10Plus();
   DVBRIDGE::playbackHDR10PlusFlags.store(
@@ -2733,7 +2788,7 @@ bool CWinSystemGbmGLESContext::SetVideoOutput(const VideoPicture* picture)
 {
   HoldPresenter("the video output changes");
   m_dvVideo = picture != nullptr;
-  m_dvPlainVideo = picture && picture->doviPlain != DVBRIDGE::PLAIN_NONE;
+  m_dvPlainVideo = picture ? picture->doviPlain : DVBRIDGE::PLAIN_NONE;
   if (picture)
   {
     CDVPrivateVulkan::VideoConfigured();
@@ -2864,6 +2919,7 @@ bool CWinSystemGbmGLESContext::EndDVBridge()
   DVBRIDGE::playbackSDR.store(false);
   DVBRIDGE::playbackSDRBT2020.store(false);
   DVBRIDGE::playbackTunnelHDR10.store(false);
+  DVBRIDGE::playbackHDR10Source.store(false);
   DVBRIDGE::PublishTunnelHDR10(nullptr);
   // HDR10+ ends with the output (the restore commit clears HDR10PLUS_METADATA).
   DVBRIDGE::playbackTunnelHDR10Plus.store(false);

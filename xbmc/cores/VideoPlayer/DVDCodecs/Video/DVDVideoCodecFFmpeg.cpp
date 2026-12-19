@@ -413,6 +413,23 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
   m_dvPlainHLG = plain && DVBRIDGE::PlainSourceOutput(true);
   m_dvPlainStatic.Reset();
   m_dvPlainKey.clear();
+  // The engine's own outputs for the videos the above leave to Kodi.
+  m_dvEngineSDR = m_dvEngineHDR10 = m_dvEngineAttached = false;
+  if (DVBRIDGE::EngineVideo() && hints.dovi.dv_profile == 0 && !asDolbyVision && !m_dvStaticDV &&
+      !m_dvPlainPQ && !m_dvPlainHLG)
+  {
+    const bool sdr = hints.hdrType == StreamHdrType::HDR_TYPE_NONE;
+    const bool hdr10 = hints.hdrType == StreamHdrType::HDR_TYPE_HDR10 ||
+                       hints.hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS;
+    m_dvEngineSDR = sdr && DVBRIDGE::EngineSDROutput();
+    m_dvEngineHDR10 = hdr10 && DVBRIDGE::EngineHDR10Output();
+    if (!m_dvEngineSDR && !m_dvEngineHDR10)
+      CLog::Log(LOGINFO, "Engine video: this {} video plays through Kodi's renderer: {}",
+                sdr ? "SDR" : hdr10 ? "HDR10" : "HLG",
+                sdr     ? "the engine's SDR output is not available for this title"
+                : hdr10 ? "the engine's HDR10 to this TV is not available for this title"
+                        : "the engine does not take HLG videos as they are");
+  }
   m_dvHDR10Plus = (asDolbyVision || m_dvPlainPQ) && hints.dovi.dv_profile == 0 &&
                           DVHDR10PlusToDovi::Available()
                       ? HDR10PlusToDV::Untried
@@ -1345,7 +1362,7 @@ void CDVDVideoCodecFFmpeg::AttachPlainMetadata(VideoPicture* picture)
   const bool hlg = picture->hdrType == StreamHdrType::HDR_TYPE_HLG;
   const auto convert = DVHDR10PlusToDovi::StaticFunction();
   // The metadata says BT.2020 limited-range 10-bit Y'CbCr: what HDR10 and HLG videos are.
-  if (!(hlg ? m_dvPlainHLG : (m_dvPlainPQ || m_dvStaticDV)) || !convert ||
+  if (!(hlg ? m_dvPlainHLG : (m_dvPlainPQ || m_dvStaticDV || m_dvEngineHDR10)) || !convert ||
       picture->color_primaries != AVCOL_PRI_BT2020 || picture->color_range ||
       picture->colorBits != 10)
     return;
@@ -1362,8 +1379,9 @@ void CDVDVideoCodecFFmpeg::AttachPlainMetadata(VideoPicture* picture)
         !m_dvPlainStatic.Assign(reinterpret_cast<const uint8_t*>(buffer.data()), size))
     {
       CLog::Log(LOGWARNING, "{}: no metadata for this {} video ({}); {}",
-                m_dvStaticDV ? "HDR10 to Dolby Vision" : "SDR output", hlg ? "HLG" : "HDR10",
-                result, m_dvStaticDV ? "it plays as HDR10" : "Kodi's tone mapping shows it");
+                m_dvStaticDV ? "HDR10 to Dolby Vision" : m_dvEngineHDR10 ? "Engine video" : "SDR output",
+                hlg ? "HLG" : "HDR10", result,
+                m_dvStaticDV || m_dvEngineHDR10 ? "it plays as HDR10" : "Kodi's tone mapping shows it");
       m_dvPlainPQ = m_dvPlainHLG = m_dvStaticDV = false;
       m_dvPlainStatic.Reset();
       return;
@@ -1374,15 +1392,114 @@ void CDVDVideoCodecFFmpeg::AttachPlainMetadata(VideoPicture* picture)
     else
       CLog::Log(LOGINFO, "{}: an HDR10 video (the engine's conversion, static): mastering "
                 "{:.4f}..{:.0f} cd/m2, MaxCLL {}, MaxFALL {}, primaries {}",
-                m_dvStaticDV ? "HDR10 to Dolby Vision Profile 8.1" : "SDR output",
+                m_dvStaticDV      ? "HDR10 to Dolby Vision Profile 8.1"
+                : m_dvEngineHDR10 ? "Engine video, HDR10 as it is"
+                                  : "SDR output",
                 hdr10.min_luminance, hdr10.max_luminance, hdr10.max_cll, hdr10.max_fall,
                 hdr10.primaries == DVVK_PRIMARIES_P3D65 ? "P3-D65"
                 : hdr10.primaries == DVVK_PRIMARIES_BT709 ? "BT.709" : "BT.2020");
   }
   picture->doviMetadata = m_dvPlainStatic;
-  picture->doviPlain = m_dvStaticDV ? DVBRIDGE::PLAIN_NONE
-                       : hlg        ? DVBRIDGE::PLAIN_HLG
-                                    : DVBRIDGE::PLAIN_PQ;
+  picture->doviPlain = m_dvStaticDV      ? DVBRIDGE::PLAIN_NONE
+                       : hlg             ? DVBRIDGE::PLAIN_HLG
+                       : m_dvEngineHDR10 ? DVBRIDGE::PLAIN_HDR10
+                                         : DVBRIDGE::PLAIN_PQ;
+}
+
+namespace
+{
+// An SDR picture as the engine takes it (dvvk_sdr_to_dovi), or why it does not: the primaries
+// Kodi's renderer would give it are BT.709, a matrix the engine has, 8 or 10 bits, and chroma
+// sited as the engine reads it (CDVBridgeGLES::SourceEligible).
+const char* SDRVideo(const VideoPicture& picture, dvvk_sdr_video& video)
+{
+  AVColorPrimaries primaries = picture.color_primaries;
+  // (GetPictureCommon's own choice for unspecified primaries, made after this)
+  if (primaries == AVCOL_PRI_UNSPECIFIED)
+    primaries = picture.iDisplayWidth > 1024 || picture.iDisplayHeight >= 600 ? AVCOL_PRI_BT709
+                                                                              : AVCOL_PRI_BT470BG;
+  if (primaries != AVCOL_PRI_BT709)
+    return "its primaries are not BT.709";
+  switch (picture.color_space)
+  {
+    case AVCOL_SPC_BT709:
+    case AVCOL_SPC_UNSPECIFIED:
+      video.matrix = DVVK_MATRIX_BT709;
+      break;
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M:
+      video.matrix = DVVK_MATRIX_BT601;
+      break;
+    case AVCOL_SPC_BT2020_NCL:
+      video.matrix = DVVK_MATRIX_BT2020;
+      break;
+    default:
+      return "its Y'CbCr matrix is not BT.709, BT.601 or BT.2020";
+  }
+  if (picture.colorBits != 8 && picture.colorBits != 10)
+    return "its samples are not 8 or 10 bits";
+  video.depth = picture.colorBits;
+  video.full_range = picture.color_range;
+  if (picture.chroma_position != AVCHROMA_LOC_LEFT &&
+      !(picture.chroma_position == AVCHROMA_LOC_TOPLEFT && video.depth == 10))
+    return "its chroma siting is not one the engine reads";
+  return nullptr;
+}
+} // namespace
+
+void CDVDVideoCodecFFmpeg::AttachEngineVideo(VideoPicture* picture)
+{
+  const auto convert = DVHDR10PlusToDovi::SDRFunction();
+  dvvk_sdr_video video{};
+  const char* refused = DVBRIDGE::EngineVideoRefuses(m_processInfo.GetVideoSettings());
+  if (!refused && (picture->iFlags & DVP_FLAG_INTERLACED))
+    refused = "its pictures are interlaced";
+  if (!refused && m_dvEngineSDR)
+    refused = !convert ? "the engine has no SDR video metadata" : SDRVideo(*picture, video);
+  if (!refused && m_dvEngineSDR)
+  {
+    std::vector<uint8_t> key(sizeof(video));
+    std::memcpy(key.data(), &video, sizeof(video));
+    if (!m_dvPlainStatic.Data() || key != m_dvPlainKey)
+    {
+      std::vector<uint64_t> buffer(DVVK_HDR10PLUS_DOVI_BYTES / sizeof(uint64_t));
+      size_t size = 0;
+      if (convert(&video, buffer.data(), DVVK_HDR10PLUS_DOVI_BYTES, &size) == 0 &&
+          m_dvPlainStatic.Assign(reinterpret_cast<const uint8_t*>(buffer.data()), size))
+      {
+        m_dvPlainKey = std::move(key);
+        static constexpr const char* matrices[] = {"?", "BT.709", "BT.601", "BT.2020"};
+        CLog::Log(LOGINFO, "Engine video: an SDR video through the SDR output ({}-bit, {}, {} "
+                  "range)", video.depth, matrices[video.matrix],
+                  video.full_range ? "full" : "limited");
+      }
+      else
+      {
+        m_dvPlainStatic.Reset();
+        refused = "the engine made no metadata for it";
+      }
+    }
+    if (!refused)
+    {
+      picture->doviMetadata = m_dvPlainStatic;
+      picture->doviPlain = DVBRIDGE::PLAIN_SDR;
+    }
+  }
+  if (!refused && !picture->doviMetadata.Data())
+    refused = "no metadata for its picture (BT.2020 limited-range 10-bit only)";
+  if (!refused)
+  {
+    m_dvEngineAttached = true;
+    return;
+  }
+  picture->doviMetadata.Reset();
+  picture->doviPlain = DVBRIDGE::PLAIN_NONE;
+  if (m_dvEngineAttached)
+    DVBRIDGE::DeclineEngineVideo(refused);
+  else
+    CLog::Log(LOGINFO, "Engine video: this {} video plays through Kodi's renderer: {}",
+              m_dvEngineSDR ? "SDR" : "HDR10", refused);
+  m_dvEngineSDR = m_dvEngineHDR10 = false;
 }
 
 void CDVDVideoCodecFFmpeg::ConvertHDR10Plus(VideoPicture* picture,
@@ -1810,11 +1927,14 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
   }
   // The SDR output's static metadata for an HDR10 or HLG picture, and for an HDR10+ one whose
   // title could not be converted; an HDR10 one's as Dolby Vision.
-  if ((m_dvPlainPQ || m_dvPlainHLG || m_dvStaticDV) && !pVideoPicture->doviMetadata.Data() &&
+  if ((m_dvPlainPQ || m_dvPlainHLG || m_dvStaticDV || m_dvEngineHDR10) &&
+      !pVideoPicture->doviMetadata.Data() &&
       (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10 ||
        pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS ||
        pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HLG))
     AttachPlainMetadata(pVideoPicture);
+  if (m_dvEngineSDR || m_dvEngineHDR10)
+    AttachEngineVideo(pVideoPicture);
 #endif
 
   if (pVideoPicture->iRepeatPicture)

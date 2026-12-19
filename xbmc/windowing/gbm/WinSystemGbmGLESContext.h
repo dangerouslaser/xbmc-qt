@@ -298,8 +298,9 @@ private:
   bool m_dvMenuModeset = false;
   bool m_dvMenuFailed = false;
   bool m_dvVideo = false;
-  // The video configured has no Dolby Vision (VideoPicture::doviPlain): the SDR output's.
-  bool m_dvPlainVideo = false;
+  // The video configured has no Dolby Vision (VideoPicture::doviPlain): the SDR output's, or
+  // the engine's HDR10 for PLAIN_HDR10.
+  unsigned char m_dvPlainVideo = 0;
   std::mutex m_scanoutDumpLock;
   std::string m_scanoutDump;
 

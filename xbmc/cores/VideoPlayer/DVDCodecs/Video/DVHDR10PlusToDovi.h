@@ -27,11 +27,16 @@ namespace DVHDR10PlusToDovi
 using Convert = decltype(&dvvk_hdr10plus_to_dovi);
 // A video with static metadata only (HDR10, HLG), for the SDR output: dvvk_hdr10_to_dovi.
 using ConvertStatic = decltype(&dvvk_hdr10_to_dovi);
+// An SDR video, for the engine's SDR output (DVBRIDGE::EngineSDROutput): dvvk_sdr_to_dovi.
+using ConvertSDR = decltype(&dvvk_sdr_to_dovi);
 
 struct Functions
 {
   Convert convert{nullptr};
   ConvertStatic convertStatic{nullptr};
+  ConvertSDR convertSDR{nullptr};
+  // dvvk_hdr10_flags: DVVK_HDR10_SOURCE, an HDR10 video's own signal (EngineHDR10Output).
+  uint32_t hdr10Flags{0};
 };
 
 //! The library's converters, each nullptr without it (no library, another ABI, or an engine
@@ -54,12 +59,17 @@ inline const Functions& Library()
       functions.convert = reinterpret_cast<Convert>(dlsym(handle, "dvvk_hdr10plus_to_dovi"));
       functions.convertStatic =
           reinterpret_cast<ConvertStatic>(dlsym(handle, "dvvk_hdr10_to_dovi"));
+      functions.convertSDR = reinterpret_cast<ConvertSDR>(dlsym(handle, "dvvk_sdr_to_dovi"));
+      if (auto flags = reinterpret_cast<uint32_t (*)()>(dlsym(handle, "dvvk_hdr10_flags")))
+        functions.hdr10Flags = flags();
     }
     if (!functions.convert && !functions.convertStatic)
       dlclose(handle);
-    CLog::Log(LOGINFO, "Vulkan engine {}: HDR10+ to Dolby Vision {}, HDR10 and HLG metadata {}",
+    CLog::Log(LOGINFO, "Vulkan engine {}: HDR10+ to Dolby Vision {}, HDR10 and HLG metadata {}, "
+              "SDR video metadata {}, HDR10 flags {:#x}",
               library, functions.convert ? "available" : "not available",
-              functions.convertStatic ? "available" : "not available");
+              functions.convertStatic ? "available" : "not available",
+              functions.convertSDR ? "available" : "not available", functions.hdr10Flags);
   });
   return functions;
 }
@@ -72,6 +82,11 @@ inline Convert Function()
 inline ConvertStatic StaticFunction()
 {
   return Library().convertStatic;
+}
+
+inline ConvertSDR SDRFunction()
+{
+  return Library().convertSDR;
 }
 
 inline bool Available()

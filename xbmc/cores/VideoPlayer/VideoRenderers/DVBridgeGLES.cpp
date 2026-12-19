@@ -172,7 +172,9 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
     const dv_source_input input{sizeof(dv_source_input),
         base.format == Format::NV12 ? DV_SOURCE_INPUT_NV12 : DV_SOURCE_INPUT_P010,
         base.format == Format::NV12 ? 8u : 10u,
-        base.hlg ? DV_SOURCE_TRANSFER_HLG : DV_SOURCE_TRANSFER_PQ};
+        base.hlg   ? DV_SOURCE_TRANSFER_HLG
+        : base.sdr ? DV_SOURCE_TRANSFER_SDR
+                   : DV_SOURCE_TRANSFER_PQ};
     const int result = m_source->Prepare(base.vaDisplay, base.vaSurface, base.vaOwner, enhancement,
                                          metadata.Data(), metadata.Size(), static_cast<int64_t>(base.pts),
                                          placement, input, overlay && overlay->texture ? overlay : nullptr,

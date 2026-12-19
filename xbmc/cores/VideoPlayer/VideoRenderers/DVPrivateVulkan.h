@@ -75,6 +75,10 @@ public:
    * base-layer playback, as for StartFailed(), but nothing counts against
    * the engine. Logged once. */
   static void TitleRefused(unsigned pictures);
+  /* An SDR or HDR10 video the engine shows as it is (DVBRIDGE::EngineVideo)
+   * meets what it does not take (reason): the title restarts through Kodi's
+   * renderer, as for TitleRefused(). Logged once. */
+  static void TitleDeclined(const char* reason);
   /* The window's view of playback, for StartFailed(): a video configured its
    * output, and no video is playing any more. */
   static void VideoConfigured();
@@ -164,6 +168,13 @@ private:
   // engine's mode was set for (DVVK_SDR_HLG).
   bool m_sourceHLG{false};
   bool m_outputHLG{false};
+  // ... of an SDR video as it is (DV_SOURCE_TRANSFER_SDR, DVVK_SDR_VIDEO), with its samples'
+  // bits (8: rounded, as the engine needs no dither for them).
+  bool m_sourceSDR{false};
+  bool m_outputSDR{false};
+  unsigned m_sourceBits{10};
+  // HDR10 of an HDR10 video as it is (DVBRIDGE::playbackHDR10Source, DVVK_HDR10_SOURCE).
+  bool m_outputHDR10Source{false};
   // ... and in BT.2020 (DVBRIDGE::playbackSDRBT2020, DVVK_SDR_BT2020).
   bool m_outputBT2020{false};
   // HDR10 Rendering Reference (DV_HDR10_TARGET=1, read when the engine starts): the HDR10

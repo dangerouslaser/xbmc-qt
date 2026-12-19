@@ -176,6 +176,16 @@ void CDVPrivateVulkan::TitleRefused(unsigned pictures)
   DVBRIDGE::RestartForOutput();
 }
 
+void CDVPrivateVulkan::TitleDeclined(const char* reason)
+{
+  int none = 0;
+  if (!titleWithout.compare_exchange_strong(none, 1))
+    return;
+  CLog::Log(LOGINFO, "Engine video: {}; this title plays through Kodi's renderer from here, "
+            "the next one tries the engine again", reason);
+  DVBRIDGE::RestartForOutput();
+}
+
 void CDVPrivateVulkan::VideoConfigured()
 {
   int restarting = 1;
@@ -364,6 +374,22 @@ dvvk_output_mode SdrMode(bool hlg, bool bt2020)
     mode.flags |= DVVK_SDR_BT2020;
   return mode;
 }
+
+// An SDR video shown as it is (DVVK_SDR_VIDEO): its codes are the display's, so of the
+// display only the range applies; 8-bit samples stay whole codes.
+dvvk_output_mode SdrVideoMode(unsigned bits)
+{
+  dvvk_output_mode mode{};
+  mode.mode = DVVK_OUTPUT_SDR;
+  mode.flags = DVVK_SDR_VIDEO;
+  auto* window = CServiceBroker::GetWinSystem();
+  if (EnvIs("DV_SDR_RANGE", "limited") ||
+      (!EnvIs("DV_SDR_RANGE", "full") && window && window->UseLimitedColor()))
+    mode.flags |= DVVK_SDR_LIMITED;
+  if (bits == 8 || EnvIs("DV_SDR_DITHER", "0"))
+    mode.flags |= DVVK_SDR_NO_DITHER;
+  return mode;
+}
 } // namespace
 
 namespace
@@ -500,10 +526,13 @@ void CDVPrivateVulkan::SelectOutputMode()
 {
   const uint32_t want = WantedOutputMode();
   const bool bt2020 = want == DVVK_OUTPUT_SDR && DVBRIDGE::playbackSDRBT2020.load();
+  const bool hdr10Source = want == DVVK_OUTPUT_HDR10 && DVBRIDGE::playbackHDR10Source.load();
   const DVBRIDGE::LLDVTarget lldv =
       want == DVVK_OUTPUT_LLDV ? DVBRIDGE::CurrentLLDVTarget() : DVBRIDGE::LLDVTarget{};
   if (want == m_outputMode &&
-      (want != DVVK_OUTPUT_SDR || (m_sourceHLG == m_outputHLG && bt2020 == m_outputBT2020)) &&
+      (want != DVVK_OUTPUT_SDR || (m_sourceHLG == m_outputHLG && m_sourceSDR == m_outputSDR &&
+                                   bt2020 == m_outputBT2020)) &&
+      (want != DVVK_OUTPUT_HDR10 || hdr10Source == m_outputHDR10Source) &&
       (want != DVVK_OUTPUT_LLDV || lldv == m_outputLLDV))
     return;
   // (refused: the title is restarting with another output)
@@ -523,7 +552,7 @@ void CDVPrivateVulkan::SelectOutputMode()
   dvvk_output_mode mode{};
   mode.mode = want;
   if (want == DVVK_OUTPUT_SDR)
-    mode = SdrMode(m_sourceHLG, bt2020);
+    mode = m_sourceSDR ? SdrVideoMode(m_sourceBits) : SdrMode(m_sourceHLG, bt2020);
   if (want == DVVK_OUTPUT_LLDV)
   {
     // The TV's own primaries before the mode: its black's limit depends on the VSVDB's version.
@@ -554,7 +583,9 @@ void CDVPrivateVulkan::SelectOutputMode()
   }
   // HDR10 Rendering Reference where asked for; where the engine refuses it, the Master Reference
   // conversion (still the HDR10 output) for the rest of this engine.
-  if (want == DVVK_OUTPUT_HDR10 && m_hdr10Target)
+  if (hdr10Source)
+    mode.flags = DVVK_HDR10_SOURCE;
+  else if (want == DVVK_OUTPUT_HDR10 && m_hdr10Target)
     mode = m_hdr10TargetMode;
   int result = m_setOutputMode(m_engine, &mode);
   if (result != 0 && (mode.flags & DVVK_HDR10_TARGET))
@@ -581,12 +612,18 @@ void CDVPrivateVulkan::SelectOutputMode()
   }
   m_outputMode = want;
   m_outputHLG = want == DVVK_OUTPUT_SDR && m_sourceHLG;
+  m_outputSDR = want == DVVK_OUTPUT_SDR && m_sourceSDR;
+  m_outputHDR10Source = hdr10Source;
   m_outputBT2020 = bt2020;
   m_outputLLDV = {};
   const bool target = (mode.flags & DVVK_HDR10_TARGET) != 0;
   CDVPlaybackInfo::SetTarget(target ? m_hdr10TargetName : std::string());
   CDVPlaybackInfo::outputTarget.store(target ? CDVPlaybackInfo::TARGET : 0u);
-  if (want == DVVK_OUTPUT_SDR)
+  if (m_outputSDR)
+    CLog::Log(LOGINFO, "Vulkan engine output: SDR of an SDR video as it is (BT.709, {} range, {})",
+              mode.flags & DVVK_SDR_LIMITED ? "limited" : "full",
+              mode.flags & DVVK_SDR_NO_DITHER ? "rounded" : "dithered");
+  else if (want == DVVK_OUTPUT_SDR)
     CLog::Log(LOGINFO, "Vulkan engine output: SDR{} ({}, {}, white {:.0f} cd/m2{}, {} range, {})",
               m_outputHLG ? " of an HLG video" : "", bt2020 ? "BT.2020" : "BT.709",
               mode.flags & DVVK_SDR_POWER
@@ -598,6 +635,9 @@ void CDVPrivateVulkan::SelectOutputMode()
                   : "",
               mode.flags & DVVK_SDR_LIMITED ? "limited" : "full",
               mode.flags & DVVK_SDR_NO_DITHER ? "rounded" : "dithered");
+  else if (hdr10Source)
+    CLog::Log(LOGINFO, "Vulkan engine output: HDR10 of an HDR10 video as it is, its own signal "
+              "(BT.2020 PQ, 12-bit 4:2:2 through the tunnel)");
   else if (target)
     CLog::Log(LOGINFO, "Vulkan engine output: HDR10, Rendering Reference (CroqueMr's CB1 Expert) "
               "to the display {} (BT.2020 PQ, 12-bit 4:2:2 through the tunnel)", m_hdr10TargetName);
@@ -1107,6 +1147,9 @@ bool CDVPrivateVulkan::Repeats(unsigned blSurface, unsigned elSurface, const voi
       m_outputMode == DVVK_OUTPUT_HDR10PLUS || WantedOutputMode() != m_outputMode ||
       m_last.outputMode != m_outputMode ||
       (input.transfer == DV_SOURCE_TRANSFER_HLG) != m_outputHLG ||
+      (input.transfer == DV_SOURCE_TRANSFER_SDR) != m_outputSDR ||
+      (m_outputMode == DVVK_OUTPUT_HDR10 &&
+       m_outputHDR10Source != DVBRIDGE::playbackHDR10Source.load()) ||
       (m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020 != DVBRIDGE::playbackSDRBT2020.load()))
     return false;
   const dvvk_frame frame = Frame(blSurface, elSurface, metadata, size, pts, geometry, input, refresh, nullptr);
@@ -1220,13 +1263,17 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
     m_cb1Refresh = frame.plan.refresh != 0;
   uint64_t ticket = 0;
   m_sourceHLG = input.transfer == DV_SOURCE_TRANSFER_HLG;
+  m_sourceSDR = input.transfer == DV_SOURCE_TRANSFER_SDR;
+  m_sourceBits = input.bit_depth;
   SelectOutputMode();
   SelectScaler(geometry);
   // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
   // picture of the other kind is never written, whatever kept the engine from changing.
   if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR) ||
       (m_outputMode == DVVK_OUTPUT_LLDV) != (WantedOutputMode() == DVVK_OUTPUT_LLDV) ||
-      m_sourceHLG != m_outputHLG ||
+      m_sourceHLG != m_outputHLG || m_sourceSDR != m_outputSDR ||
+      (m_outputMode == DVVK_OUTPUT_HDR10 &&
+       m_outputHDR10Source != DVBRIDGE::playbackHDR10Source.load()) ||
       (m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020 != DVBRIDGE::playbackSDRBT2020.load()))
     return -1;
   const int result = m_submit(m_engine, &frame, &ticket);
@@ -1373,6 +1420,8 @@ bool CDVPrivateVulkan::Close()
     // an engine made again starts in Dolby Vision
     m_outputMode = DVVK_OUTPUT_DV;
     m_outputHLG = false;
+    m_outputSDR = false;
+    m_outputHDR10Source = false;
     m_outputBT2020 = false;
     m_outputLLDV = {};
     DVBRIDGE::pictureSDRBT2020.store(false);

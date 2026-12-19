@@ -61,6 +61,10 @@ protected:
   bool RenderDVBridge(int idx) override;
   // False: the engine does not place this picture (a cropped source).
   bool DVGeometry(dvbridge_geometry& geometry) const;
+  // An SDR or HDR10 video the engine shows as it is (DVBRIDGE::EngineVideo): a video setting
+  // it does not apply gives the title back to Kodi's renderer.
+  void CheckEngineVideo() const;
+  bool m_dvEngineVideo{false};
 #endif
   void AfterRenderHook(int idx) override;
 

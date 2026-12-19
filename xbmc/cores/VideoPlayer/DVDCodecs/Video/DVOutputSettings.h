@@ -55,6 +55,9 @@ inline std::atomic<bool> pictureSDRBT2020{false};
 // it for the output it begins (OutputMode HDR10 where the connector has it)
 // and clears it at the end; the engine reads it for every frame.
 inline std::atomic<bool> playbackTunnelHDR10{false};
+// With it, an HDR10 video the engine shows as it is (DVBRIDGE::PLAIN_HDR10): the engine's
+// HDR10 with DVVK_HDR10_SOURCE, the video's own signal.
+inline std::atomic<bool> playbackHDR10Source{false};
 
 // Dolby Vision -> HDR10+ (OutputMode HDR10Plus): the tunnel's HDR10 output
 // (playbackTunnelHDR10 is set too) with the engine in DVVK_OUTPUT_HDR10PLUS and

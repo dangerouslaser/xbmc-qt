@@ -118,6 +118,13 @@ protected:
   CDVMetadataBuffer m_dvPlainStatic;   // dvvk_hdr10_to_dovi's metadata ...
   std::vector<uint8_t> m_dvPlainKey;   // ... and what it was made from
   void AttachPlainMetadata(VideoPicture* picture);
+  // DVBRIDGE::EngineVideo: an SDR video with dvvk_sdr_to_dovi's metadata (in m_dvPlainStatic),
+  // an HDR10 one with the static metadata above, shown by the engine as they are. Attached: a
+  // picture went to the engine, so one it cannot take restarts the title without it.
+  bool m_dvEngineSDR{false};
+  bool m_dvEngineHDR10{false};
+  bool m_dvEngineAttached{false};
+  void AttachEngineVideo(VideoPicture* picture);
 #endif
   void Dispose();
   CDVDVideoCodec::VCReturn HandleHwFatal();
