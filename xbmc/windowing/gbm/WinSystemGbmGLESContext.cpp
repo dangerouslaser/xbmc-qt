@@ -648,7 +648,15 @@ void CWinSystemGbmGLESContext::ResumeFromPresenter()
   if (m_presenter->TakeYielded())
     m_presenterRetry.Set(3s);
   if (m_presenterRefused.exchange(false))
-    RefuseGuiLayout();
+  {
+    if (m_presenterRefusedPage)
+    {
+      m_overlayPagesRefused = true;
+      m_overlayPage.reset();
+    }
+    else
+      RefuseGuiLayout();
+  }
 }
 
 void CWinSystemGbmGLESContext::PresentWithPresenter()
@@ -703,33 +711,72 @@ bool CWinSystemGbmGLESContext::PresenterRefresh()
     placed = m_presenterPlaced;
   }
   m_dvFrame = false;
+  // A page drawn outside the main loop is taken only for a picture it goes with, and once drawn:
+  // the picture does not wait for it.
+  CGuiPageMailbox::External page;
+  const auto decide = [&](bool shown, uint64_t sequence, uint64_t ns)
+  {
+    if (!page)
+      return;
+    if (page->decided)
+      page->decided(shown, static_cast<int64_t>(ns));
+    m_guiPages.Decided({0, shown, sequence});
+  };
   if (refreshed.picture && placed && drm->DVRetryReady())
   {
-    DVPrivateOverlay overlay = GuiOverlay(gui.slot, gui.empty, gui.writes);
+    std::vector<CGuiPageMailbox::External> late;
+    bool early = false;
+    if (auto taken = m_guiPages.Take(static_cast<int64_t>(vblank) + m_presenterPeriodNs,
+                                     m_presenterPeriodNs, late, early, true))
+      page = std::move(taken->external);
+    DropGuiPages(std::move(late));
+    if (page)
+    {
+      if (page->taken)
+        page->taken();
+      if (page->fenceFd >= 0)
+        close(std::exchange(page->fenceFd, -1));
+      refreshed.guiNew = true;
+    }
+    // The pages' overlay until the main loop draws a GUI after them.
+    const bool pages = page || (m_overlayPage && gui.writes <= m_overlayGuiWrites);
+    DVPrivateOverlay overlay =
+        !pages  ? GuiOverlay(gui.slot, gui.empty, gui.writes)
+        : page  ? PageOverlay(*page, ++m_overlayWrites)
+                : PageOverlay(*m_overlayPage, m_overlayWrites);
     m_dvFrame = m_dvBridge->PrepareHardware(frame.layer, frame.enhancement.get(), frame.metadata,
                                             geometry, &overlay,
                                             drm->DVScanoutStable() && !m_dvModesetDeferred);
     if (!m_dvFrame && m_dvBridge->TakeOverlayRefused())
     {
+      decide(false, 0, 0);
+      m_presenterRefusedPage = pages;
       m_presenterRefused = true;
       return false;
     }
+    if (m_dvFrame && (page || !pages))
+      m_overlayPage = page;
   }
   // A picture the engine does not prepare again and again (the engine needs the main thread
   // to start again, or this video is not its): the main loop presents.
   if (refreshed.picture && !m_dvFrame && ++m_presenterUnprepared > 3)
+  {
+    decide(false, 0, 0);
     return false;
+  }
   if (m_dvFrame)
     m_presenterUnprepared = 0;
   refreshed.prepareMs = ms(clock::now() - prepare);
 
   const auto commit = clock::now();
+  const bool shown = m_dvFrame;
   if (m_dvFrame)
   {
     refreshed.held = m_dvBridge->Held();
     if (!PresentDVFrame())
     {
       CLog::Log(LOGWARNING, "Presenter: the commit failed");
+      decide(false, 0, 0);
       return false;
     }
     refreshed.committed = !refreshed.held;
@@ -740,6 +787,7 @@ bool CWinSystemGbmGLESContext::PresenterRefresh()
 
   if (drm->VBlank(sequence, vblank))
     m_presenter->Shown(sequence, vblank, m_presenterPeriodNs);
+  decide(shown, sequence, vblank);
   m_presenter->Account(refreshed);
   return true;
 }
@@ -914,8 +962,20 @@ std::vector<uint64_t> CWinSystemGbmGLESContext::ScanoutModifiers(uint32_t format
 
 bool CWinSystemGbmGLESContext::OpenPages(uint32_t width, uint32_t height)
 {
-  if (!m_presenter || !m_presenter->Engaged() || !m_presenterGui || m_guiPagesFailed ||
-      width != static_cast<uint32_t>(m_nWidth) || height != static_cast<uint32_t>(m_nHeight))
+  if (!m_presenter || !m_presenter->Engaged())
+    return false;
+  if (!m_presenterGui)
+  {
+    // With video the pages are the engine's GUI overlay, while nothing else is drawn into it.
+    if (!m_nativeGuiCoverage || m_dvOverlays || m_overlayPagesRefused || m_guiHalf ||
+        width != static_cast<uint32_t>(m_nWidth) || height != static_cast<uint32_t>(m_nHeight))
+      return false;
+    m_overlayGuiWrites = m_guiWrites;
+    m_guiPages.OpenExternal();
+    return true;
+  }
+  if (m_guiPagesFailed || width != static_cast<uint32_t>(m_nWidth) ||
+      height != static_cast<uint32_t>(m_nHeight))
     return false;
   if (!m_guiPageFramebuffers)
     m_guiPageFramebuffers = std::make_unique<CGuiPageFramebuffers>(m_DRM->GetFileDescriptor());
@@ -925,7 +985,9 @@ bool CWinSystemGbmGLESContext::OpenPages(uint32_t width, uint32_t height)
 
 bool CWinSystemGbmGLESContext::PagesOpen()
 {
-  return m_guiPages.ExternalOpen();
+  // Subtitles and the debug overlay are drawn by the main loop.
+  return m_guiPages.ExternalOpen() &&
+         (m_presenterGui || (!m_dvOverlays && !m_overlayPagesRefused));
 }
 
 bool CWinSystemGbmGLESContext::PublishPage(Page page)
@@ -1390,6 +1452,9 @@ bool CWinSystemGbmGLESContext::BeginGuiComposite(bool guiWillRender)
     ResumeFromPresenter();
   m_guiSlotDrawn = false;
   UpdateDVMenu();
+  // The engine shows pages drawn outside the main loop: the main loop draws no GUI.
+  if (m_presenter && m_presenter->Engaged() && !m_presenterGui && m_guiPages.ExternalOpen())
+    guiWillRender = false;
 #endif
   if (!m_guiCompositing)
     return false;
@@ -2857,6 +2922,27 @@ DVPrivateOverlay CWinSystemGbmGLESContext::GuiOverlay(unsigned slot, bool empty,
   return gui;
 }
 
+DVPrivateOverlay CWinSystemGbmGLESContext::PageOverlay(const IGuiPageSink::Page& page,
+                                                       uint64_t writes) const
+{
+  // The GUI's colour; an empty page is no overlay.
+  DVPrivateOverlay gui = GuiOverlay(0, true, writes);
+  gui.flipY = 0;
+  if (!page.empty)
+  {
+    gui.dmabufFd = page.planes[0].fd;
+    gui.dmabufFormat = DRM_FORMAT_ABGR8888;
+    gui.dmabufPlanes = std::min(page.planeCount, DVPrivateOverlay::kMaxPlanes);
+    for (unsigned plane = 0; plane < gui.dmabufPlanes; ++plane)
+    {
+      gui.dmabufOffsets[plane] = page.planes[plane].offset;
+      gui.dmabufStrides[plane] = page.planes[plane].stride;
+    }
+    gui.dmabufModifier = page.modifier;
+  }
+  return gui;
+}
+
 bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
                                             const AVFrame* enhancement,
                                             const CDVMetadataBuffer& metadata,
@@ -2894,6 +2980,10 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
     if (revisionCache && std::strcmp(revisionCache, "1") == 0)
       gui.revision = m_guiRevision;
   }
+  // The pages' overlay until the main loop draws a GUI after them.
+  const bool pages = m_overlayPage && m_guiWrites == m_overlayGuiWrites;
+  if (m_nativeGuiCoverage && pages)
+    gui = PageOverlay(*m_overlayPage, m_overlayWrites);
   if (!m_nativeGuiCoverage && !overlayFree)
     return false;
   // The picture on screen may stay there for this refresh unless a mode or signal change
@@ -2902,11 +2992,19 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
   const bool mayHold = atomic && atomic->DVScanoutStable() && !m_dvModesetDeferred;
   m_dvFrame = m_dvBridge->PrepareHardware(layer, enhancement, metadata, geometry,
                                          m_nativeGuiCoverage ? &gui : nullptr, mayHold);
-  if (!m_dvFrame && m_dvBridge->TakeOverlayRefused() && m_guiBufferCount)
+  if (!m_dvFrame && m_dvBridge->TakeOverlayRefused() && (pages || m_guiBufferCount))
   {
-    RefuseGuiLayout();
+    if (pages)
+    {
+      m_overlayPagesRefused = true;
+      m_overlayPage.reset();
+    }
+    else
+      RefuseGuiLayout();
     return false;
   }
+  if (m_dvFrame && !pages)
+    m_overlayPage.reset();
   if (m_dvFrame)
     m_dvExitPending = false;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2916,6 +3014,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
 bool CWinSystemGbmGLESContext::EndDVBridge()
 {
   HoldPresenter("the native output ends");
+  m_overlayPage.reset();
   DVBRIDGE::playbackSDR.store(false);
   DVBRIDGE::playbackSDRBT2020.store(false);
   DVBRIDGE::playbackTunnelHDR10.store(false);

@@ -210,11 +210,13 @@ public:
    * \brief Presenter: the main loop's newest page, else the next page from outside for the
    * vertical blank at \p showNs. Queued pages it is late for go to \p late while the one after
    * them is due and drawn; with \p early set, the next page is for a later vertical blank.
+   * With \p drawnOnly, a page whose drawing is still under way is not taken yet.
    */
   std::optional<Page> Take(int64_t showNs,
                            int64_t periodNs,
                            std::vector<External>& late,
-                           bool& early);
+                           bool& early,
+                           bool drawnOnly = false);
   void Decided(const Fate& fate);
 
   void OpenExternal();

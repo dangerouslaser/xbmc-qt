@@ -48,7 +48,7 @@ public:
     int64_t targetNs{0};
     //! Transparent everywhere.
     bool empty{false};
-    //! Released once the page cannot be scanned out any more.
+    //! Released once nothing may read the page any more (the display or the video engine).
     std::shared_ptr<void> hold;
     //! The page is being shown: the next one can be published. Any thread.
     std::function<void()> taken;

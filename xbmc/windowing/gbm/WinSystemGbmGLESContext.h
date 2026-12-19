@@ -306,6 +306,8 @@ private:
 
   // The GUI as the engine is given it (its buffer, or none when empty).
   DVPrivateOverlay GuiOverlay(unsigned slot, bool empty, uint64_t writes) const;
+  // A page drawn outside the main loop as the engine's GUI overlay.
+  DVPrivateOverlay PageOverlay(const IGuiPageSink::Page& page, uint64_t writes) const;
   // PresentRender()'s commit of the engine's picture (or of the held one), on either thread.
   bool PresentDVFrame();
   // KODI_PRESENT_THREAD=1: the presenter runs while native video output is steady.
@@ -337,6 +339,13 @@ private:
   CGuiPageMailbox::External m_guiPageShown;
   unsigned m_guiPageShownFlips{0};
   std::atomic<bool> m_guiPagesFailed{false};
+  // With video, the page the engine was given last, held while it may read it; kept until the
+  // engine is given a GUI the main loop drew after the pages opened (m_guiWrites then).
+  CGuiPageMailbox::External m_overlayPage;
+  uint64_t m_overlayWrites{0};
+  std::atomic<uint64_t> m_overlayGuiWrites{0};
+  std::atomic<bool> m_overlayPagesRefused{false};
+  std::atomic<bool> m_presenterRefusedPage{false};
   void DropGuiPage(CGuiPageMailbox::External page);
   void DropGuiPages(std::vector<CGuiPageMailbox::External> pages);
   void ReleaseShownGuiPage();

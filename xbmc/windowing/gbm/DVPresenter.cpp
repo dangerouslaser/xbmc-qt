@@ -338,7 +338,8 @@ std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Withdraw()
 std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take(int64_t showNs,
                                                            int64_t periodNs,
                                                            std::vector<External>& late,
-                                                           bool& early)
+                                                           bool& early,
+                                                           bool drawnOnly)
 {
   early = false;
   std::optional<Page> page;
@@ -371,6 +372,8 @@ std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take(int64_t showNs,
         early = true;
         return page;
       }
+      if (drawnOnly && !drawn(m_external.front()))
+        return page;
       page = Page{nullptr, 0, std::move(m_external.front())};
       m_external.pop_front();
     }
