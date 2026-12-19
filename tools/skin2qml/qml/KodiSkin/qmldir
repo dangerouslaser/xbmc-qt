@@ -14,6 +14,7 @@ KLabel 1.0 KLabel.qml
 KLayout 1.0 KLayout.qml
 KMultiImage 1.0 KMultiImage.qml
 KProgress 1.0 KProgress.qml
+KRanges 1.0 KRanges.qml
 KRadioButton 1.0 KRadioButton.qml
 KScrollBar 1.0 KScrollBar.qml
 KSliderBar 1.0 KSliderBar.qml

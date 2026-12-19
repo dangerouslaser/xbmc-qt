@@ -38,7 +38,7 @@ KControl {
         spec: img.borderTexture
         controlDiffuse: img.colorDiffuse
         containerId: img.containerId
-        itemIndex: img.itemIndex
+        itemIndex: img.itemIndex; infoUpdate: img.infoUpdate
     }
     KTexture {
         id: main
@@ -47,8 +47,8 @@ KControl {
         spec: img.texture
         controlDiffuse: img.colorDiffuse
         containerId: img.containerId
-        itemIndex: img.itemIndex
-        overrideSource: img.hasState ? img.state.texture : ""
+        itemIndex: img.itemIndex; infoUpdate: img.infoUpdate
+        overrideSource: img.hasState && !img.sharedId ? img.state.texture : ""
         aspect: img.aspectMode
         alignX: img.alignXMode
         alignY: img.alignYMode

@@ -109,7 +109,8 @@ class Control:
 
 
 class Layout:
-    def __init__(self, focused, w, h, condition, load_conditions, controls):
+    def __init__(self, focused, w, h, condition, load_conditions, controls, info_update=0):
+        self.info_update = info_update
         self.focused = focused
         self.w = w
         self.h = h

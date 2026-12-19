@@ -1,5 +1,6 @@
 """IR -> QML text using the KodiSkin component library."""
 
+import collections
 import copy
 import json
 import math
@@ -11,7 +12,7 @@ COMPONENTS = {
     "label": "KLabel", "fadelabel": "KFadeLabel", "textbox": "KTextBox", "button": "KButton",
     "togglebutton": "KToggleButton", "radiobutton": "KRadioButton",
     "colorbutton": "KColorButton", "spincontrol": "KSpin", "spincontrolex": "KSpinEx",
-    "slider": "KSlider", "sliderex": "KSliderEx", "progress": "KProgress",
+    "slider": "KSlider", "sliderex": "KSliderEx", "progress": "KProgress", "ranges": "KRanges",
     "scrollbar": "KScrollBar", "edit": "KEdit", "rss": "KLabel", "list": "KContainer",
     "panel": "KContainer", "fixedlist": "KContainer", "wraplist": "KContainer",
     "unknown": "KControl",
@@ -67,11 +68,43 @@ def _obj(v):
     return value(v)
 
 
+def _shared_ids(items):
+    """For each control whose id another control in the window may carry: the load-time
+    condition under which one of the others is created too (guilib's GetControl then
+    answers for whichever of them is visible). Returns {python id of control: condition}."""
+    occurrences = collections.defaultdict(list)
+
+    def walk(items, chain):
+        for it in items:
+            if isinstance(it, Cond):
+                walk(it.items, chain + ("[%s]" % it.condition,))
+            else:
+                if it.id:
+                    occurrences[it.id].append((it, chain))
+                walk(it.children, chain)
+
+    walk(items, ())
+    shared = {}
+    for occ in occurrences.values():
+        for ctl, _ in occ:
+            others = [chain for other, chain in occ if other is not ctl]
+            if not others:
+                continue
+            if any(not chain for chain in others):
+                shared[id(ctl)] = ""
+            else:
+                shared[id(ctl)] = " | ".join(
+                    "[%s]" % " + ".join(chain) if len(chain) > 1 else chain[0]
+                    for chain in dict.fromkeys(others))
+    return shared
+
+
 class Emitter:
     def __init__(self, window_name):
         self.window_name = window_name
         self.lines = []
         self.next_id = 0
+        self.shared_ids = {}
 
     def w(self, depth, text):
         self.lines.append(INDENT * depth + text)
@@ -92,6 +125,7 @@ class Emitter:
         for k, v in win.props.items():
             self.w(1, "%s: %s" % (k, value(v)))
         self.templates = []
+        self.shared_ids = _shared_ids(win.controls)
         for item in win.controls:
             self.item(item, 2 - 1, None)
         if self.templates:
@@ -124,6 +158,8 @@ class Emitter:
     def _layout_binding(self, depth, layout):
         self.w(depth, "containerId: %d; itemIndex: %s.itemIndex; layoutFocus: %s.hasFocus"
                % (layout["container"], layout["id"], layout["id"]))
+        if layout["infoUpdate"]:
+            self.w(depth, "infoUpdate: %d" % layout["infoUpdate"])
 
     def control(self, c, depth, layout):
         if c.id in TEMPLATE_IDS and not layout and \
@@ -134,6 +170,11 @@ class Emitter:
         d = depth + 1
         if c.id:
             self.w(d, "controlId: %d" % c.id)
+            shared = None if layout else self.shared_ids.get(id(c))
+            if shared == "":
+                self.w(d, "sharedId: true")
+            elif shared:
+                self.w(d, "sharedIdCondition: %s" % qml_string(shared))
         geo = ["x: %s" % num(c.x), "y: %s" % num(c.y)]
         if not c.props.get("autoWidth"):
             geo.append("width: %s" % num(c.w))
@@ -164,7 +205,7 @@ class Emitter:
             self.w(depth + 1, "KLayout {")
             self.w(depth + 2, "id: %s" % lay_id)
             self.w(depth + 2, "width: %s; height: %s" % (num(lay.w), num(lay.h)))
-            info = {"container": c.id, "id": lay_id}
+            info = {"container": c.id, "id": lay_id, "infoUpdate": lay.info_update}
             for item in lay.controls:
                 self.item(item, depth + 2, info)
             self.w(depth + 1, "}")

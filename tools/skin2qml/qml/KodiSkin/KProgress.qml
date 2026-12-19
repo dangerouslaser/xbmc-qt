@@ -34,15 +34,15 @@ KControl {
     function texH(t) { return t.sourceHeight > 0 ? t.sourceHeight : bgH; }
     function offY(t) { return Math.abs(scaleY * 0.5 * (texH(t) - bgH)); }
 
-    InfoLabel { id: infoValue; text: pc.info; containerId: pc.containerId; itemIndex: pc.itemIndex }
-    InfoLabel { id: info2Value; text: pc.info2; containerId: pc.containerId; itemIndex: pc.itemIndex }
+    InfoLabel { id: infoValue; text: pc.info; containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate }
+    InfoLabel { id: info2Value; text: pc.info2; containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate }
 
     KTexture {
         id: bg
         width: pc.width; height: pc.height
         spec: pc.textureBg
         controlDiffuse: pc.colorDiffuse
-        containerId: pc.containerId; itemIndex: pc.itemIndex
+        containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate
     }
     KTexture {
         id: left
@@ -51,7 +51,7 @@ KControl {
         width: pc.scaleX * pc.leftW; height: pc.scaleY * pc.texH(left)
         spec: pc.textureLeft
         controlDiffuse: pc.colorDiffuse
-        containerId: pc.containerId; itemIndex: pc.itemIndex
+        containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate
     }
     Item {
         x: pc.midStart
@@ -65,7 +65,7 @@ KControl {
             height: parent.height
             spec: pc.textureMid
             controlDiffuse: pc.colorDiffuse
-            containerId: pc.containerId; itemIndex: pc.itemIndex
+            containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate
         }
     }
     KTexture {
@@ -76,12 +76,12 @@ KControl {
         width: pc.scaleX * pc.rightW; height: pc.scaleY * pc.texH(right)
         spec: pc.textureRight
         controlDiffuse: pc.colorDiffuse
-        containerId: pc.containerId; itemIndex: pc.itemIndex
+        containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate
     }
     KTexture {
         width: pc.width; height: pc.height
         spec: pc.textureOverlay
         controlDiffuse: pc.colorDiffuse
-        containerId: pc.containerId; itemIndex: pc.itemIndex
+        containerId: pc.containerId; itemIndex: pc.itemIndex; infoUpdate: pc.infoUpdate
     }
 }

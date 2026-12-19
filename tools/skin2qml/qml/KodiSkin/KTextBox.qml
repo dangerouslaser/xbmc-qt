@@ -21,7 +21,7 @@ KControl {
         text: box.label
         fallback: box.fallback
         containerId: box.containerId
-        itemIndex: box.itemIndex
+        itemIndex: box.itemIndex; infoUpdate: box.infoUpdate
     }
 
     KText {
@@ -34,6 +34,6 @@ KControl {
         textBox: true
         scrollY: box.hasState ? box.state.scroll : 0
         containerId: box.containerId
-        itemIndex: box.itemIndex
+        itemIndex: box.itemIndex; infoUpdate: box.infoUpdate
     }
 }

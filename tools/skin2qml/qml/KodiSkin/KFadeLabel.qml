@@ -1,8 +1,8 @@
 import QtQuick
 import Kodi
 
-// <control type="fadelabel">: shows the first of its labels that is not empty.
-// Cycling through the labels is not done.
+// <control type="fadelabel">: with an id, the label guilib is showing (it cycles
+// them); without, the first of its labels that is not empty. A new label fades in.
 KControl {
     id: fl
 
@@ -15,6 +15,8 @@ KControl {
 
     property var values: []
     readonly property string shownText: {
+        if (hasState)
+            return state.label;
         for (var i = 0; i < values.length; i++)
             if (values[i].value !== "")
                 return values[i].value;
@@ -24,6 +26,7 @@ KControl {
     Component { id: labelComponent; InfoLabel {} }
 
     KText {
+        id: text
         width: fl.width
         height: fl.height
         text: fl.shownText
@@ -31,8 +34,15 @@ KControl {
         scrolling: fl.scroll !== "never"
         colorState: fl.kodiEnabled ? "text" : "disabled"
         containerId: fl.containerId
-        itemIndex: fl.itemIndex
+        itemIndex: fl.itemIndex; infoUpdate: fl.infoUpdate
     }
+
+    // CGUIFadeLabelControl's fader played in reverse
+    NumberAnimation {
+        id: fadeIn
+        target: text; property: "opacity"; from: 0; to: 1; duration: 200
+    }
+    onShownTextChanged: fadeIn.restart()
 
     Component.onCompleted: {
         var list = [];

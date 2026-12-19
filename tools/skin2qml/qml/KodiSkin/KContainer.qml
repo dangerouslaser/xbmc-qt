@@ -15,6 +15,7 @@ KControl {
     property int startMovement: 0
     property int endMovement: 0
     property string alignY: "center"
+    property int cacheItems: 0
     property var layouts: []          // [{focused, w, h, cond, load, component}]
 
     property QtObject cs: null
@@ -23,7 +24,34 @@ KControl {
     property var pool: []             // [{comp, obj}]
     property bool ready: false
 
+    // Items sit in content coordinates and the content is translated by the
+    // scroll value, so a relayout is needed only when the first slot or the
+    // scroll direction (CGUIBaseContainer::GetCacheOffsets) changes.
+    readonly property real scrollValue: cs ? cs.scroll : 0
+    property real slotSize: 0
+    property int slot: 0
+    property int scrollDir: 0
+    property real lastScroll: 0
+
     clip: true
+
+    Item {
+        id: content
+        x: ct.horizontal ? -ct.scrollValue : 0
+        y: ct.horizontal ? 0 : -ct.scrollValue
+    }
+
+    onScrollValueChanged: {
+        var S = scrollValue;
+        var dir = slotSize > 0 && S % slotSize === 0 ? 0 : S > lastScroll ? 1 : S < lastScroll ? -1 : scrollDir;
+        lastScroll = S;
+        var sl = slotSize > 0 ? (kind === "panel" ? Math.trunc(S / slotSize) : Math.floor(S / slotSize)) : 0;
+        if (sl !== slot || dir !== scrollDir) {
+            slot = sl;
+            scrollDir = dir;
+            schedule();
+        }
+    }
 
     Component { id: containerStateComponent; ContainerState {} }
     Component { id: boolComponent; InfoBool {} }
@@ -37,7 +65,9 @@ KControl {
 
     function size(def, horiz) { return horiz ? def.w : def.h; }
 
-    // [{index, x, y, focused}] of the items on screen, focused item last
+    // [{index, x, y, focused}] in content coordinates of the items drawn,
+    // focused item last. While scrolling, the items for the whole slot are
+    // kept so the set does not change every frame.
     function entries() {
         if (!cs || !cs.exists || cs.itemCount <= 0)
             return [];
@@ -50,16 +80,22 @@ KControl {
         if (sizeL <= 0)
             return [];
         var S = cs.scroll;
+        slotSize = sizeL;
+        lastScroll = S;
+        var cacheBefore = scrollDir > 0 ? 0 : scrollDir < 0 ? cacheItems : Math.floor(cacheItems / 2);
+        var cacheAfter = scrollDir < 0 ? 0 : scrollDir > 0 ? cacheItems : Math.floor(cacheItems / 2);
         var pos = horizontal ? ox : oy;
-        var end = horizontal ? width : height;
+        var end = (horizontal ? width : height) + cacheAfter * sizeL;
         var out = [], focusedEntry = null;
         var current, focused, e;
         if (kind === "panel") {
             var rows = Math.trunc(S / sizeL);
+            slot = rows;
+            end += scrollDir === 0 ? S : (rows + 1) * sizeL;
             var across = size(L, !horizontal);
             var perRow = Math.max(1, Math.floor((horizontal ? height : width) / across));
-            pos += rows * sizeL - S;
-            current = rows * perRow;
+            pos += (rows - cacheBefore) * sizeL;
+            current = (rows - cacheBefore) * perRow;
             var col = 0;
             while (pos < end && current < n) {
                 if (current >= 0) {
@@ -79,10 +115,12 @@ KControl {
             }
         } else {
             var offset = Math.floor(S / sizeL);
-            pos += offset * sizeL - S;
+            slot = offset;
+            end += scrollDir === 0 ? S : (offset + 1) * sizeL;
+            pos += (offset - cacheBefore) * sizeL;
             if (cs.offset + cs.cursor < offset)
                 pos += sizeF - sizeL;
-            current = offset;
+            current = offset - cacheBefore;
             while (pos < end) {
                 var itemNo = kind === "wraplist" ? ((current % n) + n) % n : current;
                 if (itemNo >= n)
@@ -134,7 +172,7 @@ KControl {
                 }
             }
             if (assign[i] === null) {
-                var obj = comp.createObject(ct, { visible: false });
+                var obj = comp.createObject(content, { visible: false });
                 pool.push({ comp: comp, obj: obj });
                 used[pool.length - 1] = true;
                 assign[i] = pool.length - 1;
@@ -166,7 +204,6 @@ KControl {
             cs.itemCountChanged.connect(schedule);
             cs.offsetChanged.connect(schedule);
             cs.cursorChanged.connect(schedule);
-            cs.scrollChanged.connect(schedule);
             cs.focusedChanged.connect(schedule);
             cs.existsChanged.connect(schedule);
             cs.generationChanged.connect(schedule);

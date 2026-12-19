@@ -1,6 +1,7 @@
 """Resolved window XML -> IR (ir.Window / ir.Control / ir.Cond)."""
 
 import itertools
+import json
 
 from . import ir
 from .includes import COND_TAG
@@ -9,7 +10,7 @@ from .ir import (Control, Cond, Layout, View, Window, atof, atoi, color_spec, ge
                  get_info_texture, get_rect, get_string_label, get_texture, get_visible,
                  parse_animation, parse_position, rect4)
 
-MAX_VARIANT_CONDITIONS = 3
+MAX_VARIANT_CONDITIONS = 8
 
 # tags whose presence depends on an include condition and that are handled without
 # building variants of the control
@@ -129,17 +130,31 @@ class Builder:
             self._unsupported("more than %d include conditions on one control"
                               % MAX_VARIANT_CONDITIONS)
             variant_conds = variant_conds[:MAX_VARIANT_CONDITIONS]
-        out = []
-        for values in itertools.product((True, False), repeat=len(variant_conds)):
+        for c in variant_conds:
+            self._bool(c)
+        # one control per distinct result, created when its minimised condition holds
+        groups = {}
+        order = []
+        for n, values in enumerate(itertools.product((True, False), repeat=len(variant_conds))):
             chosen = dict(zip(variant_conds, values))
             ctl = self.control_variant(node, chosen, pw, ph, in_layout, container_id,
                                        in_grouplist)
+            key = _signature(ctl) if ctl is not None else None
+            if key not in groups:
+                groups[key] = (ctl, [])
+                order.append(key)
+            groups[key][1].append(n)
+        out = []
+        size = len(variant_conds)
+        for key in order:
+            ctl, minterms = groups[key]
             if ctl is None:
                 continue
-            terms = [("[%s]" % c) if v else ("![%s]" % c) for c, v in chosen.items()]
-            for c in variant_conds:
-                self._bool(c)
-            out.append(Cond(" + ".join(terms), [ctl]))
+            if len(groups) == 1:
+                return [ctl]
+            # itertools.product counts True as bit 0, so variable i is bit (size-1-i) inverted
+            terms = _minimise([(~m) & ((1 << size) - 1) for m in minterms], size)
+            out.append(Cond(_sum_of_products(terms, variant_conds), [ctl]))
         return out
 
     def control_variant(self, node, chosen, pw, ph, in_layout, container_id, in_grouplist):
@@ -206,7 +221,15 @@ class Builder:
         if handler is not None:
             handler(ctl, v, node, in_layout)
         if ctl.type in ir.GROUP_TYPES:
-            ctl.children = self.children(node, w, h, in_layout, container_id,
+            cw, ch = w, h
+            if ctl.type == "grouplist":
+                # CGUIWindow::LoadControl sizes the children by the list's GetWidth/GetHeight
+                # while it is still empty: CLAMP(0, m_minSize, size) along its orientation
+                if p.get("horizontal"):
+                    cw = min_w or 0.0
+                else:
+                    ch = min_h or 0.0
+            ctl.children = self.children(node, cw, ch, in_layout, container_id,
                                          ctl.type == "grouplist")
             if not ctl.id and not in_layout and _has_focus_anims(anims):
                 ids = _descendant_ids(ctl.children)
@@ -530,8 +553,7 @@ class Builder:
     def t_slider(self, ctl, v, node, in_layout):
         p = ctl.props
         self._slider_textures(v, p)
-        if (v.child_text("orientation") or "").lower() == "horizontal" or \
-                v.child_text("orientation") is None:
+        if (v.child_text("orientation") or "").lower() == "horizontal":
             p["horizontal"] = True
         info = v.child_text("info")
         if info:
@@ -567,9 +589,8 @@ class Builder:
 
     def t_ranges(self, ctl, v, node, in_layout):
         self.t_progress(ctl, v, node, in_layout)
-        ctl.type = "progress"
-        ctl.props.pop("info", None)
-        self._unsupported("ranges drawn as a progress background")
+        ctl.props.pop("reveal", None)
+        ctl.props.pop("info2", None)
 
     def t_scrollbar(self, ctl, v, node, in_layout):
         p = ctl.props
@@ -631,6 +652,9 @@ class Builder:
         ox, oy = v.child_text("offsetx"), v.child_text("offsety")
         if ox or oy:
             p["renderOffset"] = [atof(ox), atof(oy)]
+        cache = min(max(atoi(v.child_text("preloaditems")), 0), 2)
+        if cache:
+            p["cacheItems"] = cache
         if ctl.type in ("fixedlist", "wraplist"):
             p["focusPosition"] = atoi(v.child_text("focusposition"))
         if ctl.type == "fixedlist":
@@ -659,7 +683,8 @@ class Builder:
             if cond:
                 self._bool(cond)
             controls = self.children(c, lw, lh, True, ctl.id, False)
-            layouts.append(Layout(c.tag == "focusedlayout", lw, lh, cond, list(conds), controls))
+            layouts.append(Layout(c.tag == "focusedlayout", lw, lh, cond, list(conds), controls,
+                                  max(0, atoi(c.get("infoupdate")))))
         ctl.layouts = layouts
         if not ctl.id:
             self._unsupported("container without id (state unknown)")
@@ -688,3 +713,63 @@ def _descendant_ids(items):
         if i not in seen:
             seen.append(i)
     return seen
+
+
+def _signature(obj):
+    """A hashable value equal for IR trees that emit the same QML."""
+    if isinstance(obj, Cond):
+        return ("cond", obj.condition, tuple(_signature(i) for i in obj.items))
+    if isinstance(obj, Layout):
+        return ("layout", obj.focused, obj.w, obj.h, obj.condition, tuple(obj.load_conditions),
+                tuple(_signature(i) for i in obj.controls))
+    return ("control", obj.type, obj.id, obj.x, obj.y, obj.w, obj.h,
+            json.dumps(obj.props, sort_keys=True), tuple(_signature(i) for i in obj.children),
+            tuple(_signature(i) for i in obj.layouts))
+
+
+def _minimise(minterms, size):
+    """Quine-McCluskey prime implicants and a greedy cover -> [(value, mask)], mask bits
+    set where the variable matters. Bit (size-1-i) is variable i."""
+    full = (1 << size) - 1
+    current = {(m, full) for m in minterms}
+    primes = set()
+    while current:
+        merged = set()
+        used = set()
+        lst = sorted(current)
+        for i, (v1, m1) in enumerate(lst):
+            for v2, m2 in lst[i + 1:]:
+                if m1 != m2:
+                    continue
+                diff = (v1 ^ v2) & m1
+                if diff and not diff & (diff - 1):
+                    merged.add((v1 & ~diff, m1 & ~diff))
+                    used.add((v1, m1))
+                    used.add((v2, m2))
+        primes |= current - used
+        current = merged
+    remaining = set(minterms)
+    cover = []
+    while remaining:
+        best = max(sorted(primes), key=lambda p: sum(1 for m in remaining
+                                                    if m & p[1] == p[0] & p[1]))
+        cover.append(best)
+        remaining = {m for m in remaining if m & best[1] != best[0] & best[1]}
+    return cover
+
+
+def _sum_of_products(terms, names):
+    size = len(names)
+    products = []
+    for value, mask in terms:
+        factors = []
+        for i, name in enumerate(names):
+            bit = 1 << (size - 1 - i)
+            if mask & bit:
+                factors.append(("[%s]" % name) if value & bit else ("![%s]" % name))
+        if not factors:
+            return ""
+        products.append(" + ".join(factors))
+    if len(products) == 1:
+        return products[0]
+    return " | ".join(("[%s]" % p) if " + " in p else p for p in products)

@@ -4,7 +4,7 @@ import os
 import re
 import struct
 
-from . import xmltree
+from . import ftmetrics, xmltree
 from .includes import Includes
 
 
@@ -243,6 +243,12 @@ class Skin:
                 src = self.font_file("arial.ttf")
             if src is not None:
                 entry.update(ttf_metrics(src))
+                spacing = ftmetrics.letter_spacing(src, entry["size"], entry["style"],
+                                                   entry["aspect"] or 1.0)
+                entry["letterSpacing"] = round(spacing, 3) if spacing is not None else 0.0
+                adv = ftmetrics.advances(src, entry["size"], entry["style"], entry["aspect"] or 1.0)
+                if adv:
+                    entry["advances"] = {ch: k for ch, (k, _) in adv.items()}
             self.fonts.setdefault(name, entry)
 
     def variables(self):

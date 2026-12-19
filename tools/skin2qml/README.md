@@ -12,12 +12,15 @@ python3 tools/skin2qml/skin2qml.py --skin addons/skin.estuary --kodi-root . \
     --out ~/Projects/xbmc-qt-dev/out/skin.estuary [--window Home.xml ...]
 ```
 
-Python 3, standard library only. Output:
+Python 3. When present, the system FreeType (through ctypes) gives GUIFontTTF's
+glyph advances and fontTools writes the styled fonts. Output:
 
 * `<Window>.qml` per window XML, its root a `KWindow`
   (`open`, `skinWidth`, `skinHeight`)
 * `KodiSkin/`, a copy of `qml/KodiSkin` (the component library)
-* `fonts/`, the skin's font files
+* `fonts/`, the skin's font files, plus copies with the `bold` and
+  `lighten` styles drawn into the outlines as GUIFontTTF draws them
+  (needs FreeType and fontTools; without them Qt's bold is used)
 * `skin.json`: resolution, media path, colours, strings, variables, fonts
 * `report.json`, per window: control counts, unsupported items, every
   condition and every label the window uses. `--window` merges into an
@@ -88,10 +91,8 @@ placeholder and are listed in the report.
 ## Not converted
 
 * `fadediffuse`, the `diffuse=` texture mask, `imagefilter`
-* multiimage folders and slideshows
+* multiimage folders and slideshows without an id
 * `rss` contents, `epggrid`
-* label scrolling motion, button pulse
-* textbox autoscroll, fadelabel cycling
-* the `lighten` font style
-* wraplist items drawn beyond the edges
+* button pulse
+* textbox autoscroll and fadelabel cycling without an id
 * unfocus animations of list items

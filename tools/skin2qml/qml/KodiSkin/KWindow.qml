@@ -54,12 +54,17 @@ Item {
 
         Item {
             id: contentItem
-            x: win.originIndex >= 0 ? win.origins[win.originIndex].x : win.posX
-            y: win.originIndex >= 0 ? win.origins[win.originIndex].y : win.posY
+            x: windowState.exists ? windowState.x
+               : win.originIndex >= 0 ? win.origins[win.originIndex].x : win.posX
+            y: windowState.exists ? windowState.y
+               : win.originIndex >= 0 ? win.origins[win.originIndex].y : win.posY
             width: win.skinWidth
             height: win.skinHeight
         }
     }
+
+    // guilib's position: origins and run-time placement (context menu, CenterWindow)
+    WindowState { id: windowState }
 
     Component { id: boolComponent; InfoBool {} }
 

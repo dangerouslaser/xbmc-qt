@@ -37,6 +37,7 @@ KButton {
         y: rb.radioRect[1] ? rb.radioRect[1] : (rb.height - height) / 2
         width: rb.radioW
         height: rb.radioH
+        aspect: Texture.Keep
         spec: !rb.kodiEnabled ? (rb.selected ? rb.radioOnDisabled : rb.radioOffDisabled)
               : rb.selected ? (rb.focused ? rb.radioOnFocus : rb.radioOnNoFocus)
               : (rb.focused ? rb.radioOffFocus : rb.radioOffNoFocus)

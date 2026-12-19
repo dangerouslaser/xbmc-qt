@@ -35,26 +35,34 @@ KControl {
         list.push(item);
     }
 
+    // CGUIControlGroupList::GetWidth/GetHeight: the used size along the list
+    function clampSize(v, low, high) { return v > high ? high : (v < low ? low : v); }
+    kodiWidth: horizontal ? clampSize(totalSize, minWidth, width) : width
+    kodiHeight: horizontal ? height : clampSize(totalSize, minHeight, height)
+    width: autoWidth ? maxWidth : 0
+    height: autoHeight ? maxHeight : 0
+
+    function sizeOf(c) { return horizontal ? c.kodiX + c.kodiWidth : c.kodiY + c.kodiHeight; }
+
+    // CGUIControlGroupList::Process: CalculateItemGap, GetTotalSize, GetAlignOffset
     function relayout() {
         if (!ready)
             return;
-        var total = 0;
-        var n = 0;
-        for (var i = 0; i < members.length; i++) {
-            var c = members[i];
-            if (!c.drawn)
-                continue;
-            total += (horizontal ? c.kodiX + c.width : c.kodiY + c.height) + itemGap;
-            n++;
-        }
-        if (n)
-            total -= itemGap;
-        totalSize = total;
-        if (autoWidth && horizontal)
-            width = Math.max(minWidth, maxWidth > 0 ? Math.min(total, maxWidth) : total);
-        if (autoHeight && !horizontal)
-            height = Math.max(minHeight, maxHeight > 0 ? Math.min(total, maxHeight) : total);
         var size = horizontal ? width : height;
+        var n = 0, sum = 0;
+        for (var i = 0; i < members.length; i++) {
+            if (members[i].drawn) {
+                sum += sizeOf(members[i]);
+                n++;
+            }
+        }
+        var gap = itemGap;
+        if (align === "justify" && n > 0)
+            gap = (size - sum) / n;
+        var total = sum + n * gap;
+        if (total > 0)
+            total -= gap;
+        totalSize = total;
         var pos = 0;
         if (total < size) {
             if (align === "right")
@@ -72,7 +80,7 @@ KControl {
                 m.y = m.kodiY + pos - scrollOffset;
             }
             if (m.drawn)
-                pos += (horizontal ? m.kodiX + m.width : m.kodiY + m.height) + itemGap;
+                pos += sizeOf(m) + gap;
         }
     }
 
@@ -90,8 +98,8 @@ KControl {
         c.kodiY = useControlCoords ? c.y : 0;
         c.inGroupList = true;
         c.drawnChanged.connect(schedule);
-        c.widthChanged.connect(schedule);
-        c.heightChanged.connect(schedule);
+        c.kodiWidthChanged.connect(schedule);
+        c.kodiHeightChanged.connect(schedule);
     }
 
     function init() {

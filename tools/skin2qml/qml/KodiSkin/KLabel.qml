@@ -15,14 +15,16 @@ KControl {
     property bool listLabel: false
 
     readonly property string shownText: hasState && state.label !== "" ? state.label : value.value
-    readonly property real layoutWidth: autoWidth ? maxWidth : width
+    // CGUILabelControl::GetMaxWidth and GetWidth
+    readonly property real mWidth: autoWidth ? maxWidth : width
+    readonly property real layoutWidth: mWidth ? mWidth : text.textWidth
 
     InfoLabel {
         id: value
         text: lbl.label
         fallback: lbl.fallback
         containerId: lbl.containerId
-        itemIndex: lbl.itemIndex
+        itemIndex: lbl.itemIndex; infoUpdate: lbl.infoUpdate
     }
     InfoBool {
         id: selectedBool
@@ -31,7 +33,8 @@ KControl {
         itemIndex: lbl.itemIndex
     }
 
-    width: autoWidth ? Math.max(minWidth, Math.min(text.textWidth, layoutWidth)) : 0
+    width: !autoWidth ? 0 : text.textWidth > layoutWidth ? layoutWidth
+                          : Math.max(text.textWidth, minWidth)
 
     KText {
         id: text
@@ -44,6 +47,6 @@ KControl {
                                   : (lbl.kodiEnabled ? "text" : "disabled")
         scrolling: lbl.scroll === "always" || (lbl.listLabel && lbl.scroll === "" && lbl.focused)
         containerId: lbl.containerId
-        itemIndex: lbl.itemIndex
+        itemIndex: lbl.itemIndex; infoUpdate: lbl.infoUpdate
     }
 }
