@@ -259,6 +259,23 @@ enum class Navigation
   Up, //!< to a parent of the last directory
 };
 
+//! Where a window went from directory \p from to \p to, both without options.
+inline Navigation NavigationOf(const std::string& from, const std::string& to)
+{
+  // a movie set is a folder of the movie lists it is grouped into
+  const std::string movies = "videodb://movies/";
+  const std::string sets = movies + "sets/";
+  const auto isSet = [&sets](const std::string& path)
+  { return path.starts_with(sets) && path.size() > sets.size(); };
+  if (from.empty())
+    return Navigation::Jump;
+  if (to.starts_with(from) || (isSet(to) && from.starts_with(movies) && !isSet(from)))
+    return Navigation::Down;
+  if (from.starts_with(to) || (isSet(from) && to.starts_with(movies) && !isSet(to)))
+    return Navigation::Up;
+  return Navigation::Jump;
+}
+
 //! The first row of the rows whose sort label starts with a letter, as Kodi's letter jumps go.
 struct LetterInfo
 {

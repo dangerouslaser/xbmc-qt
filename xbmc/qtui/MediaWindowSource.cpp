@@ -131,17 +131,6 @@ std::string Directory(const std::string& path)
   return directory;
 }
 
-Navigation NavigationOf(const std::string& from, const std::string& to)
-{
-  if (from.empty())
-    return Navigation::Jump;
-  if (StringUtils::StartsWith(to, from))
-    return Navigation::Down;
-  if (StringUtils::StartsWith(from, to))
-    return Navigation::Up;
-  return Navigation::Jump;
-}
-
 //! As CGUIBaseContainer::UpdateScrollByLetter() makes its letter offsets.
 void ReadLetters(SView& entry)
 {

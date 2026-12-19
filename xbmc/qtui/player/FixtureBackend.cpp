@@ -1158,10 +1158,7 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
         list.path = std::exchange(list.pending, {});
         if (list.path != from)
         {
-          state.navigation = from.empty()                     ? Navigation::Jump
-                             : list.path.starts_with(from) ? Navigation::Down
-                             : from.starts_with(list.path) ? Navigation::Up
-                                                           : Navigation::Jump;
+          state.navigation = NavigationOf(from, list.path);
           ++state.navigationSequence;
         }
         Arrange(list);
