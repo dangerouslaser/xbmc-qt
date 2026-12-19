@@ -237,7 +237,7 @@ FocusScope {
         const show = media.properties.showtitle || it.tvShowTitle
         return {
             key: it.key, kind: showcase ? "poster" : "category", mediaType: it.mediaType,
-            label: it.label, label2: it.label2,
+            label: Style.plainLabel(it.label), label2: it.label2,
             // a season under its show's name and logo
             title: season && show ? show : it.title,
             tvShowTitle: it.tvShowTitle, season: it.season, episode: it.episode,
@@ -256,8 +256,7 @@ FocusScope {
             return [it.season > 1 ? it.season + " seasons" : "", it.episode > 0 ? it.episode + " episodes" : ""]
                    .filter(part => part).join("  ·  ")
         if (it.mediaType === "season")
-            return it.season >= 0 && it.totalEpisodes > 0 ? it.label + "  ·  " + it.totalEpisodes + " episodes"
-                                                          : it.label
+            return Style.plainLabel(it.label) + (it.totalEpisodes > 0 ? "  ·  " + it.totalEpisodes + " episodes" : "")
         return ""
     }
 
@@ -328,7 +327,7 @@ FocusScope {
         y: 22
         opacity: nav.reveal
         visible: !nav.stale
-        text: media.label + (media.count > 0 ? "  ·  " + media.count : "")
+        text: Style.plainLabel(media.label) + (media.count > 0 ? "  ·  " + media.count : "")
         font.family: Style.font
         font.pixelSize: 26
         color: "#d8f0f0f0"
@@ -458,7 +457,7 @@ FocusScope {
         state.next = next ? next.index : -1
         state.nextRow = next ? media.get(next.index) : null
         // a show of one season opens on its episodes, under the show's name
-        state.label = state.season > 0 && media.label === state.show ? "Season " + state.season : media.label
+        state.label = state.season > 0 && media.label === state.show ? "Season " + state.season : Style.plainLabel(media.label)
         episodeState = state
     }
     onEpisodesChanged: Qt.callLater(countEpisodes)

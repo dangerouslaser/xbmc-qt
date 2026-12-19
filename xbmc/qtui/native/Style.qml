@@ -49,6 +49,11 @@ QtObject {
     readonly property int move: 320
     readonly property int slow: 520
 
+    // Kodi's label without the mark it gives an "all" item ("* All seasons").
+    function plainLabel(label) {
+        return label.replace(/^\* +/, "")
+    }
+
     // The skin's icon for a kind of item, for when it has no art of its own.
     function typeIcon(mediaType, art) {
         switch (mediaType) {

@@ -165,7 +165,7 @@ FocusScope {
             x: 48
             y: 104
             width: blade.panelWidth - 96
-            text: blade.media.label
+            text: Style.plainLabel(blade.media.label)
             elide: Text.ElideRight
             font.family: Style.font
             font.pixelSize: 24
