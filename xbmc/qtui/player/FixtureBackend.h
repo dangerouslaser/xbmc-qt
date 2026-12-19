@@ -82,14 +82,19 @@ private:
     std::vector<ListItem> items;
     std::vector<std::unordered_map<std::string, std::string>> labels; //!< per item, lower-case
     double delay{0}; //!< ms from opening until the items are there
+    double emptyAt{0}; //!< ms from ready until the list empties for emptyFor ms
+    double emptyFor{0};
   };
   struct OpenedList
   {
     std::string path;
     int limit{0};
     double readyAt{0};
+    double emptyFrom{0};
+    double emptyUntil{0};
     bool open{false};
   };
+  bool IsEmptied(const OpenedList& opened) const;
   struct VariableValue
   {
     std::string condition;

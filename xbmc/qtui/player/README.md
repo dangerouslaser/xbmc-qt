@@ -175,6 +175,9 @@ Native windows' `DirectoryModel`s read `lists`, by path:
 
 * A list is loading for `delay` ms of simulated time after it is opened,
   then ready. A path not listed is ready and empty.
+* With `emptyFor`, the list has no items from `emptyAt` ms after it is
+  ready for `emptyFor` ms, then has them again; each change is a new
+  generation.
 * `title` defaults to `label`, `path` to the list's path and the row.
 * `info(row, label)` looks in the item's `labels`, then answers
   `ListItem.Label`, `Label2`, `Title`, `TVShowTitle`, `Plot`, `Path`,

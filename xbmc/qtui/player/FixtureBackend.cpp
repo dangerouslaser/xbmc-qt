@@ -320,6 +320,8 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     const QJsonObject o = it.value().toObject();
     FixtureList& list = m_lists[it.key().toStdString()];
     list.delay = o.value("delay").toDouble();
+    list.emptyAt = o.value("emptyAt").toDouble();
+    list.emptyFor = o.value("emptyFor").toDouble();
     const QJsonArray items = o.value("items").toArray();
     for (qsizetype i = 0; i < items.size(); ++i)
     {
@@ -663,8 +665,14 @@ int CFixtureBackend::OpenList(int, const ListSpec& spec)
 {
   const int handle = static_cast<int>(m_opened.size());
   auto it = m_lists.find(spec.path);
-  m_opened.push_back(
-      {spec.path, spec.limit, m_clock + (it != m_lists.end() ? it->second.delay : 0), true});
+  OpenedList opened{spec.path, spec.limit, m_clock, 0, 0, true};
+  if (it != m_lists.end())
+  {
+    opened.readyAt += it->second.delay;
+    opened.emptyFrom = opened.readyAt + it->second.emptyAt;
+    opened.emptyUntil = opened.emptyFrom + it->second.emptyFor;
+  }
+  m_opened.push_back(opened);
   return handle;
 }
 
@@ -678,8 +686,17 @@ ListState CFixtureBackend::GetListState(int handle)
 {
   if (handle < 0 || handle >= static_cast<int>(m_opened.size()) || !m_opened[handle].open)
     return {};
-  const bool ready = m_clock >= m_opened[handle].readyAt;
-  return {ready ? 1u : 0u, !ready};
+  const OpenedList& opened = m_opened[handle];
+  if (m_clock < opened.readyAt)
+    return {0, true};
+  if (opened.emptyUntil <= opened.emptyFrom || m_clock < opened.emptyFrom)
+    return {1, false};
+  return {m_clock < opened.emptyUntil ? 2u : 3u, false};
+}
+
+bool CFixtureBackend::IsEmptied(const OpenedList& opened) const
+{
+  return m_clock >= opened.emptyFrom && m_clock < opened.emptyUntil;
 }
 
 std::vector<ListItem> CFixtureBackend::GetListItems(int handle)
@@ -688,7 +705,7 @@ std::vector<ListItem> CFixtureBackend::GetListItems(int handle)
     return {};
   const OpenedList& opened = m_opened[handle];
   auto it = m_lists.find(opened.path);
-  if (it == m_lists.end())
+  if (it == m_lists.end() || IsEmptied(opened))
     return {};
   std::vector<ListItem> items = it->second.items;
   if (opened.limit > 0 && static_cast<int>(items.size()) > opened.limit)
