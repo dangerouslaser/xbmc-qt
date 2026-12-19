@@ -46,6 +46,7 @@ FocusScope {
         const item = items.get(index)
         item.key = spec.path + "#" + index + "#" + item.path
         item.kind = spec.kind
+        item.plot = items.info(index, "ListItem.Plot")
         if (item.mediaType === "movie" || item.mediaType === "tvshow")
             item.genre = items.info(index, "ListItem.Genre")
         if (spec.kind === "channel") {

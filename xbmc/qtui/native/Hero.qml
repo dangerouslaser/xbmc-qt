@@ -215,8 +215,8 @@ Item {
                     width: parent.width - x
                     height: parent.height
                     visible: !page.hasLogo || logo.status === Image.Error
-                    text: page.item ? (page.item.kind === "episode" && page.item.episode >= 0 && page.item.showTitle
-                                       ? page.item.showTitle : page.item.title || page.item.label) : ""
+                    text: page.item ? (page.item.kind === "episode" && page.item.episode >= 0 && page.item.tvShowTitle
+                                       ? page.item.tvShowTitle : page.item.title || page.item.label) : ""
                     font.family: Style.boldFont
                     font.bold: true
                     font.pixelSize: text.length > 30 ? 50 : text.length > 18 ? 58 : 66
@@ -244,7 +244,7 @@ Item {
                         return [it.now, "", "", "", ""]
                     const lead = it.kind === "episode" && it.episode >= 0
                                  ? "S" + it.season + " E" + it.episode + "  " + it.title
-                                 : it.kind === "episode" ? it.showTitle : ""
+                                 : it.kind === "episode" ? it.tvShowTitle : ""
                     const minutes = page.minutes
                     const parts = [lead, it.year > 0 ? String(it.year) : "",
                                    it.rating > 0 ? it.rating.toFixed(1) : "",

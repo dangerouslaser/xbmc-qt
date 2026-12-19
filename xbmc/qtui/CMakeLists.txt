@@ -4,9 +4,11 @@ if(ENABLE_QTUI)
   endif()
 
   set(SOURCES GuilibBackend.cpp
+              ItemFields.cpp
               QtUi.cpp
               StateTracker.cpp)
   set(HEADERS GuilibBackend.h
+              ItemFields.h
               QtUi.h
               StateHooks.h
               StateTracker.h)

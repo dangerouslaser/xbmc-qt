@@ -12,6 +12,7 @@
 #include "FileItemList.h"
 #include "URL.h"
 #include "application/Application.h"
+#include "qtui/StateHooks.h"
 #include "threads/Thread.h"
 #include "utils/log.h"
 
@@ -176,6 +177,8 @@ CBackgroundInfoLoader::ItemState CBackgroundInfoLoader::ProcessItem(Stage stage,
     const bool loaded{stage == Stage::CACHED ? LoadItemCached(item) : LoadItemLookup(item)};
     if (loaded && m_pObserver)
       m_pObserver->OnItemLoaded(item);
+    if (loaded)
+      QTUI_STATE_CHANGED(ITEMS);
   }
   catch (...)
   {

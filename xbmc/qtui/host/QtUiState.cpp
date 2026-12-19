@@ -9,6 +9,7 @@
 #include "QtUiState.h"
 
 #include "QtUiContext.h"
+#include "QtUiItem.h"
 #include "QtUiModel.h"
 #include "QtUiNative.h"
 
@@ -330,35 +331,14 @@ void CKodiVolume::Notify()
 
 // Kodi.player.item
 
-QVariantMap CKodiPlayingItem::art() const
+CKodiPlayingItem::CKodiPlayingItem(CStateHub& hub, QObject* parent)
+  : CStateObject(hub, parent), m_item(Owned(new CMediaItem(this)))
 {
-  QVariantMap art;
-  for (const auto& [type, url] : m_state.art)
-    art.insert(Q(type), Q(url));
-  return art;
-}
-
-void CKodiPlayingItem::Apply(const PlayingItem& state)
-{
-  m_state = state;
 }
 
 void CKodiPlayingItem::Notify()
 {
-  if (m_old == m_state)
-    return;
-  const PlayingItem old = std::exchange(m_old, m_state);
-  QTUI_NOTIFY(title, titleChanged);
-  QTUI_NOTIFY(label, labelChanged);
-  QTUI_NOTIFY(mediaType, mediaTypeChanged);
-  QTUI_NOTIFY(path, pathChanged);
-  QTUI_NOTIFY(tvShowTitle, tvShowTitleChanged);
-  QTUI_NOTIFY(artist, artistChanged);
-  QTUI_NOTIFY(album, albumChanged);
-  QTUI_NOTIFY(season, seasonChanged);
-  QTUI_NOTIFY(episode, episodeChanged);
-  QTUI_NOTIFY(year, yearChanged);
-  QTUI_NOTIFY(art, artChanged);
+  m_item->Set(m_state);
 }
 
 // Kodi.player
@@ -366,6 +346,11 @@ void CKodiPlayingItem::Notify()
 CKodiPlayer::CKodiPlayer(CStateHub& hub, QObject* parent)
   : CStateObject(hub, parent), m_item(Owned(new CKodiPlayingItem(hub, this)))
 {
+}
+
+QObject* CKodiPlayer::item() const
+{
+  return m_item->Item();
 }
 
 qreal CKodiPlayer::progress() const
@@ -727,8 +712,24 @@ void CStateHub::Apply(const StateBatch& batch)
     if (it != m_lists.end() && it->second)
       it->second->ApplyState(state);
   }
+  for (const RowUpdate& update : batch.rows)
+  {
+    auto it = m_lists.find(update.handle);
+    if (it != m_lists.end() && it->second)
+      it->second->ApplyRow(update);
+  }
+  for (const auto& [request, details] : batch.details)
+  {
+    const auto it = m_detailRequests.find(request);
+    if (it == m_detailRequests.end())
+      continue;
+    const QPointer<CMediaItem> item = it->second;
+    m_detailRequests.erase(it);
+    if (item)
+      item->ApplyDetails(details);
+  }
 
-  if (changed & ~(STATE_PLAYBACK_CLOCK | STATE_CLOCK_SECONDS | STATE_LISTS))
+  if (changed & ~(STATE_PLAYBACK_CLOCK | STATE_CLOCK_SECONDS | STATE_LISTS | STATE_ITEMS))
     ++m_revision;
 }
 
@@ -806,7 +807,7 @@ CAddonEntry* CStateHub::AddonEntry(const QString& addonId)
   return entry;
 }
 
-void CStateHub::AddList(int handle, CDirectoryModel* model)
+void CStateHub::AddList(int handle, CItemListModel* model)
 {
   m_lists[handle] = model;
 }
@@ -814,6 +815,20 @@ void CStateHub::AddList(int handle, CDirectoryModel* model)
 void CStateHub::RemoveList(int handle)
 {
   m_lists.erase(handle);
+}
+
+bool CStateHub::RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId)
+{
+  const int request = m_backend ? m_backend->RequestItemDetails(mediaType, dbId) : 0;
+  if (request == 0)
+    return false;
+  m_detailRequests[request] = item;
+  return true;
+}
+
+void CStateHub::CancelDetails(CMediaItem* item)
+{
+  std::erase_if(m_detailRequests, [item](const auto& request) { return request.second == item; });
 }
 
 void CStateHub::Execute(const std::string& builtin)

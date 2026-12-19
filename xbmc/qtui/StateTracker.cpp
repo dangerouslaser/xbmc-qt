@@ -8,6 +8,8 @@
 
 #include "StateTracker.h"
 
+#include "ItemFields.h"
+
 #include "FileItem.h"
 #include "GUIInfoManager.h"
 #include "GUIUserMessages.h"
@@ -63,9 +65,6 @@ constexpr unsigned int WEATHER_SETTLE_INTERVAL = 1000;
 constexpr unsigned int PLAYER_INTERVAL = 1000;
 // a playback sample is sent again when the host's extrapolation is off by more
 constexpr int64_t PLAYBACK_TOLERANCE = 250;
-
-const char* const ART_TYPES[] = {"thumb",     "poster",       "fanart",       "landscape",
-                                 "clearlogo", "tvshow.poster", "tvshow.fanart"};
 
 bool Due(unsigned int now, unsigned int due)
 {
@@ -125,25 +124,6 @@ SettingKind KindOf(const CSetting& setting)
     default:
       return SettingKind::None;
   }
-}
-
-std::string MediaTypeOf(const CFileItem& item)
-{
-  if (item.HasPVRChannelInfoTag())
-    return "channel";
-  if (item.HasVideoInfoTag())
-  {
-    const std::string& type = item.GetVideoInfoTag()->m_type;
-    return type.empty() ? "video" : type;
-  }
-  if (item.HasMusicInfoTag())
-  {
-    const std::string& type = item.GetMusicInfoTag()->GetType();
-    return type.empty() ? "song" : type;
-  }
-  if (item.HasGameInfoTag())
-    return "game";
-  return {};
 }
 
 } // namespace
@@ -247,6 +227,10 @@ void CStateTracker::OnMessage(const CGUIMessage& message)
       else if (message.GetParam1() == GUI_MSG_UPDATE_SOURCES ||
                message.GetParam1() == GUI_MSG_REMOVED_MEDIA)
         NotifyStateChanged(STATE_SYSTEM);
+      else if (message.GetParam1() == GUI_MSG_UPDATE_ITEM ||
+               message.GetParam1() == GUI_MSG_REFRESH_THUMBS ||
+               message.GetParam1() == GUI_MSG_REFRESH_LIST)
+        NotifyStateChanged(STATE_ITEMS);
       break;
     case GUI_MSG_PLAYBACK_STARTED:
     case GUI_MSG_PLAYBACK_AVSTARTED:
@@ -360,11 +344,12 @@ bool CStateTracker::Take(StateBatch& batch)
       dirty |= STATE_PLAYER;
   }
   // read only while used
-  dirty &= ALWAYS_READ | m_subscribed | STATE_LISTS;
+  dirty &= ALWAYS_READ | m_subscribed | STATE_LISTS | STATE_ITEMS;
   if (!dirty)
     return false;
 
-  batch.changed = dirty & STATE_LISTS;
+  // the backend reads its lists
+  batch.changed = dirty & (STATE_LISTS | STATE_ITEMS);
   if (dirty & STATE_WINDOWS)
     ReadWindows(batch);
   if (dirty & STATE_SKIN)
@@ -653,32 +638,14 @@ void CStateTracker::ReadPlayback(StateBatch& batch)
 
 void CStateTracker::ReadPlayingItem(StateBatch& batch)
 {
-  PlayingItem& item = batch.playingItem;
+  ItemData& item = batch.playingItem;
   item = {};
   if (CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>()->IsPlaying())
   {
+    ReadItem(CServiceBroker::GetGUI()->GetInfoManager().GetCurrentItem(), 0, item);
+    // with Kodi's fallbacks for items without a title, as streams have
     item.title = Label("Player.Title");
-    item.path = Label("Player.Filenameandpath");
-    item.tvShowTitle = Label("VideoPlayer.TVShowTitle");
-    item.artist = Label("MusicPlayer.Artist");
-    item.album = Label("MusicPlayer.Album");
-    const std::string season = Label("VideoPlayer.Season");
-    const std::string episode = Label("VideoPlayer.Episode");
-    const std::string year = Label("VideoPlayer.Year");
-    item.season = season.empty() ? -1 : std::atoi(season.c_str());
-    item.episode = episode.empty() ? -1 : std::atoi(episode.c_str());
-    item.year = std::atoi((year.empty() ? Label("MusicPlayer.Year") : year).c_str());
-    for (const char* type : ART_TYPES)
-    {
-      std::string art = Label(std::string("Player.Art(") + type + ")");
-      if (!art.empty())
-        item.art.emplace_back(type, std::move(art));
-    }
-    if (const auto file = g_application.CurrentFileItemPtr())
-    {
-      item.label = file->GetLabel();
-      item.mediaType = MediaTypeOf(*file);
-    }
+    item.isPlaying = true;
   }
   if (m_all || item != m_sent.playingItem)
   {

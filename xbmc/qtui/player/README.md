@@ -168,11 +168,15 @@ Native windows' `DirectoryModel`s read `lists`, by path:
   "videodb://movies/titles/": {
     "delay": 300,
     "items": [ { "label": "Alien", "label2": "1979", "path": "...", "isFolder": false,
-                 "mediaType": "movie", "title": "Alien", "showTitle": "", "plot": "...",
+                 "mediaType": "movie", "dbId": 4, "title": "Alien", "plot": "...",
                  "year": 1979, "rating": 8.5, "duration": 7020, "playCount": 1,
-                 "resumePercent": 0, "season": -1, "episode": -1,
+                 "genre": "Horror", "videoResolution": "4K",
                  "art": { "poster": "/abs/poster.jpg", "fanart": "/abs/fanart.jpg" },
-                 "labels": { "ListItem.Genre": "Horror" } } ]
+                 "labels": { "ListItem.Studio": "Brandywine" },
+                 "details": { "cast": [ { "name": "Sigourney Weaver", "role": "Ripley" } ],
+                              "video": [ { "codec": "hevc", "width": 3840, "height": 2160 } ],
+                              "audio": [ { "codec": "truehd", "channels": 8 } ],
+                              "versions": [] } } ]
   }
 }
 ```
@@ -182,7 +186,10 @@ Native windows' `DirectoryModel`s read `lists`, by path:
 * With `emptyFor`, the list has no items from `emptyAt` ms after it is
   ready for `emptyFor` ms, then has them again; each change is a new
   generation.
-* `title` defaults to `label`, `path` to the list's path and the row.
+* Items take the item field table's names (`QTUI_ROW_FIELDS` and
+  `QTUI_DETAIL_FIELDS`); `title` defaults to `label`, `path` to the list's
+  path and the row, and the key is made from `mediaType` and `dbId` as Kodi
+  makes it. `details` answers `loadDetails()` in the next frame.
 * `info(row, label)` looks in the item's `labels`, then answers
   `ListItem.Label`, `Label2`, `Title`, `TVShowTitle`, `Plot`, `Path`,
   `DBType`, `Year`, `PlayCount`, `Season`, `Episode`, `Icon` and

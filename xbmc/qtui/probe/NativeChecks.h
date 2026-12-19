@@ -33,14 +33,17 @@ class CNativeBackend
 public:
   struct List
   {
-    std::vector<KODI::QTUI::ListItem> items;
+    std::vector<KODI::QTUI::ItemData> items;
     std::map<std::string, std::string> labels; //!< "<row>:<label>" -> value
     uint32_t generation{0};
     bool updating{false};
   };
 
   std::map<std::string, List> lists; //!< by path
-  std::vector<std::tuple<std::string, int, KODI::QTUI::ItemAction>> actions; //!< path, row, action
+  std::vector<std::tuple<std::string, int, int>> actions; //!< path, row, action id
+  std::map<std::string, KODI::QTUI::ItemDetails> details; //!< by item key
+  std::vector<KODI::QTUI::RowUpdate> rowUpdates; //!< sent with the next batch
+  int detailRequests{0};
   std::vector<std::pair<int, std::string>> builtins; //!< window, built-in
   std::vector<int> localized;
   std::map<std::string, std::string> expressions; //!< $EXP[name] -> its condition
@@ -53,9 +56,14 @@ public:
   int OpenList(int windowId, const KODI::QTUI::ListSpec& spec);
   void CloseList(int handle);
   bool TakeStateChanges(KODI::QTUI::StateBatch& batch);
-  std::vector<KODI::QTUI::ListItem> GetListItems(int handle);
+  //! The handle of the open list of \p path; -1 if none.
+  int HandleOf(const std::string& path) const;
+  std::vector<KODI::QTUI::ItemRow> GetListItems(int handle);
+  bool GetListItem(int handle, int row, KODI::QTUI::ItemData& item);
   std::string GetListItemLabel(int handle, int row, const std::string& label);
-  bool DoListItemAction(int handle, int row, KODI::QTUI::ItemAction action);
+  bool DoListItemAction(int handle, int row, int action);
+  int TranslateAction(const std::string& name);
+  int RequestItemDetails(const std::string& mediaType, int dbId);
   bool ExecuteBuiltin(int windowId, const std::string& builtin);
   std::string Localize(int id);
   std::string ExpandCondition(const std::string& condition);
@@ -64,6 +72,7 @@ public:
 private:
   std::map<int, std::string> m_handles;
   std::map<int, KODI::QTUI::ListState> m_sent;
+  std::vector<std::pair<int, KODI::QTUI::ItemDetails>> m_answers;
   int m_next{1};
 };
 
@@ -97,5 +106,7 @@ struct SProbe
 void Run(SProbe& probe);
 //! The state model: Kodi.player and friends, element types, conditions it evaluates.
 void RunState(SProbe& probe);
+//! Items: the list model's diff, rows changed in place, MediaItem, item actions.
+void RunItems(SProbe& probe);
 
 } // namespace NATIVE_PROBE

@@ -205,6 +205,90 @@ private:
   size_t m_pos{0};
 };
 
+void ReadField(const QJsonValue& v, std::string& out)
+{
+  out = v.toVariant().toString().toStdString();
+}
+
+void ReadField(const QJsonValue& v, bool& out)
+{
+  out = v.toBool();
+}
+
+void ReadField(const QJsonValue& v, int& out)
+{
+  out = v.toInt();
+}
+
+void ReadField(const QJsonValue& v, float& out)
+{
+  out = static_cast<float>(v.toDouble());
+}
+
+//! An item as a fixture gives it: the field table's names, "art" and "details".
+ItemData ReadItem(const QJsonObject& v)
+{
+  ItemData item;
+#define QTUI_FIELD_READ(name, type, init) \
+  if (v.contains(#name)) \
+    ReadField(v.value(#name), item.name);
+  QTUI_ROW_FIELDS(QTUI_FIELD_READ)
+  QTUI_DETAIL_FIELDS(QTUI_FIELD_READ)
+#undef QTUI_FIELD_READ
+  // the name before the field table
+  if (!v.contains("tvShowTitle") && v.contains("showTitle"))
+    ReadField(v.value("showTitle"), item.tvShowTitle);
+  if (!v.contains("title"))
+    item.title = item.label;
+  const QJsonObject art = v.value("art").toObject();
+  for (auto a = art.begin(); a != art.end(); ++a)
+    item.art.emplace_back(a.key().toStdString(), a.value().toString().toStdString());
+  return item;
+}
+
+std::vector<StreamInfo> ReadStreams(const QJsonArray& array)
+{
+  std::vector<StreamInfo> streams;
+  for (const QJsonValue& value : array)
+  {
+    const QJsonObject o = value.toObject();
+    StreamInfo stream;
+    stream.codec = o.value("codec").toString().toStdString();
+    stream.language = o.value("language").toString().toStdString();
+    stream.channels = o.value("channels").toInt();
+    stream.width = o.value("width").toInt();
+    stream.height = o.value("height").toInt();
+    stream.aspect = static_cast<float>(o.value("aspect").toDouble());
+    stream.hdrType = o.value("hdrType").toString().toStdString();
+    streams.push_back(std::move(stream));
+  }
+  return streams;
+}
+
+ItemDetails ReadDetails(const QJsonObject& o)
+{
+  ItemDetails details;
+  for (const QJsonValue& value : o.value("cast").toArray())
+  {
+    const QJsonObject c = value.toObject();
+    details.cast.push_back({c.value("name").toString().toStdString(),
+                            c.value("role").toString().toStdString(),
+                            c.value("thumb").toString().toStdString()});
+  }
+  details.video = ReadStreams(o.value("video").toArray());
+  details.audio = ReadStreams(o.value("audio").toArray());
+  details.subtitles = ReadStreams(o.value("subtitles").toArray());
+  for (const QJsonValue& value : o.value("versions").toArray())
+    details.versions.push_back(value.toString().toStdString());
+  return details;
+}
+
+// Actions a fixture knows, by their names in Kodi's keymaps, with Kodi's ids.
+const std::pair<const char*, int> ACTIONS[] = {
+    {"select", 7},  {"info", 11},     {"queue", 34},        {"play", 79},
+    {"delete", 80}, {"contextmenu", 117}, {"togglewatched", 200}, {"queuenext", 251},
+};
+
 } // namespace
 
 bool CFixtureBackend::Load(const std::string& skinDir,
@@ -389,28 +473,14 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     for (qsizetype i = 0; i < items.size(); ++i)
     {
       const QJsonObject v = items[i].toObject();
-      ListItem item;
-      const auto str = [&v](const char* key) { return v.value(key).toString().toStdString(); };
-      item.label = str("label");
-      item.label2 = str("label2");
-      item.path = str("path");
+      ItemData item = ReadItem(v);
       if (item.path.empty())
         item.path = it.key().toStdString() + std::to_string(i);
-      item.isFolder = v.value("isFolder").toBool();
-      item.mediaType = str("mediaType");
-      item.title = v.contains("title") ? str("title") : item.label;
-      item.showTitle = str("showTitle");
-      item.plot = str("plot");
-      item.year = v.value("year").toInt();
-      item.rating = static_cast<float>(v.value("rating").toDouble());
-      item.duration = v.value("duration").toInt();
-      item.playCount = v.value("playCount").toInt();
-      item.resumePercent = static_cast<float>(v.value("resumePercent").toDouble());
-      item.season = v.value("season").toInt(-1);
-      item.episode = v.value("episode").toInt(-1);
-      const QJsonObject art = v.value("art").toObject();
-      for (auto a = art.begin(); a != art.end(); ++a)
-        item.art.emplace_back(a.key().toStdString(), a.value().toString().toStdString());
+      item.key = item.dbId >= 0 && !item.mediaType.empty()
+                     ? "db:" + item.mediaType + ":" + std::to_string(item.dbId)
+                     : item.path;
+      if (v.contains("details"))
+        m_details[item.key] = ReadDetails(v.value("details").toObject());
       std::unordered_map<std::string, std::string> itemLabels;
       const QJsonObject l = v.value("labels").toObject();
       for (auto a = l.begin(); a != l.end(); ++a)
@@ -748,6 +818,13 @@ void CFixtureBackend::CloseList(int handle)
 bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
 {
   bool changed = m_state.Take(batch);
+  if (!m_detailRequests.empty())
+  {
+    batch.details = std::move(m_detailRequests);
+    m_detailRequests.clear();
+    batch.changed |= STATE_ITEMS;
+    changed = true;
+  }
   for (size_t handle = 0; handle < m_opened.size(); ++handle)
   {
     OpenedList& list = m_opened[handle];
@@ -783,18 +860,33 @@ bool CFixtureBackend::IsEmptied(const OpenedList& opened) const
   return m_clock >= opened.emptyFrom && m_clock < opened.emptyUntil;
 }
 
-std::vector<ListItem> CFixtureBackend::GetListItems(int handle)
+const ItemData* CFixtureBackend::FindListItem(int handle, int row) const
 {
   if (handle < 0 || handle >= static_cast<int>(m_opened.size()))
-    return {};
+    return nullptr;
   const OpenedList& opened = m_opened[handle];
   auto it = m_lists.find(opened.path);
-  if (it == m_lists.end() || IsEmptied(opened))
-    return {};
-  std::vector<ListItem> items = it->second.items;
-  if (opened.limit > 0 && static_cast<int>(items.size()) > opened.limit)
-    items.resize(opened.limit);
-  return items;
+  if (it == m_lists.end() || IsEmptied(opened) || row < 0 ||
+      row >= static_cast<int>(it->second.items.size()) || (opened.limit > 0 && row >= opened.limit))
+    return nullptr;
+  return &it->second.items[row];
+}
+
+std::vector<ItemRow> CFixtureBackend::GetListItems(int handle)
+{
+  std::vector<ItemRow> rows;
+  for (int row = 0; const ItemData* item = FindListItem(handle, row); ++row)
+    rows.push_back(*item);
+  return rows;
+}
+
+bool CFixtureBackend::GetListItem(int handle, int row, ItemData& item)
+{
+  const ItemData* found = FindListItem(handle, row);
+  if (!found)
+    return false;
+  item = *found;
+  return true;
 }
 
 std::string CFixtureBackend::GetListItemLabel(int handle, int row, const std::string& label)
@@ -813,7 +905,7 @@ std::string CFixtureBackend::GetListItemLabel(int handle, int row, const std::st
   if (auto l = labels.find(key); l != labels.end())
     return l->second;
 
-  const ListItem& item = it->second.items[row];
+  const ItemData& item = it->second.items[row];
   const auto art = [&item](const std::string& type) {
     for (const auto& [t, url] : item.art)
     {
@@ -831,7 +923,7 @@ std::string CFixtureBackend::GetListItemLabel(int handle, int row, const std::st
   if (key == "listitem.title")
     return item.title;
   if (key == "listitem.tvshowtitle")
-    return item.showTitle;
+    return item.tvShowTitle;
   if (key == "listitem.plot")
     return item.plot;
   if (key == "listitem.path" || key == "listitem.filenameandpath")
@@ -851,19 +943,37 @@ std::string CFixtureBackend::GetListItemLabel(int handle, int row, const std::st
   return {};
 }
 
-bool CFixtureBackend::DoListItemAction(int handle, int row, ItemAction action)
+bool CFixtureBackend::DoListItemAction(int handle, int row, int action)
 {
-  static const char* const names[] = {"activate", "play", "info", "contextmenu"};
-  std::string path;
-  if (handle >= 0 && handle < static_cast<int>(m_opened.size()))
+  std::string name = std::to_string(action);
+  for (const auto& [n, id] : ACTIONS)
   {
-    auto it = m_lists.find(m_opened[handle].path);
-    if (it != m_lists.end() && row >= 0 && row < static_cast<int>(it->second.items.size()))
-      path = it->second.items[row].path;
+    if (id == action)
+      name = n;
   }
-  Log(std::string("item ") + names[static_cast<int>(action)] + " " + std::to_string(row) + " " +
-      path);
+  const ItemData* item = FindListItem(handle, row);
+  Log("item " + name + " " + std::to_string(row) + " " + (item ? item->path : std::string()));
   return true;
+}
+
+int CFixtureBackend::TranslateAction(const std::string& name)
+{
+  for (const auto& [n, id] : ACTIONS)
+  {
+    if (Lower(name) == n)
+      return id;
+  }
+  return 0;
+}
+
+int CFixtureBackend::RequestItemDetails(const std::string& mediaType, int dbId)
+{
+  const auto it = m_details.find("db:" + mediaType + ":" + std::to_string(dbId));
+  if (it == m_details.end())
+    return 0;
+  // answered with the next batch, as a job would
+  m_detailRequests.emplace_back(++m_lastRequest, it->second);
+  return m_lastRequest;
 }
 
 bool CFixtureBackend::ExecuteBuiltin(int windowId, const std::string& builtin)

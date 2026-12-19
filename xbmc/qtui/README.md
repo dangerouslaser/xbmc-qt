@@ -241,16 +241,32 @@ Singleton `Kodi`, in addition to `color()`:
 `DirectoryModel` is a list model over what `<content>` gives guilib
 containers: `path`, `limit`, `sortBy`, `sortOrder`, `target`, `browse`,
 `active` (false closes it). Out: `status` (`Null`, `Loading`, `Ready`,
-`Error`), `updating`, `count`. Roles: `label`, `label2`, `path`, `isFolder`,
-`mediaType`, `art` (map of type to URL), `title`, `showTitle`, `plot`,
-`year`, `rating`, `duration`, `playCount`, `resumePercent`, `season`,
-`episode`. Methods: `info(row, "ListItem.Genre")` for any other label,
-`get(row)`, `indexOf(path)`, `activate(row)`, `play(row)`, `showInfo(row)`,
-`contextMenu(row)`. Updates arrive as inserts, removes, moves and changes,
-so views keep their current item. In Kodi each list is a
-`CDirectoryProvider`, as a container's `<content>` is: it loads on a job
-thread and loads again after library and playback changes, so the lists of
-a window fill in no particular order.
+`Error`), `updating`, `count`. Its roles are the row fields of the item
+field table (`QTUI_ROW_FIELDS` in `host/QtUiBackend.h`): `label`, `label2`,
+`path`, `isFolder`, `isParentFolder`, `mediaType`, `dbId`, `title`,
+`tvShowTitle`, `year`, `season`, `episode`, `rating`, `duration`
+(seconds), `playCount`, `resumePercent`, `isPlaying`, and `key` and `art`
+(poster, thumb, fanart, landscape, clearlogo, banner, icon, with the
+list's fallbacks). Methods: `itemAt(row)`, the row's `MediaItem`;
+`info(row, "ListItem.Genre")` for any other label; `get(row)`,
+`indexOf(path)`; `act(row, action)` with an action's keymap name or id,
+and `activate(row)`, `play(row)`, `showInfo(row)`, `contextMenu(row)`.
+Updates arrive as inserts, removes, moves and changes found by the rows'
+keys (a longest increasing run of rows stays, the others move), or as one
+reset when that would take more than max(64, 5% of the rows) signals; a
+row whose item changed in place (art arriving, a watched toggle) is one
+data change. In Kodi each list is a `CDirectoryProvider`, as a container's
+`<content>` is: it loads on a job thread and loads again after library and
+playback changes, so the lists of a window fill in no particular order.
+
+A `MediaItem` has every field of the table, row and detail fields
+(`QTUI_DETAIL_FIELDS`: `plot`, `genre`, `director`, stream labels, ...,
+formatted as Kodi's `ListItem` labels are, spoiler rules applied), `key`
+and all of its art, each a property of its own. `itemAt(row)` gives the
+same object for a row while it is referenced and keeps it up to date
+wherever the row goes. `loadDetails()` reads `cast`, `streams` and
+`versions` from the library on a job; `detailsLoaded` turns true when they
+are there. `Kodi.player.item` is a `MediaItem` too.
 
 Writing native QML for this host:
 
@@ -287,7 +303,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `addons` | | `status(id)` |
 | `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
 | `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1); `item` | `playPause()`, `stop()` |
-| `player.item` | `title`, `label`, `mediaType`, `path`, `tvShowTitle`, `artist`, `album`, `season`, `episode`, `year`, `art` (map) | |
+| `player.item` | a `MediaItem`: the item field table, `key`, `art` (map) | `loadDetails()` |
 | `settings` | | `setting(id)`, `set(id, value)` |
 
 Keyed state, shared by everyone who asks for the same key:
@@ -329,8 +345,8 @@ Anything else is asked once a second, or every `interval` ms (`interval: 0` ever
 Item conditions and labels (`containerId`, `itemIndex`) are polled as in
 converted windows, which are unchanged. `QTUI_STATE_VERIFY=1` also asks
 Kodi for the covered ones once a second and logs where they differ.
-`DirectoryModel`'s state (`generation`, `updating`) comes in the batch as
-well.
+`DirectoryModel`'s state (`generation`, `updating`), its rows that changed
+in place and the answers to `loadDetails()` come in the batch as well.
 
 ### What a backend provides
 
@@ -353,8 +369,12 @@ hooks of `StateHooks.h` (`QTUI_STATE_CHANGED(domain)` in Kodi's code) only
 set bits in an atomic, from any thread and at any time of the process's
 life; the batch is read on the GUI thread, for the marked domains only.
 The library's content is read by a job; a list is pumped when its
-directory job finishes or an event invalidates it, and once a second
-otherwise (its path, sort and items' visibility may be info labels).
+directory job finishes or an event invalidates it, and once a second if
+its path, sort, limit or browse mode has info labels, which have no event.
+Its rows are read again where the item's info generation changed, after
+the background info loader loaded an item or an `UPDATE_ITEM`,
+`REFRESH_THUMBS` or `REFRESH_LIST` went to all windows, and all of them
+for `isPlaying` when the playing item changes.
 
 ## Player and fixtures
 

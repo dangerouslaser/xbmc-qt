@@ -29,7 +29,8 @@ namespace KODI::QTUI
 {
 
 class CStateHub;
-class CDirectoryModel;
+class CItemListModel;
+class CMediaItem;
 
 /*!
  * \brief Base of the objects of Kodi's state singletons (Kodi.player, Kodi.clock, ...).
@@ -380,55 +381,21 @@ private:
   VolumeState m_old;
 };
 
+//! Kodi.player.item, a MediaItem: holds the playing item until the hub notifies.
 class CKodiPlayingItem : public CStateObject
 {
   Q_OBJECT
-  Q_PROPERTY(QString title READ title NOTIFY titleChanged)
-  Q_PROPERTY(QString label READ label NOTIFY labelChanged)
-  Q_PROPERTY(QString mediaType READ mediaType NOTIFY mediaTypeChanged)
-  Q_PROPERTY(QString path READ path NOTIFY pathChanged)
-  Q_PROPERTY(QString tvShowTitle READ tvShowTitle NOTIFY tvShowTitleChanged)
-  Q_PROPERTY(QString artist READ artist NOTIFY artistChanged)
-  Q_PROPERTY(QString album READ album NOTIFY albumChanged)
-  Q_PROPERTY(int season READ season NOTIFY seasonChanged)
-  Q_PROPERTY(int episode READ episode NOTIFY episodeChanged)
-  Q_PROPERTY(int year READ year NOTIFY yearChanged)
-  Q_PROPERTY(QVariantMap art READ art NOTIFY artChanged)
 
 public:
-  using CStateObject::CStateObject;
+  CKodiPlayingItem(CStateHub& hub, QObject* parent);
 
-  QString title() const { return QString::fromStdString(m_state.title); }
-  QString label() const { return QString::fromStdString(m_state.label); }
-  QString mediaType() const { return QString::fromStdString(m_state.mediaType); }
-  QString path() const { return QString::fromStdString(m_state.path); }
-  QString tvShowTitle() const { return QString::fromStdString(m_state.tvShowTitle); }
-  QString artist() const { return QString::fromStdString(m_state.artist); }
-  QString album() const { return QString::fromStdString(m_state.album); }
-  int season() const { return m_state.season; }
-  int episode() const { return m_state.episode; }
-  int year() const { return m_state.year; }
-  QVariantMap art() const;
-
-  void Apply(const PlayingItem& state);
+  CMediaItem* Item() const { return m_item; }
+  void Apply(const ItemData& state) { m_state = state; }
   void Notify() override;
 
-Q_SIGNALS:
-  void titleChanged();
-  void labelChanged();
-  void mediaTypeChanged();
-  void pathChanged();
-  void tvShowTitleChanged();
-  void artistChanged();
-  void albumChanged();
-  void seasonChanged();
-  void episodeChanged();
-  void yearChanged();
-  void artChanged();
-
 private:
-  PlayingItem m_state;
-  PlayingItem m_old;
+  ItemData m_state;
+  CMediaItem* m_item;
 };
 
 /*!
@@ -480,7 +447,7 @@ public:
   int duration() const { return static_cast<int>(m_sample.totalMs); }
   qreal progress() const;
   int remaining() const { return static_cast<int>(std::max<int64_t>(0, m_sample.totalMs - m_position)); }
-  QObject* item() const { return m_item; }
+  QObject* item() const;
   CKodiPlayingItem* Item() const { return m_item; }
 
   Q_INVOKABLE void playPause();
@@ -703,8 +670,11 @@ public:
   //! Count a user of a domain that is read only while used.
   void Subscribe(uint32_t domain, int delta);
 
-  void AddList(int handle, CDirectoryModel* model);
+  void AddList(int handle, CItemListModel* model);
   void RemoveList(int handle);
+  //! Ask for an item's details, given to the item when they arrive. \return false if there are none
+  bool RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId);
+  void CancelDetails(CMediaItem* item);
 
   //! Changes with every frame whose batch changed something other than playback time.
   uint64_t Revision() const { return m_revision; }
@@ -753,7 +723,8 @@ private:
   std::vector<CWindowEntry*> m_changedWindows;
   std::vector<CAddonEntry*> m_changedAddons;
 
-  std::map<int, QPointer<CDirectoryModel>> m_lists;
+  std::map<int, QPointer<CItemListModel>> m_lists;
+  std::map<int, QPointer<CMediaItem>> m_detailRequests;
 
   std::array<int, 32> m_subscribers{};
   uint32_t m_subscribed{0};

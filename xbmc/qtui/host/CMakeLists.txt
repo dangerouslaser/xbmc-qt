@@ -57,6 +57,7 @@ add_library(qtuihost STATIC
             QtUiTexture.cpp QtUiTexture.h
             QtUiNative.cpp QtUiNative.h
             QtUiModel.cpp QtUiModel.h
+            QtUiItem.cpp QtUiItem.h
             QtUiState.cpp QtUiState.h
             QtUiCondition.cpp QtUiCondition.h
             QtUiRenderer.h QtUiRendererGl.cpp QtUiEglCurrent.h

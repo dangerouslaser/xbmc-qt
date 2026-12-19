@@ -38,6 +38,15 @@ void CNativeBackend::CloseList(int handle)
 bool CNativeBackend::TakeStateChanges(StateBatch& batch)
 {
   bool changed = state.Take(batch);
+  if (!rowUpdates.empty() || !m_answers.empty())
+  {
+    batch.rows = std::move(rowUpdates);
+    rowUpdates.clear();
+    batch.details = std::move(m_answers);
+    m_answers.clear();
+    batch.changed |= STATE_ITEMS;
+    changed = true;
+  }
   for (const auto& [handle, path] : m_handles)
   {
     const List& list = lists[path];
@@ -52,9 +61,29 @@ bool CNativeBackend::TakeStateChanges(StateBatch& batch)
   return changed;
 }
 
-std::vector<ListItem> CNativeBackend::GetListItems(int handle)
+int CNativeBackend::HandleOf(const std::string& path) const
 {
-  return lists[m_handles[handle]].items;
+  for (const auto& [handle, p] : m_handles)
+  {
+    if (p == path)
+      return handle;
+  }
+  return -1;
+}
+
+std::vector<ItemRow> CNativeBackend::GetListItems(int handle)
+{
+  const List& list = lists[m_handles[handle]];
+  return {list.items.begin(), list.items.end()};
+}
+
+bool CNativeBackend::GetListItem(int handle, int row, ItemData& item)
+{
+  const List& list = lists[m_handles[handle]];
+  if (row < 0 || row >= static_cast<int>(list.items.size()))
+    return false;
+  item = list.items[row];
+  return true;
 }
 
 std::string CNativeBackend::GetListItemLabel(int handle, int row, const std::string& label)
@@ -64,10 +93,27 @@ std::string CNativeBackend::GetListItemLabel(int handle, int row, const std::str
   return it != list.labels.end() ? it->second : std::string();
 }
 
-bool CNativeBackend::DoListItemAction(int handle, int row, ItemAction action)
+bool CNativeBackend::DoListItemAction(int handle, int row, int action)
 {
   actions.emplace_back(m_handles[handle], row, action);
   return true;
+}
+
+int CNativeBackend::TranslateAction(const std::string& name)
+{
+  static const std::map<std::string, int> ids{
+      {"select", 7}, {"info", 11}, {"queue", 34}, {"play", 79}, {"contextmenu", 117}};
+  const auto it = ids.find(name);
+  return it != ids.end() ? it->second : 0;
+}
+
+int CNativeBackend::RequestItemDetails(const std::string& mediaType, int dbId)
+{
+  const auto it = details.find("db:" + mediaType + ":" + std::to_string(dbId));
+  if (it == details.end())
+    return 0;
+  m_answers.emplace_back(++detailRequests, it->second);
+  return detailRequests;
 }
 
 bool CNativeBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
@@ -187,10 +233,11 @@ FocusScope {
             const a = items.get(0), b = items.get(1), c = items.get(2)
             return a.label === "a" && a.isFolder === true && a.mediaType === "movie"
                 && b.label2 === "B" && b.year === 2001 && b.rating === 7.5 && b.title === "Title b"
-                && b.plot === "Plot b" && b.duration === 5400 && b.playCount === 2
+                && b.plot === undefined && items.itemAt(1).plot === "Plot b"
+                && b.duration === 5400 && b.playCount === 2
                 && b.art.poster === "big" && b.art.fanart === "red"
                 && c.resumePercent === 50 && c.season === 1 && c.episode === 2
-                && c.showTitle === "Show" && c.path === "test://c"
+                && c.tvShowTitle === "Show" && c.path === "test://c" && c.key === "test://c"
                 && items.info(1, "ListItem.Studio") === "Studio b"
                 && list.itemAtIndex(1) !== null && list.itemAtIndex(1).label2 === "B"
         }
@@ -246,11 +293,12 @@ bool Write(const std::string& path, const char* text)
   return true;
 }
 
-ListItem Item(const std::string& label)
+ItemData Item(const std::string& label)
 {
-  ListItem item;
+  ItemData item;
   item.label = label;
   item.path = "test://" + label;
+  item.key = item.path;
   return item;
 }
 
@@ -303,10 +351,10 @@ void Run(SProbe& probe)
         std::to_string(backend.opened));
 
   // Rows and their roles
-  ListItem a = Item("a");
+  ItemData a = Item("a");
   a.isFolder = true;
   a.mediaType = "movie";
-  ListItem b = Item("b");
+  ItemData b = Item("b");
   b.label2 = "B";
   b.title = "Title b";
   b.plot = "Plot b";
@@ -315,11 +363,11 @@ void Run(SProbe& probe)
   b.duration = 5400;
   b.playCount = 2;
   b.art = {{"poster", "big"}, {"fanart", "red"}};
-  ListItem c = Item("c");
+  ItemData c = Item("c");
   c.resumePercent = 50;
   c.season = 1;
   c.episode = 2;
-  c.showTitle = "Show";
+  c.tvShowTitle = "Show";
   auto& list = backend.lists["test://list"];
   list.items = {a, b, c};
   list.labels["1:ListItem.Studio"] = "Studio b";
@@ -350,8 +398,8 @@ void Run(SProbe& probe)
   // Updates keep the current item and are not resets.
   host.SendAction(NavKey::Right, 2, "right");
   host.SendAction(NavKey::Right, 2, "right");
-  ListItem x = Item("x");
-  ListItem b2 = b;
+  ItemData x = Item("x");
+  ItemData b2 = b;
   b2.label2 = "B2";
   list.items = {x, a, b2, c};
   list.generation = 2;
@@ -372,10 +420,9 @@ void Run(SProbe& probe)
                        host.SendAction(NavKey::Play, 79, "play");
   const bool actionsOk =
       backend.actions.size() == 4 &&
-      backend.actions[0] == std::make_tuple(std::string("test://list"), 1, ItemAction::Activate) &&
-      std::get<2>(backend.actions[1]) == ItemAction::ContextMenu &&
-      std::get<2>(backend.actions[2]) == ItemAction::Info &&
-      std::get<2>(backend.actions[3]) == ItemAction::Play;
+      backend.actions[0] == std::make_tuple(std::string("test://list"), 1, 7) &&
+      std::get<2>(backend.actions[1]) == 117 && std::get<2>(backend.actions[2]) == 11 &&
+      std::get<2>(backend.actions[3]) == 79;
   check(handled && actionsOk, "item actions reach the backend for the current row",
         std::to_string(backend.actions.size()) + " actions");
 
@@ -488,7 +535,7 @@ void Run(SProbe& probe)
   };
   const auto activated = [&backend](const std::string& path, int row) {
     return !backend.actions.empty() &&
-           backend.actions.back() == std::make_tuple(path, row, ItemAction::Activate);
+           backend.actions.back() == std::make_tuple(path, row, 7);
   };
   fill(inProgress, {}, 0);
   fill(recent, {}, 0);

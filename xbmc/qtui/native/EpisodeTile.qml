@@ -8,7 +8,7 @@ Item {
     required property int index
     required property string label
     required property string title
-    required property string showTitle
+    required property string tvShowTitle
     required property var art
     required property int season
     required property int episode
@@ -50,7 +50,7 @@ Item {
 
             Text {
                 width: parent.width
-                text: tile.showTitle || tile.title || tile.label
+                text: tile.tvShowTitle || tile.title || tile.label
                 font.family: Style.font
                 font.pixelSize: 25
                 color: Style.text
@@ -59,7 +59,7 @@ Item {
             Text {
                 width: parent.width
                 text: tile.episode >= 0 ? "S" + tile.season + " E" + tile.episode + "  " + (tile.title || tile.label)
-                                        : (tile.showTitle ? tile.title : "")
+                                        : (tile.tvShowTitle ? tile.title : "")
                 font.family: Style.font
                 font.pixelSize: 22
                 color: Style.dimText

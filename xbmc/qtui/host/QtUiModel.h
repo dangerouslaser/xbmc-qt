@@ -11,25 +11,110 @@
 #include "QtUiBackend.h"
 #include "QtUiContext.h"
 
+#include <algorithm>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <QtCore/QAbstractListModel>
+#include <QtCore/QPointer>
 #include <QtCore/QVariantMap>
 #include <QtQml/QQmlParserStatus>
 
 namespace KODI::QTUI
 {
 
+class CMediaItem;
+
+/*!
+ * \brief Rows of one of the backend's lists, with the row fields of the field table as roles.
+ *
+ * Rows that stay keep their identity (by key): a new fetch arrives as inserts, removals,
+ * moves and data changes, so a view keeps its current item; when the list changed too much
+ * for that to be cheaper (a re-sort of a long list), as a reset. Rows also change in place,
+ * as the backend's row updates say.
+ */
+class CItemListModel : public QAbstractListModel
+{
+  Q_OBJECT
+  Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+  enum Role
+  {
+    KeyRole = Qt::UserRole + 1,
+    ArtRole,
+    FirstFieldRole, //!< then each row field, in the field table's order
+  };
+
+  explicit CItemListModel(QObject* parent = nullptr);
+  ~CItemListModel() override;
+
+  int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+  QVariant data(const QModelIndex& index, int role) const override;
+  QHash<int, QByteArray> roleNames() const override;
+
+  int count() const { return static_cast<int>(m_rows.size()); }
+
+  //! The row's roles by name; empty for a row out of range.
+  Q_INVOKABLE QVariantMap get(int row) const;
+  //! \return the first row with that path, or -1
+  Q_INVOKABLE int indexOf(const QString& path) const;
+  //! The row's item with every field (a MediaItem), kept up to date while it is referenced.
+  Q_INVOKABLE QObject* itemAt(int row);
+  //! Any info label of the row's item, e.g. "ListItem.Studio"; empty while the list is closed.
+  Q_INVOKABLE QString info(int row, const QString& label);
+  /*!
+   * \brief Do what an action does to the row's item.
+   * \param action an action's name in Kodi's keymaps ("select", "play", "info",
+   * "contextmenu", "queue", ...) or its id
+   */
+  Q_INVOKABLE bool act(int row, const QVariant& action);
+  Q_INVOKABLE bool activate(int row) { return act(row, QStringLiteral("select")); }
+  Q_INVOKABLE bool play(int row) { return act(row, QStringLiteral("play")); }
+  Q_INVOKABLE bool showInfo(int row) { return act(row, QStringLiteral("info")); }
+  Q_INVOKABLE bool contextMenu(int row) { return act(row, QStringLiteral("contextmenu")); }
+
+  //! The list's state, as the backend's batch carries it: the rows are fetched when they changed.
+  virtual void ApplyState(const ListState& state);
+  void ApplyRow(const RowUpdate& update);
+
+  //! Rows are applied as one reset above this many signals: moves plus runs inserted or removed.
+  static size_t ResetThreshold(size_t rows) { return std::max<size_t>(64, rows / 20); }
+
+Q_SIGNALS:
+  void countChanged();
+
+protected:
+  //! The rows are those of the backend's list \p handle from now on (-1: none); kept until fetched.
+  void Attach(int handle);
+  void ClearRows();
+  int Handle() const { return m_handle; }
+  const ListState& State() const { return m_state; }
+  const std::vector<ItemRow>& Rows() const { return m_rows; }
+  //! Called after the rows changed, before countChanged.
+  virtual void RowsChanged() {}
+
+private:
+  void Apply(std::vector<ItemRow>&& rows);
+  int RowOf(const std::string& key) const;
+  void RefreshItems();
+
+  int m_handle{-1};
+  ListState m_state;
+  std::vector<ItemRow> m_rows;
+  std::vector<std::string> m_keys; //!< each row's key and which occurrence of it the row is
+  std::unordered_map<std::string, QPointer<CMediaItem>> m_items; //!< by m_keys
+};
+
 /*!
  * \brief QML type DirectoryModel: a directory of the application as a list model.
  *
  * The list is open in the backend while the model is active and has a path;
  * its state comes with the state model's batches, and the items are fetched
- * when it changes. Rows that stay keep their identity (by path): changes arrive
- * as inserts, removals, moves and data changes, so a view keeps its current
- * item.
+ * when it changes.
  */
-class CDirectoryModel : public QAbstractListModel, public QQmlParserStatus
+class CDirectoryModel : public CItemListModel, public QQmlParserStatus
 {
   Q_OBJECT
   Q_INTERFACES(QQmlParserStatus)
@@ -42,7 +127,6 @@ class CDirectoryModel : public QAbstractListModel, public QQmlParserStatus
   Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
   Q_PROPERTY(Status status READ status NOTIFY statusChanged)
   Q_PROPERTY(bool updating READ updating NOTIFY updatingChanged)
-  Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
   enum Status
@@ -54,35 +138,11 @@ public:
   };
   Q_ENUM(Status)
 
-  enum Role
-  {
-    LabelRole = Qt::UserRole + 1,
-    Label2Role,
-    PathRole,
-    IsFolderRole,
-    MediaTypeRole,
-    ArtRole,
-    TitleRole,
-    YearRole,
-    RatingRole,
-    PlotRole,
-    DurationRole,
-    PlayCountRole,
-    ResumePercentRole,
-    SeasonRole,
-    EpisodeRole,
-    ShowTitleRole,
-  };
-
   explicit CDirectoryModel(QObject* parent = nullptr);
   ~CDirectoryModel() override;
 
   void classBegin() override {}
   void componentComplete() override;
-
-  int rowCount(const QModelIndex& parent = QModelIndex()) const override;
-  QVariant data(const QModelIndex& index, int role) const override;
-  QHash<int, QByteArray> roleNames() const override;
 
   QString path() const { return QString::fromStdString(m_spec.path); }
   void setPath(const QString& path);
@@ -99,22 +159,9 @@ public:
   bool active() const { return m_active; }
   void setActive(bool active);
   Status status() const { return m_status; }
-  bool updating() const { return m_state.updating; }
-  int count() const { return static_cast<int>(m_items.size()); }
+  bool updating() const { return State().updating; }
 
-  //! Any info label of the row's item, e.g. "ListItem.Studio"; empty while the list is closed.
-  Q_INVOKABLE QString info(int row, const QString& label);
-  Q_INVOKABLE bool activate(int row) { return Act(row, ItemAction::Activate); }
-  Q_INVOKABLE bool play(int row) { return Act(row, ItemAction::Play); }
-  Q_INVOKABLE bool showInfo(int row) { return Act(row, ItemAction::Info); }
-  Q_INVOKABLE bool contextMenu(int row) { return Act(row, ItemAction::ContextMenu); }
-  //! The row's roles by name; empty for a row out of range.
-  Q_INVOKABLE QVariantMap get(int row) const;
-  //! \return the first row with that path, or -1
-  Q_INVOKABLE int indexOf(const QString& path) const;
-
-  //! The list's state, as the backend's batch carries it.
-  void ApplyState(const ListState& state);
+  void ApplyState(const ListState& state) override;
 
 Q_SIGNALS:
   void pathChanged();
@@ -126,15 +173,12 @@ Q_SIGNALS:
   void activeChanged();
   void statusChanged();
   void updatingChanged();
-  void countChanged();
 
 private:
   void SpecChanged();
   void Open();
   void Close();
-  void Apply(std::vector<ListItem>&& items);
   void UpdateStatus();
-  bool Act(int row, ItemAction action);
 
   ListSpec m_spec;
   bool m_active{true};
@@ -142,10 +186,7 @@ private:
   bool m_error{false};
   bool m_loaded{false}; //!< the rows are a fetch of the current spec
   int m_windowId{0};
-  int m_handle{-1};
-  ListState m_state;
   Status m_status{Null};
-  std::vector<ListItem> m_items;
 };
 
 } // namespace KODI::QTUI

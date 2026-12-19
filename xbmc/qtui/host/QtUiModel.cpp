@@ -8,13 +8,15 @@
 
 #include "QtUiModel.h"
 
+#include "QtUiItem.h"
 #include "QtUiState.h"
 
 #include <algorithm>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
+
+#include <QtQml/QQmlEngine>
 
 using namespace KODI::QTUI;
 
@@ -27,66 +29,364 @@ IBackend* Backend()
   return context ? context->backend : nullptr;
 }
 
-// Identity of each item: its path, and which occurrence of that path it is.
-std::vector<std::string> Keys(const std::vector<ListItem>& items)
+// Identity of each row: its key, and which occurrence of that key it is.
+std::vector<std::string> Keys(const std::vector<ItemRow>& rows)
 {
   std::vector<std::string> keys;
-  keys.reserve(items.size());
+  keys.reserve(rows.size());
   std::unordered_map<std::string, int> seen;
-  for (const ListItem& item : items)
-    keys.push_back(item.path + '\n' + std::to_string(seen[item.path]++));
+  for (const ItemRow& row : rows)
+    keys.push_back(row.key + '\n' + std::to_string(seen[row.key]++));
   return keys;
 }
 
-QVariant RoleData(const ListItem& item, int role)
+//! Positions in \p values of a longest strictly increasing subsequence.
+std::vector<bool> LongestIncreasing(const std::vector<int>& values)
 {
-  switch (role)
+  std::vector<int> tails; // position in values of the last element of each length's best run
+  std::vector<int> previous(values.size(), -1);
+  for (size_t i = 0; i < values.size(); ++i)
   {
-    case CDirectoryModel::LabelRole:
-      return QString::fromStdString(item.label);
-    case CDirectoryModel::Label2Role:
-      return QString::fromStdString(item.label2);
-    case CDirectoryModel::PathRole:
-      return QString::fromStdString(item.path);
-    case CDirectoryModel::IsFolderRole:
-      return item.isFolder;
-    case CDirectoryModel::MediaTypeRole:
-      return QString::fromStdString(item.mediaType);
-    case CDirectoryModel::ArtRole:
-    {
-      QVariantMap art;
-      for (const auto& [type, url] : item.art)
-        art.insert(QString::fromStdString(type), QString::fromStdString(url));
-      return art;
-    }
-    case CDirectoryModel::TitleRole:
-      return QString::fromStdString(item.title);
-    case CDirectoryModel::YearRole:
-      return item.year;
-    case CDirectoryModel::RatingRole:
-      return item.rating;
-    case CDirectoryModel::PlotRole:
-      return QString::fromStdString(item.plot);
-    case CDirectoryModel::DurationRole:
-      return item.duration;
-    case CDirectoryModel::PlayCountRole:
-      return item.playCount;
-    case CDirectoryModel::ResumePercentRole:
-      return item.resumePercent;
-    case CDirectoryModel::SeasonRole:
-      return item.season;
-    case CDirectoryModel::EpisodeRole:
-      return item.episode;
-    case CDirectoryModel::ShowTitleRole:
-      return QString::fromStdString(item.showTitle);
-    default:
-      return {};
+    const auto it = std::lower_bound(tails.begin(), tails.end(), values[i],
+                                     [&values](int pos, int value) { return values[pos] < value; });
+    if (it != tails.begin())
+      previous[i] = *(it - 1);
+    if (it == tails.end())
+      tails.push_back(static_cast<int>(i));
+    else
+      *it = static_cast<int>(i);
   }
+  std::vector<bool> in(values.size(), false);
+  for (int i = tails.empty() ? -1 : tails.back(); i >= 0; i = previous[i])
+    in[i] = true;
+  return in;
+}
+
+int Runs(const std::vector<bool>& marks)
+{
+  int runs = 0;
+  for (size_t i = 0; i < marks.size(); ++i)
+    runs += marks[i] && (i == 0 || !marks[i - 1]);
+  return runs;
 }
 
 } // namespace
 
-CDirectoryModel::CDirectoryModel(QObject* parent) : QAbstractListModel(parent)
+CItemListModel::CItemListModel(QObject* parent) : QAbstractListModel(parent)
+{
+}
+
+CItemListModel::~CItemListModel()
+{
+  Attach(-1);
+}
+
+int CItemListModel::rowCount(const QModelIndex& parent) const
+{
+  return parent.isValid() ? 0 : count();
+}
+
+QVariant CItemListModel::data(const QModelIndex& index, int role) const
+{
+  if (!index.isValid() || index.row() >= count())
+    return {};
+  const ItemRow& row = m_rows[index.row()];
+  switch (role)
+  {
+    case Qt::DisplayRole:
+      return QString::fromStdString(row.label);
+    case KeyRole:
+      return QString::fromStdString(row.key);
+    case ArtRole:
+      return ArtMap(row.art);
+    default:
+      return RowField(row, role - FirstFieldRole);
+  }
+}
+
+QHash<int, QByteArray> CItemListModel::roleNames() const
+{
+  QHash<int, QByteArray> names{{KeyRole, "key"}, {ArtRole, "art"}};
+  const QList<QByteArray>& fields = RowFieldNames();
+  for (int i = 0; i < fields.size(); ++i)
+    names.insert(FirstFieldRole + i, fields[i]);
+  return names;
+}
+
+void CItemListModel::Attach(int handle)
+{
+  CStateHub* hub = CStateHub::Instance();
+  if (m_handle >= 0 && hub)
+    hub->RemoveList(m_handle);
+  m_handle = handle;
+  m_state = ListState{};
+  if (m_handle >= 0 && hub)
+    hub->AddList(m_handle, this);
+}
+
+void CItemListModel::ClearRows()
+{
+  if (m_rows.empty())
+    return;
+  beginResetModel();
+  m_rows.clear();
+  m_keys.clear();
+  endResetModel();
+  RowsChanged();
+  Q_EMIT countChanged();
+}
+
+void CItemListModel::ApplyState(const ListState& state)
+{
+  IBackend* backend = Backend();
+  const bool fetch = state.generation != 0 && state.generation != m_state.generation;
+  m_state = state;
+  if (fetch && backend && m_handle >= 0)
+    Apply(backend->GetListItems(m_handle));
+}
+
+void CItemListModel::ApplyRow(const RowUpdate& update)
+{
+  if (update.handle != m_handle || update.generation != m_state.generation || update.row < 0 ||
+      update.row >= count() || m_rows[update.row].key != update.item.key)
+    return;
+  m_rows[update.row] = update.item;
+  const QModelIndex at = index(update.row);
+  Q_EMIT dataChanged(at, at);
+  RefreshItems();
+  RowsChanged();
+}
+
+void CItemListModel::Apply(std::vector<ItemRow>&& next)
+{
+  const int oldCount = count();
+  std::vector<std::string> want = Keys(next);
+
+  std::unordered_map<std::string, int> oldRow;
+  oldRow.reserve(m_keys.size());
+  for (size_t i = 0; i < m_keys.size(); ++i)
+    oldRow.emplace(m_keys[i], static_cast<int>(i));
+
+  // Rows that stay, in the new order, by their old row; those on a longest increasing run
+  // of old rows keep their place, the others move.
+  std::vector<int> from(want.size(), -1);
+  std::vector<bool> kept(m_keys.size(), false);
+  std::vector<int> keptOld;
+  std::vector<int> keptNew;
+  for (size_t i = 0; i < want.size(); ++i)
+  {
+    if (const auto it = oldRow.find(want[i]); it != oldRow.end())
+    {
+      from[i] = it->second;
+      kept[it->second] = true;
+      keptOld.push_back(it->second);
+      keptNew.push_back(static_cast<int>(i));
+    }
+  }
+  const std::vector<bool> stays = LongestIncreasing(keptOld);
+  std::vector<bool> removed(kept.size());
+  for (size_t i = 0; i < kept.size(); ++i)
+    removed[i] = !kept[i];
+  std::vector<bool> inserted(want.size());
+  for (size_t i = 0; i < want.size(); ++i)
+    inserted[i] = from[i] < 0;
+  const size_t moves = static_cast<size_t>(std::count(stays.begin(), stays.end(), false));
+  const size_t signals = moves + Runs(removed) + Runs(inserted);
+
+  if (oldCount > 0 && signals > ResetThreshold(std::max(m_rows.size(), next.size())))
+  {
+    beginResetModel();
+    m_rows = std::move(next);
+    m_keys = std::move(want);
+    endResetModel();
+  }
+  else
+  {
+    // What each row is now, by its new row: -1 for rows that go.
+    std::vector<int> now(m_keys.size(), -1);
+    for (size_t i = 0; i < want.size(); ++i)
+    {
+      if (from[i] >= 0)
+        now[from[i]] = static_cast<int>(i);
+    }
+
+    // Removals, last first, a run at a time.
+    for (int i = static_cast<int>(now.size()) - 1; i >= 0;)
+    {
+      if (now[i] >= 0)
+      {
+        --i;
+        continue;
+      }
+      const int last = i;
+      while (i >= 0 && now[i] < 0)
+        --i;
+      beginRemoveRows({}, i + 1, last);
+      m_rows.erase(m_rows.begin() + i + 1, m_rows.begin() + last + 1);
+      now.erase(now.begin() + i + 1, now.begin() + last + 1);
+      endRemoveRows();
+    }
+
+    // Moves: each row off the run goes after the row before it in the new order, which is
+    // in place already.
+    for (size_t k = 0; k < keptNew.size(); ++k)
+    {
+      if (stays[k])
+        continue;
+      const int at = static_cast<int>(std::find(now.begin(), now.end(), keptNew[k]) - now.begin());
+      const int after =
+          k == 0 ? -1
+                 : static_cast<int>(std::find(now.begin(), now.end(), keptNew[k - 1]) - now.begin());
+      const int to = after + 1;
+      if (at == to)
+        continue;
+      beginMoveRows({}, at, at, {}, to);
+      const int dest = at < to ? to - 1 : to;
+      if (at < dest)
+      {
+        std::rotate(m_rows.begin() + at, m_rows.begin() + at + 1, m_rows.begin() + dest + 1);
+        std::rotate(now.begin() + at, now.begin() + at + 1, now.begin() + dest + 1);
+      }
+      else
+      {
+        std::rotate(m_rows.begin() + dest, m_rows.begin() + at, m_rows.begin() + at + 1);
+        std::rotate(now.begin() + dest, now.begin() + at, now.begin() + at + 1);
+      }
+      endMoveRows();
+    }
+
+    // The rows that stay are in the new order: insert the others around them.
+    for (size_t i = 0; i < want.size();)
+    {
+      if (from[i] >= 0)
+      {
+        ++i;
+        continue;
+      }
+      const size_t first = i;
+      while (i < want.size() && from[i] < 0)
+        ++i;
+      beginInsertRows({}, static_cast<int>(first), static_cast<int>(i) - 1);
+      m_rows.insert(m_rows.begin() + first, next.begin() + first, next.begin() + i);
+      endInsertRows();
+    }
+    m_keys = std::move(want);
+
+    // Rows whose data changed, a run at a time.
+    for (size_t i = 0; i < m_rows.size();)
+    {
+      if (m_rows[i] == next[i])
+      {
+        ++i;
+        continue;
+      }
+      const size_t first = i;
+      for (; i < m_rows.size() && !(m_rows[i] == next[i]); ++i)
+        m_rows[i] = std::move(next[i]);
+      Q_EMIT dataChanged(index(static_cast<int>(first)), index(static_cast<int>(i) - 1));
+    }
+  }
+
+  RefreshItems();
+  RowsChanged();
+  if (count() != oldCount)
+    Q_EMIT countChanged();
+}
+
+int CItemListModel::RowOf(const std::string& key) const
+{
+  const auto it = std::find(m_keys.begin(), m_keys.end(), key);
+  return it != m_keys.end() ? static_cast<int>(it - m_keys.begin()) : -1;
+}
+
+void CItemListModel::RefreshItems()
+{
+  IBackend* backend = Backend();
+  for (auto it = m_items.begin(); it != m_items.end();)
+  {
+    if (!it->second)
+    {
+      it = m_items.erase(it);
+      continue;
+    }
+    // an item whose row went keeps what it had
+    const int row = RowOf(it->first);
+    ItemData item;
+    if (row >= 0 && backend && m_handle >= 0 && backend->GetListItem(m_handle, row, item))
+      it->second->Set(item);
+    ++it;
+  }
+}
+
+QObject* CItemListModel::itemAt(int row)
+{
+  if (row < 0 || row >= count())
+    return nullptr;
+  QPointer<CMediaItem>& item = m_items[m_keys[row]];
+  if (!item)
+  {
+    item = new CMediaItem();
+    QQmlEngine::setObjectOwnership(item, QQmlEngine::JavaScriptOwnership);
+    item->SetInfoSource(
+        [model = QPointer<CItemListModel>(this), key = m_keys[row]](const std::string& label)
+        {
+          if (!model)
+            return std::string();
+          return model->info(model->RowOf(key), QString::fromStdString(label)).toStdString();
+        });
+    ItemData data;
+    IBackend* backend = Backend();
+    if (backend && m_handle >= 0 && backend->GetListItem(m_handle, row, data))
+      item->Set(data);
+    else
+      item->Set(ItemData{m_rows[row]});
+  }
+  return item;
+}
+
+QString CItemListModel::info(int row, const QString& label)
+{
+  IBackend* backend = Backend();
+  if (!backend || m_handle < 0 || row < 0 || row >= count())
+    return {};
+  return QString::fromStdString(backend->GetListItemLabel(m_handle, row, label.toStdString()));
+}
+
+bool CItemListModel::act(int row, const QVariant& action)
+{
+  IBackend* backend = Backend();
+  if (!backend || m_handle < 0 || row < 0 || row >= count())
+    return false;
+  bool numeric = false;
+  int id = action.toInt(&numeric);
+  if (!numeric)
+    id = backend->TranslateAction(action.toString().toStdString());
+  return id > 0 && backend->DoListItemAction(m_handle, row, id);
+}
+
+QVariantMap CItemListModel::get(int row) const
+{
+  QVariantMap map;
+  if (row < 0 || row >= count())
+    return map;
+  const QHash<int, QByteArray> roles = roleNames();
+  for (auto it = roles.constBegin(); it != roles.constEnd(); ++it)
+    map.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
+  return map;
+}
+
+int CItemListModel::indexOf(const QString& path) const
+{
+  const std::string p = path.toStdString();
+  for (size_t i = 0; i < m_rows.size(); ++i)
+  {
+    if (m_rows[i].path == p)
+      return static_cast<int>(i);
+  }
+  return -1;
+}
+
+CDirectoryModel::CDirectoryModel(QObject* parent) : CItemListModel(parent)
 {
 }
 
@@ -100,40 +400,6 @@ void CDirectoryModel::componentComplete()
   m_windowId = WindowIdOf(this);
   m_complete = true;
   Open();
-}
-
-int CDirectoryModel::rowCount(const QModelIndex& parent) const
-{
-  return parent.isValid() ? 0 : static_cast<int>(m_items.size());
-}
-
-QVariant CDirectoryModel::data(const QModelIndex& index, int role) const
-{
-  if (!index.isValid() || index.row() >= static_cast<int>(m_items.size()))
-    return {};
-  return RoleData(m_items[index.row()], role == Qt::DisplayRole ? LabelRole : role);
-}
-
-QHash<int, QByteArray> CDirectoryModel::roleNames() const
-{
-  return {
-      {LabelRole, "label"},
-      {Label2Role, "label2"},
-      {PathRole, "path"},
-      {IsFolderRole, "isFolder"},
-      {MediaTypeRole, "mediaType"},
-      {ArtRole, "art"},
-      {TitleRole, "title"},
-      {YearRole, "year"},
-      {RatingRole, "rating"},
-      {PlotRole, "plot"},
-      {DurationRole, "duration"},
-      {PlayCountRole, "playCount"},
-      {ResumePercentRole, "resumePercent"},
-      {SeasonRole, "season"},
-      {EpisodeRole, "episode"},
-      {ShowTitleRole, "showTitle"},
-  };
 }
 
 #define QTUI_SPEC_SETTER(setter, field, signal, Type, convert) \
@@ -178,13 +444,7 @@ void CDirectoryModel::SpecChanged()
     return;
   Close();
   m_loaded = false;
-  if (!m_items.empty())
-  {
-    beginResetModel();
-    m_items.clear();
-    endResetModel();
-    Q_EMIT countChanged();
-  }
+  ClearRows();
   Open();
   UpdateStatus();
 }
@@ -193,126 +453,46 @@ void CDirectoryModel::Open()
 {
   IBackend* backend = Backend();
   m_error = false;
-  if (m_handle >= 0 || !m_active || m_spec.path.empty() || !backend)
+  if (Handle() >= 0 || !m_active || m_spec.path.empty() || !backend)
   {
     UpdateStatus();
     return;
   }
-  m_handle = backend->OpenList(m_windowId, m_spec);
-  m_state = ListState{};
-  if (m_handle < 0)
+  const int handle = backend->OpenList(m_windowId, m_spec);
+  if (handle < 0)
   {
     m_error = true;
     UpdateStatus();
     return;
   }
-  if (CStateHub* hub = CStateHub::Instance())
-    hub->AddList(m_handle, this);
+  Attach(handle);
 }
 
 void CDirectoryModel::Close()
 {
-  if (m_handle < 0)
+  const int handle = Handle();
+  if (handle < 0)
     return;
-  if (CStateHub* hub = CStateHub::Instance())
-    hub->RemoveList(m_handle);
+  const bool wasUpdating = updating();
+  Attach(-1);
   if (IBackend* backend = Backend())
-    backend->CloseList(m_handle);
-  m_handle = -1;
-  if (m_state.updating)
-  {
-    m_state.updating = false;
+    backend->CloseList(handle);
+  if (wasUpdating)
     Q_EMIT updatingChanged();
-  }
 }
 
 void CDirectoryModel::ApplyState(const ListState& state)
 {
-  IBackend* backend = Backend();
-  if (!backend || m_handle < 0)
+  if (Handle() < 0)
     return;
-  const bool fetch = state.generation != 0 && state.generation != m_state.generation;
-  const bool updatingChange = state.updating != m_state.updating;
-  m_state = state;
+  const bool updatingChange = state.updating != updating();
+  const bool fetch = state.generation != 0 && state.generation != State().generation;
+  CItemListModel::ApplyState(state);
   if (fetch)
-  {
-    std::vector<ListItem> items = backend->GetListItems(m_handle);
     m_loaded = true;
-    Apply(std::move(items));
-  }
   if (updatingChange)
     Q_EMIT updatingChanged();
   UpdateStatus();
-}
-
-void CDirectoryModel::Apply(std::vector<ListItem>&& next)
-{
-  const int oldCount = count();
-  std::vector<std::string> cur = Keys(m_items);
-  const std::vector<std::string> want = Keys(next);
-  const std::unordered_set<std::string> wanted(want.begin(), want.end());
-
-  // Removals, last first, a run at a time.
-  for (int i = static_cast<int>(cur.size()) - 1; i >= 0;)
-  {
-    if (wanted.contains(cur[i]))
-    {
-      --i;
-      continue;
-    }
-    const int last = i;
-    while (i >= 0 && !wanted.contains(cur[i]))
-      --i;
-    beginRemoveRows({}, i + 1, last);
-    m_items.erase(m_items.begin() + i + 1, m_items.begin() + last + 1);
-    cur.erase(cur.begin() + i + 1, cur.begin() + last + 1);
-    endRemoveRows();
-  }
-
-  // What is left is in the new list: move it into place and insert the rest around it.
-  const std::unordered_set<std::string> kept(cur.begin(), cur.end());
-  for (size_t i = 0; i < want.size(); ++i)
-  {
-    if (i < cur.size() && cur[i] == want[i])
-      continue;
-    const int row = static_cast<int>(i);
-    if (kept.contains(want[i]))
-    {
-      const int from =
-          static_cast<int>(std::find(cur.begin() + row, cur.end(), want[i]) - cur.begin());
-      beginMoveRows({}, from, from, {}, row);
-      std::rotate(m_items.begin() + row, m_items.begin() + from, m_items.begin() + from + 1);
-      std::rotate(cur.begin() + row, cur.begin() + from, cur.begin() + from + 1);
-      endMoveRows();
-      continue;
-    }
-    size_t end = i;
-    while (end < want.size() && !kept.contains(want[end]))
-      ++end;
-    beginInsertRows({}, row, static_cast<int>(end) - 1);
-    m_items.insert(m_items.begin() + row, next.begin() + row,
-                   next.begin() + static_cast<int>(end));
-    cur.insert(cur.begin() + row, want.begin() + row, want.begin() + static_cast<int>(end));
-    endInsertRows();
-    i = end - 1;
-  }
-
-  // Rows whose data changed, a run at a time.
-  for (size_t i = 0; i < m_items.size();)
-  {
-    if (m_items[i] == next[i])
-    {
-      ++i;
-      continue;
-    }
-    const size_t first = i;
-    for (; i < m_items.size() && !(m_items[i] == next[i]); ++i)
-      m_items[i] = std::move(next[i]);
-    Q_EMIT dataChanged(index(static_cast<int>(first)), index(static_cast<int>(i) - 1));
-  }
-
-  if (count() != oldCount)
-    Q_EMIT countChanged();
 }
 
 void CDirectoryModel::UpdateStatus()
@@ -322,48 +502,10 @@ void CDirectoryModel::UpdateStatus()
     status = Error;
   else if (m_loaded)
     status = Ready;
-  else if (m_handle >= 0)
+  else if (Handle() >= 0)
     status = Loading;
   if (status == m_status)
     return;
   m_status = status;
   Q_EMIT statusChanged();
-}
-
-QString CDirectoryModel::info(int row, const QString& label)
-{
-  IBackend* backend = Backend();
-  if (!backend || m_handle < 0 || row < 0 || row >= count())
-    return {};
-  return QString::fromStdString(backend->GetListItemLabel(m_handle, row, label.toStdString()));
-}
-
-bool CDirectoryModel::Act(int row, ItemAction action)
-{
-  IBackend* backend = Backend();
-  if (!backend || m_handle < 0 || row < 0 || row >= count())
-    return false;
-  return backend->DoListItemAction(m_handle, row, action);
-}
-
-QVariantMap CDirectoryModel::get(int row) const
-{
-  QVariantMap map;
-  if (row < 0 || row >= count())
-    return map;
-  const QHash<int, QByteArray> roles = roleNames();
-  for (auto it = roles.constBegin(); it != roles.constEnd(); ++it)
-    map.insert(QString::fromLatin1(it.value()), RoleData(m_items[row], it.key()));
-  return map;
-}
-
-int CDirectoryModel::indexOf(const QString& path) const
-{
-  const std::string p = path.toStdString();
-  for (size_t i = 0; i < m_items.size(); ++i)
-  {
-    if (m_items[i].path == p)
-      return static_cast<int>(i);
-  }
-  return -1;
 }

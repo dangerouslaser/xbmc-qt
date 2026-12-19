@@ -116,36 +116,127 @@ struct ListState
   bool operator==(const ListState&) const = default;
 };
 
-//! A snapshot of one item of a list; fields that do not apply are empty or zero.
-struct ListItem
-{
-  std::string label;
-  std::string label2;
-  std::string path;
-  bool isFolder{false};
-  std::string mediaType; //!< ListItem.DBType: movie, tvshow, season, episode, album, ...
-  std::string title;
-  std::string showTitle;
-  std::string plot;
-  int year{0};
-  float rating{0.0f};
-  int duration{0}; //!< seconds
-  int playCount{0};
-  float resumePercent{0.0f};
-  int season{-1};
-  int episode{-1};
-  //! art type -> image URL as LoadImage() takes it: poster, fanart, thumb, icon, landscape, ...
-  std::vector<std::pair<std::string, std::string>> art;
+// Fields of an item, as list rows, MediaItem and the playing item carry them:
+// X(name, type, initial value), type String, Bool, Int or Number. Rows carry the row
+// fields; a full item (ItemData) carries the detail fields too.
+#define QTUI_ROW_FIELDS(X) \
+  X(label, String, ) \
+  X(label2, String, ) \
+  X(path, String, ) \
+  X(isFolder, Bool, false) \
+  X(isParentFolder, Bool, false) \
+  X(mediaType, String, ) /* ListItem.DBType: movie, tvshow, season, episode, album, ... */ \
+  X(dbId, Int, -1) \
+  X(title, String, ) \
+  X(tvShowTitle, String, ) \
+  X(year, Int, 0) \
+  X(season, Int, -1) \
+  X(episode, Int, -1) \
+  X(rating, Number, 0.0f) \
+  X(duration, Int, 0) /* seconds */ \
+  X(playCount, Int, 0) \
+  X(resumePercent, Number, 0.0f) \
+  X(isPlaying, Bool, false)
 
-  bool operator==(const ListItem&) const = default;
+// Formatted as Kodi's ListItem labels format them, spoiler rules applied.
+#define QTUI_DETAIL_FIELDS(X) \
+  X(originalTitle, String, ) \
+  X(plot, String, ) \
+  X(plotOutline, String, ) \
+  X(tagline, String, ) \
+  X(genre, String, ) \
+  X(director, String, ) \
+  X(writer, String, ) \
+  X(studio, String, ) \
+  X(country, String, ) \
+  X(mpaa, String, ) \
+  X(premiered, String, ) \
+  X(set, String, ) \
+  X(trailer, String, ) \
+  X(userRating, Int, 0) \
+  X(votes, Int, 0) \
+  X(videoResolution, String, ) \
+  X(videoCodec, String, ) \
+  X(videoAspect, String, ) \
+  X(hdrType, String, ) \
+  X(audioCodec, String, ) \
+  X(audioChannels, String, ) \
+  X(audioLanguage, String, ) \
+  X(subtitleLanguage, String, ) \
+  X(artist, String, ) \
+  X(album, String, ) \
+  X(trackNumber, Int, 0)
+
+#define QTUI_ITEM_String std::string
+#define QTUI_ITEM_Bool bool
+#define QTUI_ITEM_Int int
+#define QTUI_ITEM_Number float
+#define QTUI_ITEM_MEMBER(name, type, init) QTUI_ITEM_##type name{init};
+
+//! art type -> image URL as LoadImage() takes it: poster, fanart, thumb, icon, landscape, ...
+using ItemArt = std::vector<std::pair<std::string, std::string>>;
+
+//! One item of a list, as its row carries it; fields that do not apply keep their initial value.
+struct ItemRow
+{
+  QTUI_ROW_FIELDS(QTUI_ITEM_MEMBER)
+  //! Identity across refreshes: "db:<type>:<id>" for library items, else the path.
+  std::string key;
+  //! poster, thumb, fanart, landscape, clearlogo, banner, icon; with their fallbacks
+  ItemArt art;
+
+  bool operator==(const ItemRow&) const = default;
 };
 
-enum class ItemAction
+//! An item with every field, and all of its art.
+struct ItemData : ItemRow
 {
-  Activate, //!< what a click does: play, open or browse
-  Play,
-  Info,
-  ContextMenu,
+  QTUI_DETAIL_FIELDS(QTUI_ITEM_MEMBER)
+
+  bool operator==(const ItemData&) const = default;
+};
+
+struct CastMember
+{
+  std::string name;
+  std::string role;
+  std::string thumb;
+
+  bool operator==(const CastMember&) const = default;
+};
+
+struct StreamInfo
+{
+  std::string codec;
+  std::string language;
+  int channels{0}; //!< audio
+  int width{0}; //!< video
+  int height{0};
+  float aspect{0.0f};
+  std::string hdrType;
+
+  bool operator==(const StreamInfo&) const = default;
+};
+
+//! What an item's details have that its fields do not, read from the library on request.
+struct ItemDetails
+{
+  std::vector<CastMember> cast;
+  std::vector<StreamInfo> video;
+  std::vector<StreamInfo> audio;
+  std::vector<StreamInfo> subtitles;
+  std::vector<std::string> versions; //!< names of the item's versions, if it has more than one
+
+  bool operator==(const ItemDetails&) const = default;
+};
+
+//! A row whose item changed in place, in the list state of \p generation.
+struct RowUpdate
+{
+  int handle{-1};
+  uint32_t generation{0};
+  int row{0};
+  ItemRow item;
 };
 
 // State model: application state native windows follow, sent as changes once per frame.
@@ -168,6 +259,7 @@ enum StateDomain : uint32_t
   STATE_PLAYING_ITEM = 1u << 12,
   STATE_LISTS = 1u << 13, //!< open lists
   STATE_SETTINGS = 1u << 14, //!< watched settings
+  STATE_ITEMS = 1u << 15, //!< rows changed in place, item details loaded
 };
 
 //! Keyed state a native window asks for; followed by the backend once watched.
@@ -363,24 +455,6 @@ struct PlaybackSample
   bool operator==(const PlaybackSample&) const = default;
 };
 
-//! The playing item, as Player.Title, Player.Art(...) and friends give it.
-struct PlayingItem
-{
-  std::string title;
-  std::string label;
-  std::string mediaType; //!< movie, episode, song, channel, ...
-  std::string path;
-  std::string tvShowTitle;
-  std::string artist;
-  std::string album;
-  int season{-1};
-  int episode{-1};
-  int year{0};
-  std::vector<std::pair<std::string, std::string>> art;
-
-  bool operator==(const PlayingItem&) const = default;
-};
-
 //! What changed since the last TakeStateChanges(); a domain's field is valid if its bit is set.
 struct StateBatch
 {
@@ -394,15 +468,20 @@ struct StateBatch
   VolumeState volume;
   PlayerState player;
   PlaybackSample playback;
-  PlayingItem playingItem; //!< empty while nothing plays
+  ItemData playingItem; //!< empty while nothing plays
   std::vector<StateValue> values; //!< watched values that changed
   std::vector<std::pair<int, ListState>> lists; //!< open lists whose state changed, by handle
+  std::vector<RowUpdate> rows; //!< STATE_ITEMS: rows of open lists that changed in place
+  //! STATE_ITEMS: answers to RequestItemDetails(), by request
+  std::vector<std::pair<int, ItemDetails>> details;
 
   void Clear()
   {
     changed = 0;
     values.clear();
     lists.clear();
+    rows.clear();
+    details.clear();
   }
 };
 
@@ -468,19 +547,29 @@ public:
   virtual bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) = 0;
 
   // Native windows. Lists are fetched asynchronously; a list's rows are the
-  // items its last GetListItems() returned.
+  // items its last GetListItems() returned, changed in place by StateBatch::rows.
 
   //! \return a handle, or -1 if the list cannot be shown
   virtual int OpenList(int windowId, const ListSpec& spec) { return -1; }
   virtual void CloseList(int handle) {}
   //! Fetches the items of the list's state that StateBatch::lists last carried.
-  virtual std::vector<ListItem> GetListItems(int handle) { return {}; }
+  virtual std::vector<ItemRow> GetListItems(int handle) { return {}; }
+  //! The row's item with every field.
+  virtual bool GetListItem(int handle, int row, ItemData& item) { return false; }
   //! \param label an info label for the row's item: "ListItem.Studio" or "$INFO[ListItem.Studio]"
   virtual std::string GetListItemLabel(int handle, int row, const std::string& label)
   {
     return {};
   }
-  virtual bool DoListItemAction(int handle, int row, ItemAction action) { return false; }
+  //! Do what \p action (an action id, see TranslateAction()) does to the row's item.
+  virtual bool DoListItemAction(int handle, int row, int action) { return false; }
+  //! \return the id of an action by its name in Kodi's keymaps ("select", "info", ...); 0 if none
+  virtual int TranslateAction(const std::string& name) { return 0; }
+  /*!
+   * \brief Read a library item's details off the frame path.
+   * \return a request id for StateBatch::details, or 0 if the item has none
+   */
+  virtual int RequestItemDetails(const std::string& mediaType, int dbId) { return 0; }
 
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }

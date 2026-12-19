@@ -48,9 +48,12 @@ public:
 
   int OpenList(int windowId, const ListSpec& spec) override;
   void CloseList(int handle) override;
-  std::vector<ListItem> GetListItems(int handle) override;
+  std::vector<ItemRow> GetListItems(int handle) override;
+  bool GetListItem(int handle, int row, ItemData& item) override;
   std::string GetListItemLabel(int handle, int row, const std::string& label) override;
-  bool DoListItemAction(int handle, int row, ItemAction action) override;
+  bool DoListItemAction(int handle, int row, int action) override;
+  int TranslateAction(const std::string& name) override;
+  int RequestItemDetails(const std::string& mediaType, int dbId) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -87,7 +90,7 @@ private:
   };
   struct FixtureList
   {
-    std::vector<ListItem> items;
+    std::vector<ItemData> items;
     std::vector<std::unordered_map<std::string, std::string>> labels; //!< per item, lower-case
     double delay{0}; //!< ms from opening until the items are there
     double emptyAt{0}; //!< ms from ready until the list empties for emptyFor ms
@@ -104,6 +107,7 @@ private:
     ListState sent;
   };
   ListState StateOf(const OpenedList& opened) const;
+  const ItemData* FindListItem(int handle, int row) const;
   bool IsEmptied(const OpenedList& opened) const;
   struct VariableValue
   {
@@ -136,6 +140,9 @@ private:
   std::unordered_map<std::string, std::string> m_images; //!< read by worker threads
   std::unordered_map<std::string, FixtureList> m_lists;
   std::vector<OpenedList> m_opened;
+  std::unordered_map<std::string, ItemDetails> m_details; //!< by item key
+  std::vector<std::pair<int, ItemDetails>> m_detailRequests;
+  int m_lastRequest{0};
   double m_clock{0};
   FILE* m_log{nullptr};
   CStateStore m_state;

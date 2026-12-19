@@ -8,6 +8,7 @@
 
 #include "GuilibBackend.h"
 
+#include "ItemFields.h"
 #include "StateHooks.h"
 #include "StateTracker.h"
 #include "FileItem.h"
@@ -45,7 +46,10 @@
 #include "guilib/XBTF.h"
 #include "guilib/XBTFReader.h"
 #include "guilib/listproviders/DirectoryProvider.h"
-#include "music/tags/MusicInfoTag.h"
+#include "input/actions/ActionIDs.h"
+#include "input/actions/ActionTranslator.h"
+#include "jobs/JobManager.h"
+#include "media/MediaType.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "settings/lib/Setting.h"
@@ -54,7 +58,6 @@
 #include "utils/URIUtils.h"
 #include "utils/XBMCTinyXML.h"
 #include "utils/log.h"
-#include "video/VideoInfoTag.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
 
@@ -215,50 +218,6 @@ bool FromTexture(const CTexture* texture, KODI::QTUI::Image& image)
 
 //! Runs one task the backend posted to the GUI thread.
 constexpr int GUI_MSG_QTUI_TASK = GUI_MSG_USER + 0x5154;
-
-ListItem Snapshot(const CGUIListItem& listItem)
-{
-  ListItem out;
-  out.label = listItem.GetLabel();
-  out.label2 = listItem.GetLabel2();
-  out.isFolder = listItem.IsFolder();
-  for (const auto& [type, url] : listItem.GetArt())
-    out.art.emplace_back(type, url);
-  if (!listItem.IsFileItem())
-    return out;
-
-  const auto& item = static_cast<const CFileItem&>(listItem);
-  out.path = item.GetPath();
-  if (item.HasVideoInfoTag())
-  {
-    const CVideoInfoTag& tag = *item.GetVideoInfoTag();
-    out.mediaType = tag.m_type;
-    out.title = tag.GetTitle();
-    out.showTitle = tag.m_strShowTitle;
-    out.plot = tag.m_strPlot;
-    out.year = tag.GetYear();
-    out.rating = tag.GetRating().rating;
-    out.duration = static_cast<int>(tag.GetDuration());
-    out.playCount = tag.GetPlayCount();
-    const CBookmark resume = tag.GetResumePoint();
-    if (resume.IsPartWay())
-      out.resumePercent =
-          static_cast<float>(100.0 * resume.timeInSeconds / resume.totalTimeInSeconds);
-    out.season = tag.m_iSeason;
-    out.episode = tag.m_iEpisode;
-  }
-  else if (item.HasMusicInfoTag())
-  {
-    const MUSIC_INFO::CMusicInfoTag& tag = *item.GetMusicInfoTag();
-    out.mediaType = tag.GetType();
-    out.title = tag.GetTitle();
-    out.year = tag.GetYear();
-    out.rating = tag.GetRating();
-    out.duration = tag.GetDuration();
-    out.playCount = tag.GetPlayCount();
-  }
-  return out;
-}
 
 uint64_t KeyOf(int windowId, int controlId)
 {
@@ -850,8 +809,11 @@ int CGuilibBackend::OpenList(int windowId, const ListSpec& spec)
   // The window gives the context its labels and its items' visibility conditions are evaluated
   // in, as a container's window does; the provider needs no control.
   const int handle = m_nextList++;
-  m_lists.emplace(handle,
-                  List{windowId, std::make_shared<CListProvider>(&content, windowId), {}, {}, 0, {}});
+  List& list = m_lists[handle];
+  list.windowId = windowId;
+  list.provider = std::make_shared<CListProvider>(&content, windowId);
+  list.dynamic = (spec.path + spec.target + spec.sortBy + spec.sortOrder + spec.browse)
+                     .find('$') != std::string::npos;
   NotifyStateChanged(STATE_LISTS);
   return handle;
 }
@@ -862,11 +824,11 @@ void CGuilibBackend::CloseList(int handle)
   m_lists.erase(handle);
 }
 
-void CGuilibBackend::UpdateLists(StateBatch& batch, bool all)
+void CGuilibBackend::UpdateLists(StateBatch& batch, bool dynamic)
 {
   for (auto& [handle, list] : m_lists)
   {
-    if (!list.provider->TakeChanged() && !all)
+    if (!list.provider->TakeChanged() && !(dynamic && list.dynamic))
       continue;
     // as a container does every frame it is processed: starts and collects the directory jobs
     if (list.provider->Update(false))
@@ -889,18 +851,54 @@ void CGuilibBackend::UpdateLists(StateBatch& batch, bool all)
   }
 }
 
-std::vector<ListItem> CGuilibBackend::GetListItems(int handle)
+void CGuilibBackend::UpdateRows(StateBatch& batch, bool playing)
 {
-  std::vector<ListItem> items;
+  for (auto& [handle, list] : m_lists)
+  {
+    for (size_t i = 0; i < list.rows.size(); ++i)
+    {
+      const CGUIListItem& item = *list.rows[i].item;
+      if (item.GetInfoGeneration() == list.rows[i].generation &&
+          (!playing || IsPlaying(item, list.windowId) == list.rows[i].sent.isPlaying))
+        continue;
+      RowUpdate update{handle, list.rowsGeneration, static_cast<int>(i), {}};
+      list.rows[i].generation = item.GetInfoGeneration();
+      ReadRow(item, list.windowId, update.item);
+      if (update.item == list.rows[i].sent)
+        continue;
+      list.rows[i].sent = update.item;
+      batch.rows.push_back(std::move(update));
+    }
+  }
+}
+
+std::vector<ItemRow> CGuilibBackend::GetListItems(int handle)
+{
+  std::vector<ItemRow> items;
   List* list = FindList(handle);
   if (!list)
     return items;
 
-  list->rows = list->items;
-  items.reserve(list->rows.size());
-  for (const auto& item : list->rows)
-    items.push_back(Snapshot(*item));
+  list->rows.clear();
+  list->rows.reserve(list->items.size());
+  list->rowsGeneration = list->sent.generation;
+  items.reserve(list->items.size());
+  for (const auto& item : list->items)
+  {
+    Row& row = list->rows.emplace_back(Row{item, item->GetInfoGeneration(), {}});
+    ReadRow(*item, list->windowId, row.sent);
+    items.push_back(row.sent);
+  }
   return items;
+}
+
+bool CGuilibBackend::GetListItem(int handle, int row, ItemData& item)
+{
+  List* list = FindList(handle);
+  if (!list || row < 0 || row >= static_cast<int>(list->rows.size()))
+    return false;
+  ReadItem(*list->rows[row].item, list->windowId, item);
+  return true;
 }
 
 std::string CGuilibBackend::GetListItemLabel(int handle, int row, const std::string& label)
@@ -915,36 +913,62 @@ std::string CGuilibBackend::GetListItemLabel(int handle, int row, const std::str
     it = m_itemLabels
              .try_emplace({list->windowId, text}, text, std::string(), list->windowId)
              .first;
-  return it->second.GetItemLabel(list->rows[row].get());
+  return it->second.GetItemLabel(list->rows[row].item.get());
 }
 
-bool CGuilibBackend::DoListItemAction(int handle, int row, ItemAction action)
+bool CGuilibBackend::DoListItemAction(int handle, int row, int action)
 {
   List* list = FindList(handle);
   if (!list || row < 0 || row >= static_cast<int>(list->rows.size()))
     return false;
 
-  // what a container does with its provider for a click, play, info or context menu action
-  Post(
-      [provider = list->provider, item = list->rows[row], action]
-      {
-        switch (action)
-        {
-          case ItemAction::Activate:
-            provider->OnClick(item);
-            break;
-          case ItemAction::Play:
-            provider->OnPlay(item);
-            break;
-          case ItemAction::Info:
-            provider->OnInfo(item);
-            break;
-          case ItemAction::ContextMenu:
-            provider->OnContextMenu(item);
-            break;
-        }
-      });
+  // what a container does with its provider for these actions
+  bool (CListProvider::*method)(const std::shared_ptr<CGUIListItem>&);
+  switch (action)
+  {
+    case ACTION_SELECT_ITEM:
+      method = &CListProvider::OnClick;
+      break;
+    case ACTION_PLAYER_PLAY:
+      method = &CListProvider::OnPlay;
+      break;
+    case ACTION_SHOW_INFO:
+      method = &CListProvider::OnInfo;
+      break;
+    case ACTION_CONTEXT_MENU:
+      method = &CListProvider::OnContextMenu;
+      break;
+    default:
+      return false;
+  }
+  Post([provider = list->provider, item = list->rows[row].item, method]
+       { ((*provider).*method)(item); });
   return true;
+}
+
+int CGuilibBackend::TranslateAction(const std::string& name)
+{
+  unsigned int id = 0;
+  return KODI::ACTION::CActionTranslator::TranslateString(name, id) ? static_cast<int>(id) : 0;
+}
+
+int CGuilibBackend::RequestItemDetails(const std::string& mediaType, int dbId)
+{
+  if (dbId < 0 || (mediaType != MediaTypeMovie && mediaType != MediaTypeEpisode &&
+                   mediaType != MediaTypeTvShow && mediaType != MediaTypeMusicVideo))
+    return 0;
+  const int request = ++m_lastRequest;
+  CServiceBroker::GetJobManager()->Submit(
+      [details = m_details, request, mediaType, dbId]
+      {
+        ItemDetails read = ReadDetails(mediaType, dbId);
+        {
+          std::lock_guard lock(details->mutex);
+          details->answers.emplace_back(request, std::move(read));
+        }
+        NotifyStateChanged(STATE_ITEMS);
+      });
+  return request;
 }
 
 bool CGuilibBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
@@ -1006,17 +1030,26 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
 {
   m_state->Take(batch);
 
-  // Lists whose URL, sort or limit are info labels, items with visibility conditions and
-  // sources that become ready have no event: all lists are looked at once a second.
+  // Lists whose path, sort or limit are info labels have no event: they are looked at once a
+  // second.
   const unsigned int now = m_state->FrameTime();
-  const bool all = static_cast<int>(now - m_listsDue) >= 0;
-  if (all)
+  const bool dynamic = static_cast<int>(now - m_listsDue) >= 0;
+  if (dynamic)
     m_listsDue = now + 1000;
-  if ((batch.changed & STATE_LISTS) || all)
-    UpdateLists(batch, all);
-  batch.changed &= ~STATE_LISTS;
+  if ((batch.changed & STATE_LISTS) || dynamic)
+    UpdateLists(batch, dynamic);
+  if (batch.changed & (STATE_ITEMS | STATE_PLAYING_ITEM))
+    UpdateRows(batch, batch.changed & STATE_PLAYING_ITEM);
+  {
+    std::lock_guard lock(m_details->mutex);
+    batch.details = std::move(m_details->answers);
+    m_details->answers.clear();
+  }
+  batch.changed &= ~(STATE_LISTS | STATE_ITEMS);
   if (!batch.lists.empty())
     batch.changed |= STATE_LISTS;
+  if (!batch.rows.empty() || !batch.details.empty())
+    batch.changed |= STATE_ITEMS;
   return batch.changed != 0;
 }
 

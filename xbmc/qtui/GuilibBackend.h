@@ -80,9 +80,12 @@ public:
 
   int OpenList(int windowId, const ListSpec& spec) override;
   void CloseList(int handle) override;
-  std::vector<ListItem> GetListItems(int handle) override;
+  std::vector<ItemRow> GetListItems(int handle) override;
+  bool GetListItem(int handle, int row, ItemData& item) override;
   std::string GetListItemLabel(int handle, int row, const std::string& label) override;
-  bool DoListItemAction(int handle, int row, ItemAction action) override;
+  bool DoListItemAction(int handle, int row, int action) override;
+  int TranslateAction(const std::string& name) override;
+  int RequestItemDetails(const std::string& mediaType, int dbId) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -129,15 +132,32 @@ private:
     uint32_t generation{0};
   };
 
+  //! A row as the scene has it.
+  struct Row
+  {
+    std::shared_ptr<CGUIListItem> item;
+    uint64_t generation; //!< the item's info generation when it was read
+    ItemRow sent;
+  };
+
   //! A directory a native window shows, filled as a guilib container's <content> fills it.
   struct List
   {
-    int windowId;
+    int windowId{0};
     std::shared_ptr<CListProvider> provider;
+    bool dynamic{false}; //!< its spec has info labels
     std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
-    std::vector<std::shared_ptr<CGUIListItem>> rows; //!< as GetListItems() last returned them
+    std::vector<Row> rows; //!< as GetListItems() last returned them
+    uint32_t rowsGeneration{0}; //!< the generation rows are of
     uint32_t generation{0};
     ListState sent;
+  };
+
+  //! Answers of item details jobs; shared with the jobs, which may outlive the backend.
+  struct Details
+  {
+    std::mutex mutex;
+    std::vector<std::pair<int, ItemDetails>> answers;
   };
 
   struct Bundle
@@ -157,7 +177,10 @@ private:
   const CGUIListItem* FindItem(int windowId, const ItemRef& item);
   bool LoadBundled(const std::string& name, Image& image);
   List* FindList(int handle);
-  void UpdateLists(StateBatch& batch, bool all);
+  //! \param dynamic also the lists that have no event
+  void UpdateLists(StateBatch& batch, bool dynamic);
+  //! Rows whose items changed since they were read; \param playing all rows, for isPlaying
+  void UpdateRows(StateBatch& batch, bool playing);
   void Post(std::function<void()> task);
 
   CGUIWindowManager& m_windowManager;
@@ -174,6 +197,8 @@ private:
   std::unordered_map<int, List> m_lists;
   int m_nextList{0};
   unsigned int m_listsDue{0};
+  std::shared_ptr<Details> m_details{std::make_shared<Details>()};
+  int m_lastRequest{0};
   std::map<std::pair<int, std::string>, KODI::GUILIB::GUIINFO::CGUIInfoLabel> m_itemLabels;
   std::deque<std::function<void()>> m_posted;
 

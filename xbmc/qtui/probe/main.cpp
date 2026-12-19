@@ -504,14 +504,23 @@ public:
   void SubscribeState(uint32_t domains) override { native.state.Subscribe(domains); }
   StateValue WatchState(const StateKey& key) override { return native.state.Watch(key); }
   bool TakeStateChanges(StateBatch& batch) override { return native.TakeStateChanges(batch); }
-  std::vector<ListItem> GetListItems(int handle) override { return native.GetListItems(handle); }
+  std::vector<ItemRow> GetListItems(int handle) override { return native.GetListItems(handle); }
+  bool GetListItem(int handle, int row, ItemData& item) override
+  {
+    return native.GetListItem(handle, row, item);
+  }
   std::string GetListItemLabel(int handle, int row, const std::string& label) override
   {
     return native.GetListItemLabel(handle, row, label);
   }
-  bool DoListItemAction(int handle, int row, ItemAction action) override
+  bool DoListItemAction(int handle, int row, int action) override
   {
     return native.DoListItemAction(handle, row, action);
+  }
+  int TranslateAction(const std::string& name) override { return native.TranslateAction(name); }
+  int RequestItemDetails(const std::string& mediaType, int dbId) override
+  {
+    return native.RequestItemDetails(mediaType, dbId);
   }
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override
   {
@@ -1777,6 +1786,7 @@ int main(int argc, char** argv)
       .snapshot = [&reader](const std::string& name) { Snapshot(reader, name); }};
   NATIVE_PROBE::Run(probe);
   NATIVE_PROBE::RunState(probe);
+  NATIVE_PROBE::RunItems(probe);
 
   if (Snapshots())
   {

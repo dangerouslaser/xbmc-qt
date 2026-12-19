@@ -57,6 +57,12 @@ struct SField
     #f, [](S& s, const std::string& v) { s.f = static_cast<decltype(s.f)>(std::atof(v.c_str())); } \
   }
 
+#define QTUI_FIELD_String QTUI_T
+#define QTUI_FIELD_Bool QTUI_B
+#define QTUI_FIELD_Int QTUI_I
+#define QTUI_FIELD_Number QTUI_F
+#define QTUI_ITEM_SETTER(name, type, init) QTUI_FIELD_##type(ItemData, name),
+
 template<typename S>
 bool SetField(const std::vector<SField<S>>& fields,
               S& s,
@@ -325,7 +331,7 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
   }
   if (domain == "item")
   {
-    PlayingItem& item = state.playingItem;
+    ItemData& item = state.playingItem;
     if (field.starts_with("art."))
     {
       const std::string type = field.substr(4);
@@ -333,20 +339,24 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
       if (!value.empty())
         item.art.emplace_back(type, value);
     }
-    else if (!SetField<PlayingItem>(
-                 {QTUI_T(PlayingItem, title), QTUI_T(PlayingItem, label),
-                  QTUI_T(PlayingItem, mediaType), QTUI_T(PlayingItem, path),
-                  QTUI_T(PlayingItem, tvShowTitle), QTUI_T(PlayingItem, artist),
-                  QTUI_T(PlayingItem, album), QTUI_I(PlayingItem, season),
-                  QTUI_I(PlayingItem, episode), QTUI_I(PlayingItem, year)},
-                 item, field, value))
+    else if (!SetField<ItemData>({QTUI_ROW_FIELDS(QTUI_ITEM_SETTER)
+                                      QTUI_DETAIL_FIELDS(QTUI_ITEM_SETTER)},
+                                 item, field, value))
       return false;
+    item.key = item.dbId >= 0 && !item.mediaType.empty()
+                   ? "db:" + item.mediaType + ":" + std::to_string(item.dbId)
+                   : item.path;
     m_dirty |= STATE_PLAYING_ITEM;
     return true;
   }
   return false;
 }
 
+#undef QTUI_ITEM_SETTER
+#undef QTUI_FIELD_String
+#undef QTUI_FIELD_Bool
+#undef QTUI_FIELD_Int
+#undef QTUI_FIELD_Number
 #undef QTUI_B
 #undef QTUI_T
 #undef QTUI_I
