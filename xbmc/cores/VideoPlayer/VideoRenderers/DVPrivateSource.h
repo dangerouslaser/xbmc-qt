@@ -45,6 +45,8 @@ public:
    * come from the same value, also when the setting changes during a title. */
   bool MasterReference();
   bool DisplayReplaced();
+  /* The last Prepare() failed because the engine could not import the GUI buffer's layout. */
+  bool TakeOverlayRefused();
 private:
   bool Initialize(void* display, unsigned width, unsigned height);
   bool CloseVulkan();

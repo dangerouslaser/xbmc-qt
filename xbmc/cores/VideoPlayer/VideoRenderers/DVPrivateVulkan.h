@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 /* yblod's engine on Vulkan compute (DVVK_LIBRARY, yblod-engine/vk), YBLOD's
@@ -107,6 +108,8 @@ public:
   void Reset();
   /* A reset did not complete: the engine takes no more frames until Close(). */
   bool Failed() const { return m_failed; }
+  /* Render() failed because the engine could not import the GUI buffer's layout (once). */
+  bool TakeOverlayRefused() { return std::exchange(m_overlayRefused, false); }
   bool Close();
 private:
   bool InitializeGui(unsigned index);
@@ -204,6 +207,7 @@ private:
   unsigned m_elScaler{kElScalerAnnexB}, m_reports{0}, m_colourReports{0}, m_rangeReports{0};
   bool m_fel{true};
   bool m_failed{false}; // a checked reset failed: no more frames until Close
+  bool m_overlayRefused{false};
   // CM4 / L2 options for every frame (DV_VULKAN_CM4, DV_VULKAN_NO_L2), and
   // the last result reported.
   uint32_t m_dmOptions{0}, m_lastDmStatus{UINT32_MAX};

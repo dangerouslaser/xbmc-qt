@@ -147,6 +147,11 @@ bool CDVPrivateSource::Initialize(void* display, unsigned width, unsigned height
   return false;
 }
 
+bool CDVPrivateSource::TakeOverlayRefused()
+{
+  return m_vulkan && m_vulkan->TakeOverlayRefused();
+}
+
 bool CDVPrivateSource::CloseVulkan()
 {
   // The engine's imports go before their GBM storage.

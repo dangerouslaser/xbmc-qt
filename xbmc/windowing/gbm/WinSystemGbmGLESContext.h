@@ -141,8 +141,9 @@ private:
   struct gbm_bo* m_guiBo{nullptr};
   EGLImageKHR m_guiImage{EGL_NO_IMAGE_KHR};
   int m_guiBoFd{-1};
-  uint32_t m_guiBoStride{0};
-  uint32_t m_guiBoOffset{0};
+  uint32_t m_guiBoPlanes{0};
+  uint32_t m_guiBoStrides[4]{};
+  uint32_t m_guiBoOffsets[4]{};
   uint64_t m_guiBoModifier{0};
   bool m_guiShareFailed{false}; // not again: the engine copies the texture
   bool m_guiCompositing{false};

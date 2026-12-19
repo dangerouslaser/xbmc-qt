@@ -1143,11 +1143,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
     static const bool skipUnchanged = !EnvIs("DV_PRIVATE_GUI_UNCHANGED_SKIP", "0");
     const bool unchanged = skipUnchanged && m_guiShown && m_guiDirectSet &&
                            overlay->writes == m_gui.writes && overlay->texture == m_gui.texture &&
-                           overlay->flipY == m_gui.flipY && overlay->dmabufFd == m_gui.dmabufFd &&
-                           overlay->dmabufFormat == m_gui.dmabufFormat &&
-                           overlay->dmabufStride == m_gui.dmabufStride &&
-                           overlay->dmabufOffset == m_gui.dmabufOffset &&
-                           overlay->dmabufModifier == m_gui.dmabufModifier;
+                           overlay->flipY == m_gui.flipY && overlay->SameBuffer(m_gui);
     if (!unchanged)
     {
       // Flushed, the GUI's writes are fenced on the buffer, and the engine's
@@ -1158,13 +1154,20 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
       gui.height = m_height;
       gui.format = overlay->dmabufFormat;
       gui.modifier = overlay->dmabufModifier;
-      gui.num_planes = 1;
-      gui.fd[0] = overlay->dmabufFd;
-      gui.fd[1] = gui.fd[2] = gui.fd[3] = -1;
-      gui.offset[0] = overlay->dmabufOffset;
-      gui.stride[0] = overlay->dmabufStride;
+      gui.num_planes = std::clamp(overlay->dmabufPlanes, 1u, DVPrivateOverlay::kMaxPlanes);
+      for (unsigned plane = 0; plane < DVPrivateOverlay::kMaxPlanes; ++plane)
+      {
+        const bool used = plane < gui.num_planes;
+        gui.fd[plane] = used ? overlay->dmabufFd : -1;
+        gui.offset[plane] = used ? overlay->dmabufOffsets[plane] : 0;
+        gui.stride[plane] = used ? overlay->dmabufStrides[plane] : 0;
+      }
       if (m_setOverlayEx(m_engine, &gui, ++m_guiId, DVVK_OVERLAY_FLIP_Y) != 0)
       {
+        // The engine cannot import this layout: the window allocates another.
+        m_overlayRefused = true;
+        CLog::Log(LOGWARNING, "Vulkan engine refused the GUI buffer: modifier {:#x}, {} planes",
+                  gui.modifier, gui.num_planes);
         m_guiShown = m_guiDirectSet = false;
         return -1;
       }

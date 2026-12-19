@@ -588,8 +588,9 @@ bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& f
   const std::string layoutNote = failure.empty() ? "" : failure + "; then ";
   m_guiBoFd = gbm_bo_get_fd(m_guiBo);
   const int fdErrno = errno;
-  m_guiBoStride = gbm_bo_get_stride(m_guiBo);
-  m_guiBoOffset = gbm_bo_get_offset(m_guiBo, 0);
+  m_guiBoPlanes = 1;
+  m_guiBoStrides[0] = gbm_bo_get_stride(m_guiBo);
+  m_guiBoOffsets[0] = gbm_bo_get_offset(m_guiBo, 0);
   m_guiBoModifier = gbm_bo_get_modifier(m_guiBo);
   if (m_guiBoModifier == DRM_FORMAT_MOD_INVALID)
     m_guiBoModifier = DRM_FORMAT_MOD_LINEAR;
@@ -602,8 +603,8 @@ bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& f
   const EGLint attrs[] = {EGL_WIDTH, width, EGL_HEIGHT, height,
       EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ABGR8888,
       EGL_DMA_BUF_PLANE0_FD_EXT, m_guiBoFd,
-      EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(m_guiBoOffset),
-      EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(m_guiBoStride),
+      EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(m_guiBoOffsets[0]),
+      EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(m_guiBoStrides[0]),
       EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLint>(m_guiBoModifier & 0xffffffff),
       EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, static_cast<EGLint>(m_guiBoModifier >> 32), EGL_NONE};
   m_guiImage = create(m_eglContext.GetEGLDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
@@ -611,8 +612,8 @@ bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& f
   {
     failure = StringUtils::Format(
         "{}EGL image: eglCreateImageKHR error {:#x} (modifier {:#x}, stride {}, offset {})",
-        layoutNote, static_cast<unsigned>(eglGetError()), m_guiBoModifier, m_guiBoStride,
-        m_guiBoOffset);
+        layoutNote, static_cast<unsigned>(eglGetError()), m_guiBoModifier, m_guiBoStrides[0],
+        m_guiBoOffsets[0]);
     return false;
   }
   // The FBO's texture takes the buffer as its storage (its sampling state stays).
@@ -670,6 +671,7 @@ void CWinSystemGbmGLESContext::CleanupGuiFbo()
     gbm_bo_destroy(m_guiBo);
   m_guiImage = EGL_NO_IMAGE_KHR;
   m_guiBoFd = -1;
+  m_guiBoPlanes = 0;
   m_guiBo = nullptr;
 }
 
@@ -2088,8 +2090,9 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
       {
         gui.dmabufFd = m_guiBoFd;
         gui.dmabufFormat = DRM_FORMAT_ABGR8888;
-        gui.dmabufStride = m_guiBoStride;
-        gui.dmabufOffset = m_guiBoOffset;
+        gui.dmabufPlanes = m_guiBoPlanes;
+        std::copy(std::begin(m_guiBoStrides), std::end(m_guiBoStrides), gui.dmabufStrides);
+        std::copy(std::begin(m_guiBoOffsets), std::end(m_guiBoOffsets), gui.dmabufOffsets);
         gui.dmabufModifier = m_guiBoModifier;
       }
     }

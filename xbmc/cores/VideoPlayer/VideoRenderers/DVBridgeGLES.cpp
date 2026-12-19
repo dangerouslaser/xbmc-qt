@@ -270,6 +270,11 @@ gbm_bo* CDVBridgeGLES::GetPrivateScanout()
   return bo;
 }
 
+bool CDVBridgeGLES::TakeOverlayRefused()
+{
+  return m_source && m_source->TakeOverlayRefused();
+}
+
 bool CDVBridgeGLES::DisplayReplaced()
 { return !m_source || m_source->DisplayReplaced(); }
 
