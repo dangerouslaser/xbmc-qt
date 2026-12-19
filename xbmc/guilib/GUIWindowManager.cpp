@@ -224,6 +224,8 @@ void CGUIWindowManager::Initialize()
   LoadNotOnDemandWindows();
 #ifdef HAVE_QTUI
   m_qtUi->LoadSkin();
+  for (const auto& [id, window] : m_mapWindows)
+    m_qtUi->PrepareWindow(*window);
 #endif
 
   CServiceBroker::GetAppMessenger()->RegisterReceiver(this);
