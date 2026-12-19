@@ -1,12 +1,15 @@
-// qtui-when: Container.Content(movies) | String.StartsWith(Container.FolderPath,videodb://movies/) | String.StartsWith(Container.FolderPath,library://video/movies/)
+// qtui-when: Container.Content(movies) | Container.Content(tvshows) | Container.Content(seasons) | Container.Content(episodes) | String.StartsWith(Container.FolderPath,videodb://movies/) | String.StartsWith(Container.FolderPath,library://video/movies/) | String.StartsWith(Container.FolderPath,videodb://tvshows/) | String.StartsWith(Container.FolderPath,library://video/tvshows/)
 import QtQuick
 import Kodi
 
-// The video library's movie levels. Films and sets as a showcase: the focused
-// one large at the top over its fanart, the poster wall below, its focused
-// row always the first one under the hero; or as a wall of posters, dense,
-// the focused one named above it. Other levels (the library's nodes, genres,
-// years, actors) as cards under the focused one's name. Kodi's media window
+// The video library's movie and TV levels. Films, sets, shows and seasons
+// as a showcase: the focused one large at the top over its fanart, the
+// poster wall below, its focused row always the first one under the hero;
+// or as a wall of posters, dense, the focused one named above it. A
+// season's episodes as a list of rows beside its poster. Going into a show
+// or a season and back, its poster flies to where the next level shows it.
+// Other levels (the library's nodes, genres, years, actors) as cards under
+// the focused one's name. Kodi's media window
 // stays the controller: it lists, sorts and filters, opens, plays and goes
 // back; this shows its items, moves its selection, and offers its options
 // in a blade from the left.
@@ -86,16 +89,19 @@ FocusScope {
         }
     }
 
-    readonly property bool showcase: media.content === "movies" || media.content === "sets"
+    readonly property bool showcase: ["movies", "sets", "tvshows", "seasons"].includes(media.content)
+    readonly property bool episodes: media.content === "episodes"
 
-    // The native views of films and sets, each for the skin's views of its
-    // kind: Kodi keeps the one chosen for the content, and with native
-    // windows off the skin shows that.
+    // The native views of films, sets, shows and seasons, each for the
+    // skin's views of its kind: Kodi keeps the one chosen for the content,
+    // and with native windows off the skin shows that.
     readonly property var layouts: [
         { name: "Showcase", ids: [54, 51, 53, 501, 502, 50, 55, 504] },
         { name: "Wall", ids: [500, 52] }
     ]
     readonly property string layout: {
+        if (episodes)
+            return "Episodes"
         if (!showcase)
             return "Cards"
         const id = media.view.id
@@ -115,10 +121,12 @@ FocusScope {
         return choices
     }
     readonly property bool dense: layout === "Wall"
+    // The rows start at the top, under no hero.
+    readonly property bool heroless: dense || episodes
     // Another view of the same rows rises in.
     property string shownLayout
     onLayoutChanged: {
-        if (shownLayout !== "" && shownLayout !== "Cards" && layout !== "Cards") {
+        if (["Showcase", "Wall"].includes(shownLayout) && ["Showcase", "Wall"].includes(layout)) {
             leaving = MediaWindow.Jump
             arrive = 0
             arrival.restart()
@@ -128,12 +136,14 @@ FocusScope {
         Qt.callLater(wall.place, true)
     }
 
-    readonly property int columns: dense ? 9 : showcase ? 8 : 5
-    readonly property size tileSize: dense ? Qt.size(172, 258) : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
-    readonly property real gap: dense ? 20 : Style.gap
-    readonly property real wallTop: dense ? 156 : 452
-    readonly property real rowHeight: tileSize.height + (dense ? 24 : 30)
-    readonly property int pageRows: Math.max(1, (dense ? Math.floor : Math.round)((height - wallTop) / rowHeight))
+    readonly property int columns: episodes ? 1 : dense ? 9 : showcase ? 8 : 5
+    readonly property size tileSize: episodes ? Qt.size(1180, 184) : dense ? Qt.size(172, 258)
+                                     : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
+    readonly property real gap: episodes ? 0 : dense ? 20 : Style.gap
+    readonly property real episodesTop: 176
+    readonly property real wallTop: episodes ? episodesTop : dense ? 156 : 452
+    readonly property real rowHeight: tileSize.height + (episodes ? 16 : dense ? 24 : 30)
+    readonly property int pageRows: Math.max(1, (heroless ? Math.floor : Math.round)((height - wallTop) / rowHeight))
 
     // Where focus moved to, for the hero: x -1 left, 1 right; y -1 up, 1 down.
     property point direction: Qt.point(1, 0)
@@ -223,13 +233,43 @@ FocusScope {
         const it = media.current
         if (!media.ready || media.currentIndex < 0 || !it.key)
             return null
+        const season = it.mediaType === "season"
+        const show = media.properties.showtitle || it.tvShowTitle
         return {
             key: it.key, kind: showcase ? "poster" : "category", mediaType: it.mediaType,
-            label: it.label, label2: it.label2, title: it.title, tvShowTitle: it.tvShowTitle,
-            season: it.season, episode: it.episode, art: it.art, year: it.year,
-            rating: it.rating, duration: it.duration, genre: it.genre, mpaa: it.mpaa,
-            plot: it.plot, resumePercent: it.resumePercent, badges: showcase ? badges(it) : []
+            label: it.label, label2: it.label2,
+            // a season under its show's name and logo
+            title: season && show ? show : it.title,
+            tvShowTitle: it.tvShowTitle, season: it.season, episode: it.episode,
+            art: season && !it.art.clearlogo && media.art["tvshow.clearlogo"]
+                 ? Object.assign({ clearlogo: media.art["tvshow.clearlogo"] }, it.art) : it.art,
+            year: it.year, rating: it.rating, duration: it.duration, genre: it.genre, mpaa: it.mpaa,
+            plot: it.plot || (season ? media.properties.showplot || "" : ""),
+            resumePercent: it.resumePercent, badges: showcase ? badges(it) : [],
+            lead: lead(it), watched: watchedLine(it)
         }
+    }
+
+    // What a show or a season holds, before the rest of its facts.
+    function lead(it) {
+        if (it.mediaType === "tvshow")
+            return [it.season > 1 ? it.season + " seasons" : "", it.episode > 0 ? it.episode + " episodes" : ""]
+                   .filter(part => part).join("  ·  ")
+        if (it.mediaType === "season")
+            return it.season >= 0 && it.totalEpisodes > 0 ? it.label + "  ·  " + it.totalEpisodes + " episodes"
+                                                          : it.label
+        return ""
+    }
+
+    // How far through a show or season is: { share 0..1, text }; null for
+    // other items, and those not started.
+    function watchedLine(it) {
+        if (it.totalEpisodes <= 0 || it.watchedEpisodes <= 0)
+            return null
+        if (it.watchedEpisodes >= it.totalEpisodes)
+            return { share: 1, text: "Watched" }
+        return { share: it.watchedEpisodes / it.totalEpisodes,
+                 text: it.watchedEpisodes + " of " + it.totalEpisodes + " watched" }
     }
     property var heroItem: null
     onFocusedItemChanged: if (!fast) heroItem = focusedItem
@@ -259,10 +299,13 @@ FocusScope {
         active: nav.visible
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
-            fanart: nav.heroItem && !nav.stale ? nav.heroItem.art.fanart || nav.heroItem.art.landscape || "" : ""
-            // The heading and the hero's text, or the wall's caption, from
-            // the top left; the clock.
+            fanart: nav.stale ? "" : nav.heroItem && (nav.heroItem.art.fanart || nav.heroItem.art.landscape)
+                                     || media.art["tvshow.fanart"] || ""
+            // The heading and the hero's text, the wall's caption or the
+            // season's, from the top left; the clock.
             textArea: {
+                if (nav.episodes)
+                    return Qt.rect(0, 0, (seasonPanel.x + seasonPanel.width) / width, (seasonPanel.y + seasonPanel.height) / height)
                 if (nav.dense) {
                     const right = Math.max(heading.x + heading.contentWidth,
                                            caption.x + captionTitle.contentWidth,
@@ -333,6 +376,10 @@ FocusScope {
                 if (!it)
                     return ""
                 const parts = []
+                if (it.lead)
+                    parts.push(it.lead)
+                if (it.watched)
+                    parts.push(it.watched.text)
                 if (it.year > 0)
                     parts.push(it.year)
                 if (it.rating > 0)
@@ -358,13 +405,180 @@ FocusScope {
         y: 60
         width: 1040
         height: nav.wallTop - 28 - y
+        // kept while the episodes show: it may have a change of item pending
         active: nav.visible && !nav.dense
-        visible: !nav.stale
+        visible: !nav.stale && !nav.episodes
         opacity: nav.reveal
         sourceComponent: Hero {
-            item: nav.heroItem
+            item: nav.episodes ? null : nav.heroItem
             direction: nav.direction
             repeating: nav.repeating || nav.fast
+        }
+    }
+
+    // A season's episodes: how many are watched, and the one to watch next,
+    // the one partly watched or else the first unwatched after the last
+    // watched, in the order they aired (next, its index; -1 for none); what
+    // the season panel shows. Kept as it was while the episodes leave.
+    property var episodeState: ({ watched: 0, total: 0, next: -1, nextRow: null, seasons: 0, season: -1,
+                                  shows: 0, poster: "", logo: "", show: "", label: "" })
+    function countEpisodes() {
+        if (!episodes)
+            return
+        const state = { watched: 0, total: 0, next: -1, nextRow: null, seasons: 0, season: -1, shows: 0,
+                        poster: media.art["season.poster"] || media.art["tvshow.poster"] || "",
+                        logo: media.art["tvshow.clearlogo"] || "", show: media.properties.showtitle || "" }
+        const seasons = new Set(), shows = new Set()
+        let resumed = -1, lastWatched = -1
+        const list = []
+        for (let i = 0; i < media.count; ++i) {
+            const row = media.get(i)
+            if (row.mediaType !== "episode")
+                continue
+            const order = Math.max(0, row.season) * 100000 + row.episode
+            ++state.total
+            seasons.add(row.season)
+            shows.add(row.tvShowTitle)
+            if (row.playCount > 0) {
+                ++state.watched
+                lastWatched = Math.max(lastWatched, order)
+            }
+            if (row.resumePercent > 0 && (resumed < 0 || order < list[resumed].order))
+                resumed = list.length
+            list.push({ index: i, order: order, unwatched: row.playCount <= 0 })
+        }
+        state.seasons = seasons.size
+        if (seasons.size === 1)
+            state.season = seasons.values().next().value
+        state.shows = shows.size
+        const first = rows => rows.reduce((best, row) => !best || row.order < best.order ? row : best, null)
+        const next = resumed >= 0 ? list[resumed]
+                   : first(list.filter(row => row.unwatched && row.order > lastWatched))
+                     || first(list.filter(row => row.unwatched))
+        state.next = next ? next.index : -1
+        state.nextRow = next ? media.get(next.index) : null
+        // a show of one season opens on its episodes, under the show's name
+        state.label = state.season > 0 && media.label === state.show ? "Season " + state.season : media.label
+        episodeState = state
+    }
+    onEpisodesChanged: Qt.callLater(countEpisodes)
+    Connections {
+        target: media
+        function onModelReset() { Qt.callLater(nav.countEpisodes) }
+        function onRowsInserted() { Qt.callLater(nav.countEpisodes) }
+        function onRowsRemoved() { Qt.callLater(nav.countEpisodes) }
+        function onDataChanged() { Qt.callLater(nav.countEpisodes) }
+        function onLayoutChanged() { Qt.callLater(nav.countEpisodes) }
+    }
+
+    // The season the episodes are of: its poster (where the drill lands),
+    // its show, how much of it is watched and what is next.
+    Column {
+        id: seasonPanel
+
+        readonly property string poster: nav.episodeState.poster
+        readonly property string logo: nav.episodeState.logo
+        readonly property string show: nav.episodeState.show
+        readonly property var next: nav.episodeState.nextRow
+        // the episodes are leaving
+        property bool leaving: false
+
+        x: 96
+        y: nav.episodesTop
+        width: 500
+        spacing: 18
+        visible: !nav.stale && (nav.episodes || leaving && ghost.visible)
+        opacity: nav.reveal * (nav.episodes ? nav.arrive : 1 - ghost.gone)
+
+        Artwork {
+            id: seasonPoster
+            width: 260
+            height: 390
+            radius: 0
+            source: seasonPanel.poster
+            fallbackIcon: Style.typeIcon("season")
+            // while it flies
+            opacity: nav.drillKey === "season" || drill.from && drill.fromKey === "season" ? 0 : 1
+        }
+
+        Item {
+            width: parent.width
+            height: seasonLogo.status === Image.Ready ? 110 : showName.implicitHeight
+            visible: seasonPanel.show !== "" || seasonLogo.status === Image.Ready
+
+            Image {
+                id: seasonLogo
+                width: Math.min(440, parent.width)
+                height: 110
+                fillMode: Image.PreserveAspectFit
+                horizontalAlignment: Image.AlignLeft
+                sourceSize: Qt.size(width, height)
+                source: seasonPanel.logo ? Kodi.image(seasonPanel.logo) : ""
+            }
+            Text {
+                id: showName
+                width: parent.width
+                visible: seasonLogo.status !== Image.Ready
+                text: seasonPanel.show
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 44
+                lineHeight: 0.92
+                color: Style.text
+            }
+        }
+
+        Text {
+            width: parent.width
+            text: nav.episodeState.label + (nav.episodeState.total > 0 ? "  ·  " + nav.episodeState.total + " episodes" : "")
+            elide: Text.ElideRight
+            font.family: Style.font
+            font.pixelSize: 27
+            color: "#d8f0f0f0"
+        }
+
+        Row {
+            readonly property var counts: nav.episodeState
+            visible: counts.watched > 0
+            height: 26
+            spacing: 18
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 220
+                height: 6
+                color: "#38ffffff"
+
+                Rectangle {
+                    width: parent.width * parent.parent.counts.watched / Math.max(1, parent.parent.counts.total)
+                    height: parent.height
+                    color: Style.accent
+                }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: parent.counts.watched >= parent.counts.total ? "Watched"
+                      : parent.counts.watched + " of " + parent.counts.total + " watched"
+                font.family: Style.font
+                font.pixelSize: 23
+                color: "#d8f0f0f0"
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: seasonPanel.next !== null
+            text: !seasonPanel.next ? ""
+                  : (seasonPanel.next.resumePercent > 0 ? "Continue  " : "Next up  ")
+                    + (nav.episodeState.seasons > 1 ? "S" + seasonPanel.next.season + " " : "")
+                    + "E" + seasonPanel.next.episode + "  " + (seasonPanel.next.title || seasonPanel.next.label)
+            elide: Text.ElideRight
+            font.family: Style.font
+            font.pixelSize: 23
+            color: Style.accent
         }
     }
 
@@ -445,17 +659,28 @@ FocusScope {
         const tiles = []
         forTilesOnScreen((child, x, y) => tiles.push({
             key: child.key, x: x, y: y, width: child.width, height: child.height,
-            opacity: wall.fade(child) * wall.opacity, poster: nav.showcase,
+            opacity: wall.fade(child) * wall.opacity,
+            kind: nav.episodes ? "episode" : nav.showcase ? "poster" : "category",
             label: child.label, art: child.art, lit: child.lit,
-            resumePercent: child.resumePercent || 0, mediaType: child.mediaType || ""
+            resumePercent: child.resumePercent || 0, mediaType: child.mediaType || "",
+            playCount: child.playCount || 0, totalEpisodes: child.totalEpisodes || 0,
+            watchedEpisodes: child.watchedEpisodes || 0, image: child.image || "",
+            title: child.title || "", tvShowTitle: child.tvShowTitle || "",
+            season: child.season === undefined ? -1 : child.season,
+            episode: child.episode === undefined ? -1 : child.episode,
+            duration: child.duration || 0, rating: child.rating || 0, item: child.item || null,
+            nextUp: !!child.nextUp, seasonShown: !!child.seasonShown, showShown: !!child.showShown
         }))
         return tiles
     }
 
     function leave(navigation) {
         leaving = navigation
+        const tiles = tilesOnScreen()
+        seasonPanel.leaving = episodes
+        drill.begin(navigation, tiles)
         ghost.shrink = false
-        ghost.tiles = tilesOnScreen()
+        ghost.tiles = tiles.filter(tile => tile.key !== drill.fromKey)
         departure.duration = 220
         departure.restart()
         arrive = 0
@@ -608,7 +833,34 @@ FocusScope {
                         art: shadowTile.modelData.art
                         resumePercent: shadowTile.modelData.resumePercent
                         mediaType: shadowTile.modelData.mediaType
+                        playCount: shadowTile.modelData.playCount
+                        totalEpisodes: shadowTile.modelData.totalEpisodes
+                        watchedEpisodes: shadowTile.modelData.watchedEpisodes
                         lit: shadowTile.modelData.lit
+                        width: shadowTile.width
+                        height: shadowTile.height
+                    }
+                }
+                Component {
+                    id: episodeGhost
+                    EpisodeRow {
+                        readonly property var tile: shadowTile.modelData
+                        index: 0
+                        label: tile.label
+                        title: tile.title
+                        tvShowTitle: tile.tvShowTitle
+                        art: tile.art
+                        season: tile.season
+                        episode: tile.episode
+                        duration: tile.duration
+                        rating: tile.rating
+                        playCount: tile.playCount
+                        resumePercent: tile.resumePercent
+                        item: tile.item
+                        lit: tile.lit
+                        nextUp: tile.nextUp
+                        seasonShown: tile.seasonShown
+                        showShown: tile.showShown
                         width: shadowTile.width
                         height: shadowTile.height
                     }
@@ -625,7 +877,8 @@ FocusScope {
                     }
                 }
                 Loader {
-                    sourceComponent: shadowTile.modelData.poster ? posterGhost : categoryGhost
+                    sourceComponent: shadowTile.modelData.kind === "poster" ? posterGhost
+                                     : shadowTile.modelData.kind === "episode" ? episodeGhost : categoryGhost
                 }
             }
         }
@@ -702,8 +955,8 @@ FocusScope {
 
         // The row above the focused one scrolls up beneath the hero and fades;
         // in the dense wall it scrolls out at the top.
-        x: (nav.width - nav.columns * cellWidth + nav.gap) / 2
-        y: nav.dense ? nav.wallTop : nav.wallTop - nav.rowHeight
+        x: nav.episodes ? nav.width - 96 - cellWidth : (nav.width - nav.columns * cellWidth + nav.gap) / 2
+        y: nav.heroless ? nav.wallTop : nav.wallTop - nav.rowHeight
         width: nav.columns * cellWidth
         height: nav.height - y
         opacity: nav.stale ? 0 : nav.reveal * nav.dim * nav.arrive * nav.jump * nav.thaw
@@ -723,7 +976,7 @@ FocusScope {
 
         cellWidth: nav.tileSize.width + nav.gap
         cellHeight: nav.rowHeight
-        topMargin: nav.dense ? 0 : nav.rowHeight
+        topMargin: nav.heroless ? 0 : nav.rowHeight
         bottomMargin: height
         interactive: false
         reuseItems: true
@@ -732,7 +985,7 @@ FocusScope {
         currentIndex: -1
         keyNavigationEnabled: false
         model: media
-        delegate: nav.showcase ? poster : category
+        delegate: nav.episodes ? episodeRow : nav.showcase ? poster : category
 
         // Where contentY is headed: the focused row a row below the top.
         property real scroll: -nav.rowHeight
@@ -745,9 +998,9 @@ FocusScope {
         // Where contentY goes for the focused row.
         function placement() {
             const row = Math.floor(Math.max(0, media.currentIndex) / nav.columns)
-            // the dense wall stays full at its end
+            // the dense wall and the episodes stay full at their end
             const last = Math.floor((media.count - 1) / nav.columns)
-            return (nav.dense ? Math.max(0, Math.min(row - 1, last - nav.pageRows + 1)) : row - 1)
+            return (nav.heroless ? Math.max(0, Math.min(row - 1, last - nav.pageRows + 1)) : row - 1)
                    * nav.rowHeight
         }
 
@@ -845,9 +1098,9 @@ FocusScope {
         }
 
         // Up to the hero's edge a row shows whole; beneath it, it fades. The
-        // dense wall's top row fades as it leaves.
+        // dense wall's and the episodes' top row fades as it leaves.
         function fade(item) {
-            if (nav.dense)
+            if (nav.heroless)
                 return Math.max(0, Math.min(1, 1 + (item.y - contentY) / (nav.rowHeight * 0.3)))
             return Math.max(0, Math.min(1, (item.y - contentY - 40) / (nav.rowHeight - 40)))
         }
@@ -894,11 +1147,59 @@ FocusScope {
                 width: nav.tileSize.width
                 height: nav.tileSize.height
                 lit: index === media.currentIndex && nav.activeFocus
-                opacity: wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
+                opacity: nav.drillKey === key ? 0 : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
                 visible: opacity > 0
                 transform: Translate {
                     x: tile.flipping ? tile.flipX * (1 - nav.flip) : 0
                     y: tile.flipping ? tile.flipY * (1 - nav.flip) : 0
+                }
+            }
+        }
+
+        Component {
+            id: episodeRow
+
+            EpisodeRow {
+                id: episodeTile
+
+                required property string key
+
+                // as the posters'
+                property bool taken: false
+                readonly property bool wanted: nav.visible && (taken || !nav.fast)
+                readonly property real priority: Math.abs(index - media.currentIndex)
+                admitted: false
+                onWantedChanged: wanted ? images.request(episodeTile) : images.release(episodeTile)
+                onImageChanged: if (wanted) images.request(episodeTile)
+                Component.onCompleted: if (wanted) images.request(episodeTile)
+                Connections {
+                    target: nav
+                    function onFastChanged() { if (nav.fast) episodeTile.taken = nav.visible }
+                }
+                GridView.onReused: {
+                    taken = false
+                    wanted ? images.request(episodeTile) : images.release(episodeTile)
+                }
+                GridView.onPooled: images.withdraw(episodeTile)
+
+                property int flipAt: -1
+                property bool fresh: false
+                property real flipX: 0
+                property real flipY: 0
+                readonly property bool flipping: flipAt === nav.flipGeneration
+
+                item: media.itemAt(index)
+                nextUp: index === nav.episodeState.next
+                seasonShown: nav.episodeState.seasons > 1
+                showShown: nav.episodeState.shows > 1
+                width: nav.tileSize.width
+                height: nav.tileSize.height
+                lit: index === media.currentIndex && nav.activeFocus
+                opacity: wall.fade(episodeTile) * (flipping && fresh ? nav.flip : 1)
+                visible: opacity > 0
+                transform: Translate {
+                    x: episodeTile.flipping ? episodeTile.flipX * (1 - nav.flip) : 0
+                    y: episodeTile.flipping ? episodeTile.flipY * (1 - nav.flip) : 0
                 }
             }
         }
@@ -989,6 +1290,156 @@ FocusScope {
                 color: index === rail.current ? Style.text : Style.dimText
             }
         }
+    }
+
+    // Going into a show or season, or back out of one: its poster flies
+    // from its tile to where the next level shows it (the season's poster
+    // beside its episodes, a season's tile, the show's tile), turning into
+    // the poster there as it goes. The tile it lands on is hidden until it
+    // has.
+    property string drillKey: ""
+    Item {
+        id: drill
+
+        // { x, y, width, height, source, lit }, in the window
+        property var from: null
+        property var to: null
+        property string fromKey
+        property real t: 0
+
+        function lerp(a, b) { return a + (b - a) * t }
+
+        // A poster as drawn, a focused one larger by its tile's focus scale.
+        function rectOf(x, y, width, height, source, lit) {
+            const s = lit ? 1.06 : 1
+            return { x: x - width * (s - 1) / 2, y: y - height * (s - 1) / 2,
+                     width: width * s, height: height * s, source: source, lit: lit }
+        }
+
+        function begin(navigation, tiles) {
+            flight.stop()
+            vanish.stop()
+            opacity = 1
+            t = 0
+            from = to = null
+            fromKey = nav.drillKey = ""
+            if (navigation === MediaWindow.Up && nav.episodes) {
+                if (!seasonPanel.poster)
+                    return
+                from = drill.rectOf(seasonPanel.x, seasonPanel.y, seasonPoster.width, seasonPoster.height,
+                              seasonPanel.poster, false)
+                fromKey = "season"
+                landing.restart()
+                return
+            }
+            const it = media.current
+            if (!nav.showcase || !["tvshow", "season"].includes(it.mediaType)
+                || ![MediaWindow.Down, MediaWindow.Up].includes(navigation))
+                return
+            const tile = tiles.find(tile => tile.key === it.key)
+            if (!tile || !tile.image)
+                return
+            from = drill.rectOf(tile.x, tile.y, tile.width, tile.height, tile.image, tile.lit)
+            fromKey = tile.key
+            landing.restart()
+        }
+
+        // Once the next level is laid out.
+        function land() {
+            if (!from || to)
+                return
+            landing.stop()
+            let target = null
+            if (nav.episodes && seasonPanel.poster) {
+                target = drill.rectOf(seasonPanel.x, seasonPanel.y, seasonPoster.width, seasonPoster.height,
+                                seasonPanel.poster, false)
+                target.key = "season"
+            } else if (nav.showcase && media.currentIndex >= 0) {
+                wall.forceLayout()
+                const child = wall.itemAtIndex(media.currentIndex)
+                if (child && child.image) {
+                    target = drill.rectOf(wall.x + child.x - wall.contentX, wall.y + child.y - wall.contentY,
+                                    child.width, child.height, child.image, child.lit)
+                    target.key = child.key
+                }
+            }
+            if (!target) {
+                vanish.restart()
+                return
+            }
+            to = target
+            nav.drillKey = target.key
+            flight.restart()
+        }
+
+        anchors.fill: parent
+        visible: from !== null
+
+        Artwork {
+            id: flyingFrom
+            readonly property var r: drill.from || { x: 0, y: 0, width: 0, height: 0, source: "", lit: false }
+            readonly property var d: drill.to || r
+            x: drill.lerp(r.x, d.x)
+            y: drill.lerp(r.y, d.y)
+            width: r.width
+            height: r.height
+            transformOrigin: Item.TopLeft
+            scale: r.width > 0 ? drill.lerp(1, d.width / r.width) : 1
+            radius: 0
+            source: r.source
+            fill: "transparent"
+            fadeIn: false
+            lit: r.lit ? 1 - drill.t : 0
+        }
+        Artwork {
+            readonly property var r: drill.to || { x: 0, y: 0, width: 0, height: 0, source: "", lit: false }
+            readonly property var s: drill.from || r
+            visible: drill.to !== null
+            x: drill.lerp(s.x, r.x)
+            y: drill.lerp(s.y, r.y)
+            width: r.width
+            height: r.height
+            transformOrigin: Item.TopLeft
+            scale: r.width > 0 ? drill.lerp(s.width / r.width, 1) : 1
+            radius: 0
+            source: r.source
+            fill: "transparent"
+            fadeIn: false
+            lit: r.lit ? drill.t : 0
+            opacity: r.source === s.source ? 0 : drill.t
+        }
+
+        NumberAnimation {
+            id: flight
+            target: drill
+            property: "t"
+            from: 0
+            to: 1
+            duration: 380
+            easing.type: Easing.OutCubic
+            onFinished: {
+                nav.drillKey = ""
+                drill.from = drill.to = null
+            }
+        }
+        // the next level not there in time
+        Delay {
+            id: landing
+            interval: 1500
+            onTriggered: if (!drill.to) vanish.restart()
+        }
+        NumberAnimation {
+            id: vanish
+            target: drill
+            property: "opacity"
+            to: 0
+            duration: 180
+            onFinished: drill.from = null
+        }
+    }
+    Connections {
+        target: media
+        function onWindowSelected() { Qt.callLater(drill.land) }
     }
 
     ImageAdmission {

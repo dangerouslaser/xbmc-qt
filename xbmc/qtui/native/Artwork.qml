@@ -23,6 +23,8 @@ Item {
     property string fallbackTitle
     // The part of the card whose tone is measured, in its coordinates 0..1.
     property rect toneRegion: Qt.rect(0, 0, 1, 1)
+    // The image fades in once it has loaded.
+    property bool fadeIn: true
 
     readonly property alias image: image
     readonly property bool loaded: image.status === Image.Ready
@@ -81,7 +83,7 @@ Item {
         property color fill: root.fill
         property var source: image
 
-        Behavior on ready { NumberAnimation { duration: Style.move } }
+        Behavior on ready { enabled: root.fadeIn; NumberAnimation { duration: Style.move } }
 
         fragmentShader: "shaders/artwork.frag.qsb"
     }

@@ -259,7 +259,8 @@ Item {
                         return ["", "", "", "", "", ""]
                     if (it.kind === "channel")
                         return [it.now, "", "", "", "", ""]
-                    const lead = it.kind === "episode" && it.episode >= 0
+                    const lead = it.lead ? it.lead
+                                 : it.kind === "episode" && it.episode >= 0
                                  ? "S" + it.season + " E" + it.episode + "  " + it.title
                                  : it.kind === "episode" ? it.tvShowTitle : ""
                     const minutes = page.minutes
@@ -323,12 +324,14 @@ Item {
                 }
             }
 
-            // Resume point, or how far the programme on now is.
+            // Resume point, how far the programme on now is, or how much of a
+            // show or season has been watched (item.watched: { share, text }).
             Row {
                 id: resume
 
                 readonly property real value: !page.item ? 0
                                               : page.item.kind === "channel" ? page.item.progress / 100
+                                              : page.item.watched ? page.item.watched.share
                                               : page.item.resumePercent / 100
 
                 visible: value > 0
@@ -355,6 +358,8 @@ Item {
                         const it = page.item
                         if (!it || it.kind === "channel")
                             return ""
+                        if (it.watched)
+                            return it.watched.text
                         const left = Math.round(page.minutes * (1 - parent.value))
                         return left > 0 ? left + " min left" : Math.round(parent.value * 100) + "%"
                     }
