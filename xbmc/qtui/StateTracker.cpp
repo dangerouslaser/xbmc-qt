@@ -33,13 +33,18 @@
 #include "jobs/JobManager.h"
 #include "music/MusicDatabase.h"
 #include "music/tags/MusicInfoTag.h"
+#include "pvr/channels/PVRChannel.h"
+#include "pvr/epg/EpgInfoTag.h"
 #include "qtui/StateHooks.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "settings/lib/Setting.h"
+#include "SeekHandler.h"
+#include "cores/IPlayer.h"
 #include "utils/Variant.h"
 #include "video/VideoDatabase.h"
 #include "video/VideoInfoTag.h"
+#include "video/VideoStreamSelect.h"
 #include "weather/WeatherManager.h"
 
 #include <algorithm>
@@ -63,6 +68,8 @@ constexpr uint32_t ALWAYS_READ = ~(STATE_CLOCK_SECONDS | STATE_PLAYBACK_CLOCK | 
 constexpr unsigned int WEATHER_INTERVAL = 60000;
 constexpr unsigned int WEATHER_SETTLE_INTERVAL = 1000;
 constexpr unsigned int PLAYER_INTERVAL = 1000;
+constexpr unsigned int CACHE_INTERVAL = 500;
+constexpr unsigned int LIVE_INTERVAL = 30000;
 // a playback sample is sent again when the host's extrapolation is off by more
 constexpr int64_t PLAYBACK_TOLERANCE = 250;
 
@@ -227,6 +234,9 @@ void CStateTracker::OnMessage(const CGUIMessage& message)
       else if (message.GetParam1() == GUI_MSG_UPDATE_SOURCES ||
                message.GetParam1() == GUI_MSG_REMOVED_MEDIA)
         NotifyStateChanged(STATE_SYSTEM);
+      else if (message.GetParam1() == GUI_MSG_STATE_CHANGED)
+        // among others, the seek handler's step
+        NotifyStateChanged(STATE_PLAYER);
       else if (message.GetParam1() == GUI_MSG_UPDATE_ITEM ||
                message.GetParam1() == GUI_MSG_REFRESH_THUMBS ||
                message.GetParam1() == GUI_MSG_REFRESH_LIST)
@@ -234,15 +244,18 @@ void CStateTracker::OnMessage(const CGUIMessage& message)
       break;
     case GUI_MSG_PLAYBACK_STARTED:
     case GUI_MSG_PLAYBACK_AVSTARTED:
-    case GUI_MSG_PLAYBACK_AVCHANGE:
-    case GUI_MSG_PLAYBACK_PAUSED:
-    case GUI_MSG_PLAYBACK_RESUMED:
     case GUI_MSG_PLAYBACK_SEEKED:
-    case GUI_MSG_PLAYBACK_SPEED_CHANGED:
     case GUI_MSG_PLAYBACK_STOPPED:
     case GUI_MSG_PLAYBACK_ENDED:
     case GUI_MSG_PLAYBACK_ERROR:
-      NotifyStateChanged(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM);
+      ++m_jumps;
+      [[fallthrough]];
+    case GUI_MSG_PLAYBACK_AVCHANGE:
+    case GUI_MSG_PLAYBACK_PAUSED:
+    case GUI_MSG_PLAYBACK_RESUMED:
+    case GUI_MSG_PLAYBACK_SPEED_CHANGED:
+      NotifyStateChanged(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM |
+                         STATE_PLAYER_DETAILS);
       break;
     default:
       break;
@@ -257,7 +270,8 @@ void CStateTracker::Announce(ANNOUNCEMENT::AnnouncementFlag flag,
   switch (flag)
   {
     case ANNOUNCEMENT::Player:
-      NotifyStateChanged(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM);
+      NotifyStateChanged(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM |
+                         STATE_PLAYER_DETAILS);
       break;
     case ANNOUNCEMENT::Info:
       if (message == "OnChanged")
@@ -325,6 +339,12 @@ StateValue CStateTracker::Watch(const StateKey& key)
   return watched.sent;
 }
 
+void CStateTracker::CommandApplied(uint32_t id)
+{
+  m_command = id;
+  m_pending |= STATE_PLAYER | STATE_PLAYBACK_CLOCK;
+}
+
 bool CStateTracker::Take(StateBatch& batch)
 {
   if (!m_started)
@@ -340,8 +360,12 @@ bool CStateTracker::Take(StateBatch& batch)
       dirty |= STATE_CLOCK;
     if ((m_subscribed & STATE_WEATHER) && Due(m_frameTime, m_weatherDue))
       dirty |= STATE_WEATHER;
+    // streams, chapters and subtitles chosen in Kodi's dialogs have no event
     if (m_sent.player.active && Due(m_frameTime, m_playerDue))
-      dirty |= STATE_PLAYER;
+      dirty |= STATE_PLAYER | STATE_PLAYER_DETAILS;
+    // nor has the programme on now
+    if (m_sent.player.isLive && Due(m_frameTime, m_liveDue))
+      dirty |= STATE_PLAYER_DETAILS;
   }
   // read only while used
   constexpr uint32_t BACKEND = STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW;
@@ -371,6 +395,8 @@ bool CStateTracker::Take(StateBatch& batch)
     ReadPlayback(batch);
   if (dirty & STATE_PLAYING_ITEM)
     ReadPlayingItem(batch);
+  if (dirty & STATE_PLAYER_DETAILS)
+    ReadPlayerDetails(batch);
   ReadWatched(batch, dirty);
 
   m_all = false;
@@ -390,6 +416,8 @@ void CStateTracker::Schedule()
     earlier(m_weatherDue);
   if (m_sent.player.active)
     earlier(m_playerDue);
+  if (m_sent.player.isLive)
+    earlier(m_liveDue);
 }
 
 void CStateTracker::ReadWindows(StateBatch& batch)
@@ -597,9 +625,14 @@ void CStateTracker::ReadPlayer(StateBatch& batch)
     state.canPause = player->CanPause();
     state.speed = state.paused ? 0.0f : player->GetPlaySpeed();
     state.tempo = player->GetPlayTempo();
+    const CSeekHandler& seek = player->GetSeekHandler();
+    state.seeking = seek.InProgress();
+    state.seekStep = seek.GetSeekSize();
+    state.cacheLevel = state.caching ? std::max(player->GetCacheLevel(), 0) : 0;
     // caching and what the player can do change without an event
     m_playerDue = m_frameTime + PLAYER_INTERVAL;
   }
+  state.command = m_command;
   if (m_all || state != m_sent.player)
   {
     m_sent.player = state;
@@ -620,8 +653,18 @@ void CStateTracker::ReadPlayback(StateBatch& batch)
     sample.totalMs = std::llround(g_application.GetTotalTime() * 1000.0);
     sample.maxMs = sample.totalMs > 0 ? sample.totalMs : std::numeric_limits<int64_t>::max();
     sample.rate = player.paused || player.caching ? 0.0 : double(player.speed) * double(player.tempo);
+    // the cache moves slowly, and is read less often
+    if (Due(m_frameTime, m_cacheDue))
+    {
+      const double cached = static_cast<double>(g_application.GetCachePercentage()) / 100.0;
+      sample.cachedMs = std::llround(cached * static_cast<double>(sample.totalMs));
+      m_cacheDue = m_frameTime + CACHE_INTERVAL;
+    }
+    else
+      sample.cachedMs = m_sent.playback.cachedMs;
   }
   sample.sampledAt = m_frameTime;
+  sample.jump = m_jumps;
 
   // the host derives the time from the last sample; send another only where it is wrong
   const PlaybackSample& sent = m_sent.playback;
@@ -629,6 +672,8 @@ void CStateTracker::ReadPlayback(StateBatch& batch)
   const int64_t expected = std::clamp<int64_t>(
       sent.timeMs + std::llround(static_cast<double>(elapsed) * sent.rate), sent.minMs, sent.maxMs);
   if (!m_all && sample.totalMs == sent.totalMs && sample.rate == sent.rate &&
+      sample.jump == sent.jump &&
+      std::abs(sample.cachedMs - sent.cachedMs) <= std::max<int64_t>(1000, sample.totalMs / 2000) &&
       std::abs(sample.timeMs - expected) <= PLAYBACK_TOLERANCE)
     return;
 
@@ -652,6 +697,87 @@ void CStateTracker::ReadPlayingItem(StateBatch& batch)
   {
     m_sent.playingItem = item;
     batch.changed |= STATE_PLAYING_ITEM;
+  }
+}
+
+void CStateTracker::ReadPlayerDetails(StateBatch& batch)
+{
+  PlayerDetails& details = batch.playerDetails;
+  details = {};
+  const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+  if (player->IsPlaying())
+  {
+    const int chapters = player->GetChapterCount();
+    for (int i = 1; i <= chapters; ++i)
+    {
+      ChapterInfo& chapter = details.chapters.emplace_back();
+      player->GetChapterName(chapter.name, i);
+      chapter.startMs = std::max<int64_t>(player->GetChapterPos(i), 0) * 1000;
+    }
+
+    using KODI::VIDEO::CVideoStreamSelect;
+    for (const auto& info : CVideoStreamSelect::GetAudioStreams(player.get()))
+      details.audioStreams.push_back({info.streamId, info.name, info.languageDesc, info.codecName,
+                                      info.channels, false, false});
+    details.audioStream = player->GetAudioStream();
+    for (const auto& info : CVideoStreamSelect::GetSubtitleStreams(player.get()))
+      details.subtitleStreams.push_back({info.streamId, info.name, info.languageDesc,
+                                         info.codecName, 0, (info.flags & FLAG_FORCED) != 0,
+                                         info.isExternal});
+    details.subtitleStream = player->GetSubtitle();
+    details.subtitlesOn = player->GetSubtitleVisible();
+
+    if (player->HasVideo())
+    {
+      VideoStreamInfo info;
+      player->GetVideoStreamInfo(CURRENT_STREAM, info);
+      details.videoWidth = info.width;
+      details.videoHeight = info.height;
+      details.videoCodec = Label("VideoPlayer.VideoCodec");
+      details.hdrType = Label("VideoPlayer.HdrType");
+      details.videoAspect = static_cast<float>(std::atof(Label("VideoPlayer.VideoAspect").c_str()));
+    }
+    details.audioCodec = Label("VideoPlayer.AudioCodec");
+    details.audioChannels = std::atoi(Label("VideoPlayer.AudioChannels").c_str());
+    details.audioLanguage = Label("VideoPlayer.AudioLanguage");
+    details.hasMenu = Bool("VideoPlayer.HasMenu");
+    const bool video = player->HasVideo();
+    details.playlistPosition = std::atoi(Label(video ? "Playlist.Position(video)"
+                                                     : "Playlist.Position(music)").c_str());
+    details.playlistLength = std::atoi(Label(video ? "Playlist.Length(video)"
+                                                   : "Playlist.Length(music)").c_str());
+
+    const CFileItem& item = CServiceBroker::GetGUI()->GetInfoManager().GetCurrentItem();
+    if (const auto channel = item.GetPVRChannelInfoTag())
+    {
+      LiveState& live = details.live;
+      live.channelName = Label("VideoPlayer.ChannelName");
+      live.channelNumber = Label("VideoPlayer.ChannelNumberLabel");
+      live.channelIcon = channel->IconPath();
+      const auto epochMs = [](const CDateTime& time)
+      {
+        time_t t = 0;
+        time.GetAsTime(t);
+        return static_cast<int64_t>(t) * 1000;
+      };
+      if (const auto now = channel->GetEPGNow())
+      {
+        live.title = now->Title();
+        live.startEpochMs = epochMs(now->StartAsUTC());
+        live.endEpochMs = epochMs(now->EndAsUTC());
+      }
+      if (const auto next = channel->GetEPGNext())
+        live.nextTitle = next->Title();
+      live.recording = Bool("PVR.IsRecordingPlayingChannel");
+      live.canRecord = Bool("PVR.CanRecordPlayingChannel");
+      live.timeshift = Bool("PVR.IsTimeShift");
+      m_liveDue = m_frameTime + LIVE_INTERVAL;
+    }
+  }
+  if (m_all || details != m_sent.playerDetails)
+  {
+    m_sent.playerDetails = details;
+    batch.changed |= STATE_PLAYER_DETAILS;
   }
 }
 

@@ -374,6 +374,7 @@ enum StateDomain : uint32_t
   STATE_SETTINGS = 1u << 14, //!< watched settings
   STATE_ITEMS = 1u << 15, //!< rows changed in place, item details loaded
   STATE_MEDIA_WINDOW = 1u << 16, //!< open media windows
+  STATE_PLAYER_DETAILS = 1u << 17, //!< chapters, streams, the playing streams' facts, live TV
 };
 
 //! Keyed state a native window asks for; followed by the backend once watched.
@@ -549,8 +550,104 @@ struct PlayerState
   bool canPause{false};
   float speed{0.0f}; //!< 1 is normal; 0 while paused or stopped
   float tempo{1.0f};
+  //! Player.Seeking: a seek step is being gathered (seekStep) or the player is seeking
+  bool seeking{false};
+  int seekStep{0}; //!< Player.SeekStepSize: seconds the gathered step goes, signed
+  int cacheLevel{0}; //!< Player.CacheLevel: percent of the cache filled, while caching
+  //! The id of the last PlayerCommand applied; kept while nothing plays
+  uint32_t command{0};
 
   bool operator==(const PlayerState&) const = default;
+};
+
+//! A chapter of what plays.
+struct ChapterInfo
+{
+  std::string name;
+  int64_t startMs{0};
+
+  bool operator==(const ChapterInfo&) const = default;
+};
+
+//! An audio or subtitle stream of what plays, as the player lists it.
+struct PlayerStream
+{
+  int id{-1}; //!< the player's index of the stream, as commands take it
+  std::string name;
+  std::string language; //!< the language's name, as Kodi's stream lists show it
+  std::string codec;
+  int channels{0}; //!< audio
+  bool forced{false}; //!< subtitles
+  bool external{false}; //!< subtitles: a file of its own
+
+  bool operator==(const PlayerStream&) const = default;
+};
+
+//! The channel and programme of live TV or radio that plays.
+struct LiveState
+{
+  std::string channelName;
+  std::string channelNumber;
+  std::string channelIcon;
+  std::string title; //!< the programme on now
+  int64_t startEpochMs{0}; //!< its start and end on the wall clock; 0 if unknown
+  int64_t endEpochMs{0};
+  std::string nextTitle;
+  bool recording{false}; //!< PVR.IsRecordingPlayingChannel
+  bool canRecord{false}; //!< PVR.CanRecordPlayingChannel
+  bool timeshift{false}; //!< PVR.IsTimeShift
+
+  bool operator==(const LiveState&) const = default;
+};
+
+//! What plays beyond PlayerState: read when playback starts and when its streams change.
+struct PlayerDetails
+{
+  std::vector<ChapterInfo> chapters; //!< in the order they play
+  //! in the order Kodi's stream lists show them
+  std::vector<PlayerStream> audioStreams;
+  int audioStream{-1}; //!< id of the one playing
+  std::vector<PlayerStream> subtitleStreams;
+  int subtitleStream{-1}; //!< id of the one chosen
+  bool subtitlesOn{false};
+  // The streams playing, as the VideoPlayer.* labels give them
+  int videoWidth{0};
+  int videoHeight{0};
+  std::string videoCodec;
+  std::string hdrType; //!< "dolbyvision", "hdr10", "hdr10plus", "hlg"; empty for SDR
+  float videoAspect{0.0f};
+  std::string audioCodec;
+  int audioChannels{0};
+  std::string audioLanguage;
+  bool hasMenu{false}; //!< VideoPlayer.HasMenu: a disc menu can be shown
+  int playlistPosition{0}; //!< 1-based position in the playing playlist; 0 if none
+  int playlistLength{0};
+  LiveState live; //!< while PlayerState::isLive
+
+  bool operator==(const PlayerDetails&) const = default;
+};
+
+//! What a native window asks the player to do; see IBackend::SendPlayerCommand().
+enum class PlayerCommandKind
+{
+  PlayPause, //!< as PlayerControl(Play): pause, resume, or back to normal speed
+  Stop,
+  SeekTo, //!< to time value, in ms
+  SeekBy, //!< by value ms
+  Chapter, //!< to the start of chapter value, an index in PlayerDetails::chapters
+  AudioStream, //!< play the audio stream of id value
+  Subtitle, //!< show the subtitle stream of id value; -1 hides subtitles
+  Speed, //!< play at speed (1 is normal)
+  Next, //!< as PlayerControl(Next)
+  Previous, //!< as PlayerControl(Previous)
+};
+
+struct PlayerCommand
+{
+  uint32_t id{0}; //!< given by the scene, increasing; PlayerState::command reports it applied
+  PlayerCommandKind kind{PlayerCommandKind::PlayPause};
+  int64_t value{0};
+  float speed{1.0f};
 };
 
 /*!
@@ -565,6 +662,10 @@ struct PlaybackSample
   int64_t maxMs{0};
   int64_t sampledAt{0}; //!< in the clock of CQtUiHost::Frame()'s nowMs
   double rate{0.0}; //!< playback ms per ms: speed times tempo, 0 while paused or caching
+  //! Changes where playback jumped (a seek, a new item): the host does not ease into it
+  uint32_t jump{0};
+  //! Read with the sample, at most a few times a second: what is cached, up to where
+  int64_t cachedMs{0};
 
   bool operator==(const PlaybackSample&) const = default;
 };
@@ -583,6 +684,7 @@ struct StateBatch
   PlayerState player;
   PlaybackSample playback;
   ItemData playingItem; //!< empty while nothing plays
+  PlayerDetails playerDetails; //!< empty while nothing plays
   std::vector<StateValue> values; //!< watched values that changed
   std::vector<std::pair<int, ListState>> lists; //!< open lists whose state changed, by handle
   std::vector<RowUpdate> rows; //!< STATE_ITEMS: rows of open lists that changed in place
@@ -745,6 +847,12 @@ public:
    * \return its value now
    */
   virtual StateValue WatchState(const StateKey& key) = 0;
+  /*!
+   * \brief Have the player do something. Called on any thread, also while the application's
+   * main loop is busy, and never waits: commands are queued and applied on the application's
+   * main loop, in order. PlayerState::command reports the last one applied.
+   */
+  virtual void SendPlayerCommand(const PlayerCommand& command) {}
   /*!
    * \brief Once per frame, before the scene is polled: what changed since the last call.
    * The first call after the backend started (or the skin was loaded) carries every domain.

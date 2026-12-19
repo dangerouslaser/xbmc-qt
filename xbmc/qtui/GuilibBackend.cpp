@@ -19,6 +19,8 @@
 #include "TextureCache.h"
 #include "URL.h"
 #include "addons/Skin.h"
+#include "application/ApplicationComponents.h"
+#include "application/ApplicationPlayer.h"
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIBaseContainer.h"
 #include "guilib/GUIButtonControl.h"
@@ -335,6 +337,7 @@ void CGuilibBackend::TrackFrame(unsigned int frameTime,
                                 const std::vector<CGUIWindow*>& rendered)
 {
   m_state->BeginFrame(frameTime, activeWindow, rendered);
+  ApplyPlayerCommands();
 
   ++m_frames;
   // tasks held back are posted again once they may run
@@ -1264,6 +1267,85 @@ void CGuilibBackend::SubscribeState(uint32_t domains)
 StateValue CGuilibBackend::WatchState(const StateKey& key)
 {
   return m_state->Watch(key);
+}
+
+void CGuilibBackend::SendPlayerCommand(const PlayerCommand& command)
+{
+  std::lock_guard lock(m_commandMutex);
+  m_commands.push_back(command);
+}
+
+void CGuilibBackend::ApplyPlayerCommands()
+{
+  std::vector<PlayerCommand> commands;
+  {
+    std::lock_guard lock(m_commandMutex);
+    commands.swap(m_commands);
+  }
+  if (commands.empty())
+    return;
+
+  const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+  // as the OSD's buttons run them, in the message pump: stopping or changing the item closes
+  // windows, which must not happen while guilib processes them
+  const auto builtin = [this](const char* name)
+  {
+    CGUIMessage message(GUI_MSG_EXECUTE, 0, 0);
+    message.SetStringParam(name);
+    m_windowManager.SendThreadMessage(message);
+  };
+  for (const PlayerCommand& command : commands)
+  {
+    const bool playing = player->IsPlaying();
+    switch (command.kind)
+    {
+      case PlayerCommandKind::PlayPause:
+        builtin("PlayerControl(Play)");
+        break;
+      case PlayerCommandKind::Stop:
+        builtin("PlayerControl(Stop)");
+        break;
+      case PlayerCommandKind::Next:
+        builtin("PlayerControl(Next)");
+        break;
+      case PlayerCommandKind::Previous:
+        builtin("PlayerControl(Previous)");
+        break;
+      case PlayerCommandKind::SeekTo:
+        if (playing && player->CanSeek())
+          player->SeekTime(command.value);
+        break;
+      case PlayerCommandKind::SeekBy:
+        if (playing && player->CanSeek())
+          player->SeekTimeRelative(command.value);
+        break;
+      case PlayerCommandKind::Chapter:
+        // chapters count from 1 in the player
+        if (playing && command.value >= 0 && command.value < player->GetChapterCount())
+          player->SeekChapter(static_cast<int>(command.value) + 1);
+        break;
+      case PlayerCommandKind::AudioStream:
+        if (playing && command.value >= 0 && command.value < player->GetAudioStreamCount())
+          player->SetAudioStream(static_cast<int>(command.value));
+        break;
+      case PlayerCommandKind::Subtitle:
+        if (!playing)
+          break;
+        if (command.value < 0)
+          player->SetSubtitleVisible(false);
+        else if (command.value < player->GetSubtitleCount())
+        {
+          player->SetSubtitle(static_cast<int>(command.value));
+          player->SetSubtitleVisible(true);
+        }
+        break;
+      case PlayerCommandKind::Speed:
+        if (playing)
+          player->SetPlaySpeed(command.speed);
+        break;
+    }
+  }
+  m_state->CommandApplied(commands.back().id);
 }
 
 bool CGuilibBackend::TakeStateChanges(StateBatch& batch)

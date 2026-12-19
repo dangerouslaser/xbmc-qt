@@ -102,6 +102,7 @@ public:
 
   void SubscribeState(uint32_t domains) override;
   StateValue WatchState(const StateKey& key) override;
+  void SendPlayerCommand(const PlayerCommand& command) override;
   bool TakeStateChanges(StateBatch& batch) override;
 
   bool OnMessage(CGUIMessage& message) override;
@@ -206,6 +207,8 @@ private:
   //! A row's item read again; true if it changed since it was sent.
   //! \param details also when only detail fields may have changed
   bool ReadAgain(List& list, int handle, size_t row, StateBatch& batch, bool details = false);
+  //! The player commands queued since the last frame.
+  void ApplyPlayerCommands();
 
   //! Something the scene asked for, run on Kodi's thread after the scene showed that it did.
   struct Task
@@ -244,6 +247,9 @@ private:
   std::deque<Task> m_posted;
   size_t m_messages{0}; //!< GUI_MSG_QTUI_TASK messages on their way
   uint64_t m_frames{0};
+
+  std::mutex m_commandMutex;
+  std::vector<PlayerCommand> m_commands; //!< from any thread, applied on the GUI thread
 
   // lookups of the current frame
   int m_windowId{-1};

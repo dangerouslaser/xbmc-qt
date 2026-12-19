@@ -435,7 +435,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
 | `addons` | | `status(id)` |
 | `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
-| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1); `item` | `playPause()`, `stop()` |
+| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters`, `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSpeed(speed)`, `next()`, `previous()` |
 | `player.item` | a `MediaItem`: the item field table, `key`, `art` (map) | `loadDetails()` |
 | `settings` | | `setting(id)`, `set(id, value)` |
 
@@ -462,7 +462,29 @@ binding or a `Connections` uses it: `clock.timeSeconds` and
 time properties. A function passed to a signal's `connect()` keeps its
 domain followed until it is disconnected. The time properties are derived
 on the Qt side from a sample (time, frame time, rate), so they change
-every frame while playing without the backend being asked.
+every frame while playing without the backend being asked, on pages drawn
+while Kodi's main loop is busy too. A new sample less than a second off
+what is shown, at the same rate, is eased into over half a second; one
+after a jump (a seek, a start) is taken as it is. `cached` is the end of
+what is buffered (ms, at least `position`); `seekTarget` is where Kodi's
+seek handler will land while it collects steps (`seeking`, `seekStep`),
+and `chapter` the index in `chapters` that `position` is in.
+
+The player's details come in a domain of their own, read when playback
+changes and once a second while something plays: `chapters` (`{name,
+start, end}`, ms), `audioStreams` and `subtitleStreams` (`{id, name,
+language, codec, channels, forced, external}`, in Kodi's order; `id` is
+what the setters take), `video` (`width`, `height`, `codec`, `hdrType`,
+`aspect`, `audioCodec`, `audioChannels`, `audioLanguage`), and for live TV
+`live` (`channelName`, `channelNumber`, `channelIcon`, `title`, `start`,
+`end` in ms since the epoch, `nextTitle`, `recording`, `canRecord`,
+`timeshift`; read again every 30 s).
+
+The player's methods are commands (`PlayerCommand`), queued and applied on
+Kodi's main loop in order; they never wait, also while the main loop is
+busy. A seek (`seekTo`, `seekBy`, `playChapter`) shows its target as the
+position at once and holds it until Kodi has applied the command and
+reported a jump, or for three seconds.
 
 `InfoBool` and `InfoLabel` in a native window: a condition or a single
 `$INFO[...]` label that the state model covers (`Skin.HasSetting`,
@@ -495,6 +517,9 @@ in place and the answers to `loadDetails()` come in the batch as well.
   batch whenever it changes. Keys are watched for the host's lifetime.
 * `ExpandCondition(condition)`: the condition with the skin's `$EXP[...]`
   put in, as the skin's XML gets them.
+* `SendPlayerCommand(command)`: queue a player command. Unlike the others
+  it may be called on any thread and must not block; `PlayerState::command`
+  is the id of the last one applied.
 * `OpenMediaWindow(windowId)`: a list handle for a media window's view,
   or -1; its state (`STATE_MEDIA_WINDOW`) carries the directory, the views
   and the selection with a sequence number, so that a stale one does not

@@ -402,7 +402,9 @@ private:
 /*!
  * \brief Kodi.player. Playback time is derived from a sample with the frame's clock; it
  * changes every frame while playing and a binding uses position, progress or remaining,
- * and once a second for seconds.
+ * and once a second for seconds. A new sample close to the derived time is eased into over
+ * half a second, so that time never goes back while playing. Commands go to the backend's
+ * queue; a seek's target is the position until the player has made it.
  */
 class CKodiPlayer : public CStateObject
 {
@@ -420,11 +422,29 @@ class CKodiPlayer : public CStateObject
   Q_PROPERTY(bool canPause READ canPause NOTIFY canPauseChanged)
   Q_PROPERTY(qreal speed READ speed NOTIFY speedChanged)
   Q_PROPERTY(qreal tempo READ tempo NOTIFY tempoChanged)
+  Q_PROPERTY(bool seeking READ seeking NOTIFY seekingChanged)
+  Q_PROPERTY(int seekStep READ seekStep NOTIFY seekStepChanged)
+  Q_PROPERTY(int cacheLevel READ cacheLevel NOTIFY cacheLevelChanged)
   Q_PROPERTY(int position READ position NOTIFY positionChanged)
   Q_PROPERTY(int seconds READ seconds NOTIFY secondsChanged)
   Q_PROPERTY(int duration READ duration NOTIFY durationChanged)
   Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)
   Q_PROPERTY(int remaining READ remaining NOTIFY remainingChanged)
+  Q_PROPERTY(int seekTarget READ seekTarget NOTIFY seekTargetChanged)
+  Q_PROPERTY(int cached READ cached NOTIFY cachedChanged)
+  Q_PROPERTY(bool seekPending READ seekPending NOTIFY seekPendingChanged)
+  Q_PROPERTY(int chapter READ chapter NOTIFY chapterChanged)
+  Q_PROPERTY(QVariantList chapters READ chapters NOTIFY detailsChanged)
+  Q_PROPERTY(QVariantList audioStreams READ audioStreams NOTIFY detailsChanged)
+  Q_PROPERTY(int audioStream READ audioStream NOTIFY detailsChanged)
+  Q_PROPERTY(QVariantList subtitleStreams READ subtitleStreams NOTIFY detailsChanged)
+  Q_PROPERTY(int subtitleStream READ subtitleStream NOTIFY detailsChanged)
+  Q_PROPERTY(bool subtitlesOn READ subtitlesOn NOTIFY detailsChanged)
+  Q_PROPERTY(QVariantMap video READ video NOTIFY detailsChanged)
+  Q_PROPERTY(bool hasMenu READ hasMenu NOTIFY detailsChanged)
+  Q_PROPERTY(int playlistPosition READ playlistPosition NOTIFY detailsChanged)
+  Q_PROPERTY(int playlistLength READ playlistLength NOTIFY detailsChanged)
+  Q_PROPERTY(QVariantMap live READ live NOTIFY detailsChanged)
   Q_PROPERTY(QObject* item READ item CONSTANT)
 
 public:
@@ -443,23 +463,53 @@ public:
   bool canPause() const { return m_state.canPause; }
   qreal speed() const { return m_state.speed; }
   qreal tempo() const { return m_state.tempo; }
+  bool seeking() const { return m_state.seeking; }
+  int seekStep() const { return m_state.seekStep; }
+  int cacheLevel() const { return m_state.cacheLevel; }
   int position() const { return static_cast<int>(m_position); }
   int seconds() const { return static_cast<int>(m_position / 1000); }
   int duration() const { return static_cast<int>(m_sample.totalMs); }
   qreal progress() const;
   int remaining() const { return static_cast<int>(std::max<int64_t>(0, m_sample.totalMs - m_position)); }
+  int seekTarget() const { return static_cast<int>(m_seekTarget); }
+  int cached() const { return static_cast<int>(m_cached); }
+  bool seekPending() const { return m_hold.id != 0; }
+  int chapter() const { return m_chapter; }
+  QVariantList chapters() const;
+  QVariantList audioStreams() const;
+  int audioStream() const { return m_details.audioStream; }
+  QVariantList subtitleStreams() const;
+  int subtitleStream() const { return m_details.subtitleStream; }
+  bool subtitlesOn() const { return m_details.subtitlesOn; }
+  QVariantMap video() const;
+  bool hasMenu() const { return m_details.hasMenu; }
+  int playlistPosition() const { return m_details.playlistPosition; }
+  int playlistLength() const { return m_details.playlistLength; }
+  QVariantMap live() const;
   QObject* item() const;
   CKodiPlayingItem* Item() const { return m_item; }
 
   Q_INVOKABLE void playPause();
   Q_INVOKABLE void stop();
+  //! To \p ms; the position is \p ms from now until the player has seeked.
+  Q_INVOKABLE void seekTo(qint64 ms);
+  Q_INVOKABLE void seekBy(qint64 ms);
+  //! To the start of chapter \p index, of chapters.
+  Q_INVOKABLE void playChapter(int index);
+  Q_INVOKABLE void setAudioStream(int id);
+  //! The subtitle stream of \p id; -1 hides subtitles.
+  Q_INVOKABLE void setSubtitle(int id);
+  Q_INVOKABLE void setSpeed(qreal speed);
+  Q_INVOKABLE void next();
+  Q_INVOKABLE void previous();
 
   void Apply(const PlayerState& state);
-  void ApplySample(const PlaybackSample& sample);
-  //! Derive the time of the frame at \p nowMs.
+  void ApplySample(const PlaybackSample& sample, int64_t nowMs);
+  void ApplyDetails(const PlayerDetails& details);
+  //! Derive the time of the frame at \p nowMs; an earlier time than the last is not taken.
   void Advance(int64_t nowMs);
   void Notify() override;
-  bool IsRunning() const { return m_sample.rate != 0.0; }
+  bool IsRunning() const { return m_sample.rate != 0.0 && m_hold.id == 0; }
 
 Q_SIGNALS:
   void activeChanged();
@@ -475,26 +525,55 @@ Q_SIGNALS:
   void canPauseChanged();
   void speedChanged();
   void tempoChanged();
+  void seekingChanged();
+  void seekStepChanged();
+  void cacheLevelChanged();
   void positionChanged();
   void secondsChanged();
   void durationChanged();
   void progressChanged();
   void remainingChanged();
+  void seekTargetChanged();
+  void cachedChanged();
+  void seekPendingChanged();
+  void chapterChanged();
+  void detailsChanged();
 
 protected:
   void connectNotify(const QMetaMethod& signal) override;
   void disconnectNotify(const QMetaMethod& signal) override;
 
 private:
+  //! A seek sent and not yet made: its target stands for the position.
+  struct SHold
+  {
+    uint32_t id{0}; //!< the command's; 0 for none
+    int64_t targetMs{0};
+    uint32_t jump{0}; //!< the sample's jump when it was sent
+    int64_t sentAt{0};
+  };
+
   static bool Playing(const PlayerState& s) { return s.active && s.speed == 1.0f; }
   int64_t TimeAt(int64_t nowMs) const;
+  int64_t RawTimeAt(int64_t nowMs) const;
+  void Hold(PlayerCommandKind kind, int64_t value, int64_t targetMs);
+  uint32_t Send(PlayerCommandKind kind, int64_t value = 0, float speed = 1.0f);
 
   PlayerState m_state;
   PlayerState m_old;
   PlaybackSample m_sample;
+  PlayerDetails m_details;
+  bool m_detailsChanged{false};
+  SHold m_hold;
+  int64_t m_slewMs{0}; //!< what the last sample moved the time by, eased away from slewAt
+  int64_t m_slewAt{0};
+  int64_t m_now{0};
   int64_t m_oldTotal{0};
   int64_t m_position{0};
-  int64_t m_notifiedPosition{0};
+  int64_t m_seekTarget{-1};
+  int64_t m_cached{0};
+  int m_chapter{-1};
+  bool m_oldPending{false};
   CKodiPlayingItem* m_item;
 };
 
@@ -661,6 +740,12 @@ public:
   CKodiAddons* Addons() const { return m_addons; }
   CKodiVolume* Volume() const { return m_volume; }
   CKodiPlayer* Player() const { return m_player; }
+  //! Derive the playback time for \p nowMs, between the frames that take the backend's changes.
+  void AdvanceClock(int64_t nowMs);
+  //! Playback time moves and is used: the scene changes with every frame.
+  bool ClockRunning() const;
+  //! Queue a player command. \return its id
+  uint32_t SendPlayerCommand(PlayerCommandKind kind, int64_t value, float speed);
   CKodiSettings* Settings() const { return m_settings; }
 
   //! The entry of a watched value, made and watched on first use.
@@ -702,6 +787,7 @@ private:
   StateBatch m_batch;
   int64_t m_now{0};
   uint64_t m_revision{0};
+  uint32_t m_command{0};
   bool m_inUpdate{false};
 
   CKodiWindows* m_windows;

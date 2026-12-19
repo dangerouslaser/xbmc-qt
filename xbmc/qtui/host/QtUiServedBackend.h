@@ -184,6 +184,11 @@ public:
   {
     return Serve(__func__, [&] { return m_backend.WatchState(key); });
   }
+  //! Not served: the backend queues it on any thread, so the Qt thread never waits for it.
+  void SendPlayerCommand(const PlayerCommand& command) override
+  {
+    m_backend.SendPlayerCommand(command);
+  }
   bool TakeStateChanges(StateBatch& batch) override
   {
     return Serve(__func__, [&] { return m_backend.TakeStateChanges(batch); });

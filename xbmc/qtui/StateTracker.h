@@ -58,6 +58,8 @@ public:
 
   void Subscribe(uint32_t domains);
   StateValue Watch(const StateKey& key);
+  //! On the GUI thread: the player commands up to \p id have been applied.
+  void CommandApplied(uint32_t id);
   /*!
    * \return false if nothing changed; STATE_LISTS, STATE_ITEMS and STATE_MEDIA_WINDOW are
    * passed on for the backend's lists
@@ -93,6 +95,7 @@ private:
   void ReadPlayer(StateBatch& batch);
   void ReadPlayback(StateBatch& batch);
   void ReadPlayingItem(StateBatch& batch);
+  void ReadPlayerDetails(StateBatch& batch);
   void ReadWatched(StateBatch& batch, uint32_t domains);
   StateValue Read(SWatched& watched);
   //! The info manager's id of a single info label or bool, translated once a skin.
@@ -113,6 +116,11 @@ private:
   unsigned int m_clockDue{0};
   unsigned int m_weatherDue{0};
   unsigned int m_playerDue{0};
+  unsigned int m_cacheDue{0};
+  unsigned int m_liveDue{0};
+
+  uint32_t m_command{0}; //!< the last player command applied
+  uint32_t m_jumps{0}; //!< where playback jumped: seeks, new items
 
   // what the windows were last frame: the active window, then the dialogs rendered, as
   // id * 2 + 1 while closing

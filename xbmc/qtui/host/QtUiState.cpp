@@ -343,6 +343,34 @@ void CKodiPlayingItem::Notify()
 
 // Kodi.player
 
+namespace
+{
+// A new sample that moves the time by less than this is eased into, over SLEW_MS.
+constexpr int64_t SLEW_LIMIT_MS = 1000;
+constexpr double SLEW_MS = 500.0;
+// A seek the player has not reported made in this long no longer holds the position.
+constexpr int64_t HOLD_MS = 3000;
+
+QVariantMap StreamMap(const PlayerStream& stream)
+{
+  return {{"id", stream.id},
+          {"name", QString::fromStdString(stream.name)},
+          {"language", QString::fromStdString(stream.language)},
+          {"codec", QString::fromStdString(stream.codec)},
+          {"channels", stream.channels},
+          {"forced", stream.forced},
+          {"external", stream.external}};
+}
+
+QVariantList StreamList(const std::vector<PlayerStream>& streams)
+{
+  QVariantList list;
+  for (const PlayerStream& stream : streams)
+    list.append(StreamMap(stream));
+  return list;
+}
+} // namespace
+
 CKodiPlayer::CKodiPlayer(CStateHub& hub, QObject* parent)
   : CStateObject(hub, parent), m_item(Owned(new CKodiPlayingItem(hub, this)))
 {
@@ -360,14 +388,124 @@ qreal CKodiPlayer::progress() const
   return std::clamp(static_cast<qreal>(m_position) / m_sample.totalMs, 0.0, 1.0);
 }
 
+QVariantList CKodiPlayer::chapters() const
+{
+  QVariantList list;
+  const auto& chapters = m_details.chapters;
+  for (size_t i = 0; i < chapters.size(); ++i)
+  {
+    const int64_t end = i + 1 < chapters.size() ? chapters[i + 1].startMs : m_sample.totalMs;
+    list.append(QVariantMap{{"name", QString::fromStdString(chapters[i].name)},
+                            {"start", static_cast<qint64>(chapters[i].startMs)},
+                            {"end", static_cast<qint64>(end)}});
+  }
+  return list;
+}
+
+QVariantList CKodiPlayer::audioStreams() const
+{
+  return StreamList(m_details.audioStreams);
+}
+
+QVariantList CKodiPlayer::subtitleStreams() const
+{
+  return StreamList(m_details.subtitleStreams);
+}
+
+QVariantMap CKodiPlayer::video() const
+{
+  const PlayerDetails& d = m_details;
+  return {{"width", d.videoWidth},
+          {"height", d.videoHeight},
+          {"codec", QString::fromStdString(d.videoCodec)},
+          {"hdrType", QString::fromStdString(d.hdrType)},
+          {"aspect", d.videoAspect},
+          {"audioCodec", QString::fromStdString(d.audioCodec)},
+          {"audioChannels", d.audioChannels},
+          {"audioLanguage", QString::fromStdString(d.audioLanguage)}};
+}
+
+QVariantMap CKodiPlayer::live() const
+{
+  const LiveState& l = m_details.live;
+  return {{"channelName", QString::fromStdString(l.channelName)},
+          {"channelNumber", QString::fromStdString(l.channelNumber)},
+          {"channelIcon", QString::fromStdString(l.channelIcon)},
+          {"title", QString::fromStdString(l.title)},
+          {"start", static_cast<qint64>(l.startEpochMs)},
+          {"end", static_cast<qint64>(l.endEpochMs)},
+          {"nextTitle", QString::fromStdString(l.nextTitle)},
+          {"recording", l.recording},
+          {"canRecord", l.canRecord},
+          {"timeshift", l.timeshift}};
+}
+
+uint32_t CKodiPlayer::Send(PlayerCommandKind kind, int64_t value, float speed)
+{
+  return m_hub.SendPlayerCommand(kind, value, speed);
+}
+
+void CKodiPlayer::Hold(PlayerCommandKind kind, int64_t value, int64_t targetMs)
+{
+  if (!m_state.active || !m_state.canSeek)
+    return;
+  if (m_sample.totalMs > 0)
+    targetMs = std::clamp<int64_t>(targetMs, 0, m_sample.totalMs);
+  m_hold = {Send(kind, value), std::max<int64_t>(targetMs, 0), m_sample.jump, m_now};
+  m_slewMs = 0;
+  Advance(m_now);
+}
+
 void CKodiPlayer::playPause()
 {
-  m_hub.Execute("PlayerControl(Play)");
+  Send(PlayerCommandKind::PlayPause);
 }
 
 void CKodiPlayer::stop()
 {
-  m_hub.Execute("PlayerControl(Stop)");
+  Send(PlayerCommandKind::Stop);
+}
+
+void CKodiPlayer::seekTo(qint64 ms)
+{
+  Hold(PlayerCommandKind::SeekTo, ms, ms);
+}
+
+void CKodiPlayer::seekBy(qint64 ms)
+{
+  Hold(PlayerCommandKind::SeekBy, ms, m_position + ms);
+}
+
+void CKodiPlayer::playChapter(int index)
+{
+  if (index < 0 || index >= static_cast<int>(m_details.chapters.size()))
+    return;
+  Hold(PlayerCommandKind::Chapter, index, m_details.chapters[index].startMs);
+}
+
+void CKodiPlayer::setAudioStream(int id)
+{
+  Send(PlayerCommandKind::AudioStream, id);
+}
+
+void CKodiPlayer::setSubtitle(int id)
+{
+  Send(PlayerCommandKind::Subtitle, id);
+}
+
+void CKodiPlayer::setSpeed(qreal speed)
+{
+  Send(PlayerCommandKind::Speed, 0, static_cast<float>(speed));
+}
+
+void CKodiPlayer::next()
+{
+  Send(PlayerCommandKind::Next);
+}
+
+void CKodiPlayer::previous()
+{
+  Send(PlayerCommandKind::Previous);
 }
 
 void CKodiPlayer::Apply(const PlayerState& state)
@@ -375,12 +513,33 @@ void CKodiPlayer::Apply(const PlayerState& state)
   m_state = state;
 }
 
-void CKodiPlayer::ApplySample(const PlaybackSample& sample)
+void CKodiPlayer::ApplySample(const PlaybackSample& sample, int64_t nowMs)
 {
-  m_sample = sample;
+  const int64_t before = TimeAt(nowMs);
+  const PlaybackSample old = std::exchange(m_sample, sample);
+  m_slewMs = 0;
+  // the same playback, a little off: ease into the new time instead of jumping
+  if (sample.jump == old.jump && sample.rate == old.rate && sample.rate != 0.0 &&
+      sample.totalMs == old.totalMs)
+  {
+    const int64_t delta = before - RawTimeAt(nowMs);
+    if (std::abs(delta) < SLEW_LIMIT_MS)
+    {
+      m_slewMs = delta;
+      m_slewAt = nowMs;
+    }
+  }
 }
 
-int64_t CKodiPlayer::TimeAt(int64_t nowMs) const
+void CKodiPlayer::ApplyDetails(const PlayerDetails& details)
+{
+  if (details == m_details)
+    return;
+  m_details = details;
+  m_detailsChanged = true;
+}
+
+int64_t CKodiPlayer::RawTimeAt(int64_t nowMs) const
 {
   int64_t time = m_sample.timeMs;
   if (m_sample.rate != 0.0)
@@ -390,14 +549,74 @@ int64_t CKodiPlayer::TimeAt(int64_t nowMs) const
   return std::max<int64_t>(time, 0);
 }
 
+int64_t CKodiPlayer::TimeAt(int64_t nowMs) const
+{
+  if (m_hold.id != 0)
+    return m_hold.targetMs;
+  int64_t time = RawTimeAt(nowMs);
+  if (m_slewMs != 0)
+  {
+    const double left = 1.0 - static_cast<double>(nowMs - m_slewAt) / SLEW_MS;
+    if (left > 0.0)
+      time = std::max<int64_t>(time + std::llround(static_cast<double>(m_slewMs) * left), 0);
+  }
+  return time;
+}
+
 void CKodiPlayer::Advance(int64_t nowMs)
 {
+  // frames of the main loop and pages drawn ahead of it take turns: time does not go back
+  nowMs = std::max(nowMs, m_now);
+  m_now = nowMs;
+  if (m_slewMs != 0 && nowMs - m_slewAt >= SLEW_MS)
+    m_slewMs = 0;
+  // the player made the seek: it reported one since, after the command was applied
+  if (m_hold.id != 0 &&
+      ((static_cast<int32_t>(m_state.command - m_hold.id) >= 0 && m_sample.jump != m_hold.jump) ||
+       !m_state.active || nowMs - m_hold.sentAt > HOLD_MS))
+    m_hold = {};
+
   const int64_t position = TimeAt(nowMs);
-  const bool totalChanged = m_sample.totalMs != m_oldTotal;
+  const int64_t total = m_sample.totalMs;
+  int64_t target = -1;
+  if (m_state.seeking && m_state.seekStep != 0)
+  {
+    target = position + static_cast<int64_t>(m_state.seekStep) * 1000;
+    target = total > 0 ? std::clamp<int64_t>(target, 0, total) : std::max<int64_t>(target, 0);
+  }
+  int chapter = -1;
+  for (size_t i = 0; i < m_details.chapters.size() && m_details.chapters[i].startMs <= position;
+       ++i)
+    chapter = static_cast<int>(i);
+  const int64_t cached = std::max(m_sample.cachedMs, position);
+  const bool pending = m_hold.id != 0;
+
+  if (target != m_seekTarget)
+  {
+    m_seekTarget = target;
+    Q_EMIT seekTargetChanged();
+  }
+  if (chapter != m_chapter)
+  {
+    m_chapter = chapter;
+    Q_EMIT chapterChanged();
+  }
+  if (cached != m_cached)
+  {
+    m_cached = cached;
+    Q_EMIT cachedChanged();
+  }
+  if (pending != m_oldPending)
+  {
+    m_oldPending = pending;
+    Q_EMIT seekPendingChanged();
+  }
+
+  const bool totalChanged = total != m_oldTotal;
   if (position == m_position && !totalChanged)
     return;
   const int64_t old = std::exchange(m_position, position);
-  m_oldTotal = m_sample.totalMs;
+  m_oldTotal = total;
   if (totalChanged)
     Q_EMIT durationChanged();
   if (old != position)
@@ -412,6 +631,8 @@ void CKodiPlayer::Advance(int64_t nowMs)
 
 void CKodiPlayer::Notify()
 {
+  if (std::exchange(m_detailsChanged, false))
+    Q_EMIT detailsChanged();
   if (m_old == m_state)
     return;
   const PlayerState old = std::exchange(m_old, m_state);
@@ -429,6 +650,9 @@ void CKodiPlayer::Notify()
   QTUI_NOTIFY(canPause, canPauseChanged);
   QTUI_NOTIFY(speed, speedChanged);
   QTUI_NOTIFY(tempo, tempoChanged);
+  QTUI_NOTIFY(seeking, seekingChanged);
+  QTUI_NOTIFY(seekStep, seekStepChanged);
+  QTUI_NOTIFY(cacheLevel, cacheLevelChanged);
 }
 
 namespace
@@ -439,7 +663,10 @@ bool IsTimeSignal(const QMetaMethod& signal)
          signal == QMetaMethod::fromSignal(&CKodiPlayer::secondsChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::durationChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::progressChanged) ||
-         signal == QMetaMethod::fromSignal(&CKodiPlayer::remainingChanged);
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::remainingChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::seekTargetChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::cachedChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::chapterChanged);
 }
 } // namespace
 
@@ -669,9 +896,11 @@ void CStateHub::Apply(const StateBatch& batch)
   if (changed & STATE_PLAYER)
     m_player->Apply(batch.player);
   if (changed & STATE_PLAYBACK_CLOCK)
-    m_player->ApplySample(batch.playback);
+    m_player->ApplySample(batch.playback, m_now);
   if (changed & STATE_PLAYING_ITEM)
     m_player->Item()->Apply(batch.playingItem);
+  if (changed & STATE_PLAYER_DETAILS)
+    m_player->ApplyDetails(batch.playerDetails);
 
   m_changedEntries.clear();
   m_changedWindows.clear();
@@ -861,6 +1090,29 @@ void CStateHub::CancelDetails(CMediaItem* item)
 {
   std::erase_if(m_detailRequests, [item](const auto& request) { return request.second == item; });
   std::erase(m_detailsLater, item);
+}
+
+void CStateHub::AdvanceClock(int64_t nowMs)
+{
+  if (!m_inUpdate)
+    m_player->Advance(nowMs);
+}
+
+bool CStateHub::ClockRunning() const
+{
+  return (m_subscribed & STATE_PLAYBACK_CLOCK) && m_player->IsRunning();
+}
+
+uint32_t CStateHub::SendPlayerCommand(PlayerCommandKind kind, int64_t value, float speed)
+{
+  PlayerCommand command;
+  command.id = ++m_command;
+  command.kind = kind;
+  command.value = value;
+  command.speed = speed;
+  if (m_backend)
+    m_backend->SendPlayerCommand(command);
+  return command.id;
 }
 
 void CStateHub::Execute(const std::string& builtin)

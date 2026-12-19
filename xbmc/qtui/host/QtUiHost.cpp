@@ -1064,6 +1064,9 @@ void CQtUiHost::Impl::Advance(int64_t nowMs)
   driver->SetTime(nowMs);
   if (driver->isRunning())
     driver->advance();
+  // playback time moves on pages drawn while the application is busy, too
+  if (state)
+    state->AdvanceClock(nowMs);
 }
 
 void CQtUiHost::Impl::Update(int64_t nowMs, SFrameTimes& t)
@@ -1425,7 +1428,8 @@ void CQtUiHost::Impl::Present()
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   if (thread->CallPending())
     return;
-  const bool animating = driver->isRunning() || QueuedImages() > 0;
+  const bool animating =
+      driver->isRunning() || QueuedImages() > 0 || (state && state->ClockRunning());
   if ((sceneChanged || renderRequested || animating || deviceMissing) && untaken < 2 &&
       buffers->HasFree() && GpuCaughtUp())
   {
