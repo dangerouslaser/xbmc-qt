@@ -1308,6 +1308,8 @@ bool CFixtureBackend::DoListItemAction(int handle, int row, int action)
   }
   const ItemData* item = FindListItem(handle, row);
   Log("item " + name + " " + std::to_string(row) + " " + (item ? item->path : std::string()));
+  if (item && action == 11 && m_opened[handle].media)
+    ShowInfo(*item, m_lists[m_opened[handle].path].labels[ItemIndex(m_opened[handle], row)]);
   // a media window opens folders itself
   if (item && item->isFolder && action == 7 && m_opened[handle].media)
   {
@@ -1317,6 +1319,64 @@ bool CFixtureBackend::DoListItemAction(int handle, int row, int action)
     LoadDirectory(opened, item->path, -1);
   }
   return true;
+}
+
+void CFixtureBackend::ShowInfo(const ItemData& item,
+                               const std::unordered_map<std::string, std::string>& labels)
+{
+  m_lists["window://0"] = FixtureList{{item}, {labels}};
+  FixtureList& cast = m_lists["window://50"];
+  cast = {};
+  if (item.mediaType == "set")
+  {
+    // as the dialog lists a set's films: by title, descending
+    const auto films = m_lists.find("videodb://movies/sets/" + std::to_string(item.dbId) + "/");
+    if (films != m_lists.end())
+    {
+      cast = films->second;
+      cast.delay = 0;
+      std::vector<size_t> order(cast.items.size());
+      for (size_t i = 0; i < order.size(); ++i)
+        order[i] = i;
+      std::ranges::sort(order, [&cast](size_t a, size_t b)
+                        { return Lower(cast.items[a].title) > Lower(cast.items[b].title); });
+      FixtureList sorted;
+      for (size_t i : order)
+      {
+        sorted.items.push_back(cast.items[i]);
+        sorted.labels.push_back(cast.labels[i]);
+      }
+      cast = std::move(sorted);
+    }
+    return;
+  }
+  const auto details = m_details.find(item.key);
+  if (details == m_details.end())
+    return;
+  for (const CastMember& member : details->second.cast)
+  {
+    ItemData row;
+    row.label = member.name;
+    row.label2 = member.role;
+    row.key = member.name;
+    if (!member.thumb.empty())
+      row.art.emplace_back("thumb", member.thumb);
+    row.art.emplace_back("icon", "DefaultActor.png");
+    cast.items.push_back(std::move(row));
+    cast.labels.emplace_back();
+  }
+}
+
+int CFixtureBackend::OpenWindowItems(int windowId, int controlId)
+{
+  const int handle = static_cast<int>(m_opened.size());
+  m_opened.push_back({"window://" + std::to_string(controlId), 0, m_clock, 0, 0, true});
+  return handle;
+}
+
+void CFixtureBackend::ClickControl(int windowId, int controlId)
+{
+  Log("click " + std::to_string(windowId) + " " + std::to_string(controlId));
 }
 
 int CFixtureBackend::TranslateAction(const std::string& name)

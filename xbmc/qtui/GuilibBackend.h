@@ -92,6 +92,8 @@ public:
   void CancelMediaLoad(int handle) override;
   void SendMediaAction(int handle, int action, const std::string& text) override;
   void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
+  int OpenWindowItems(int windowId, int controlId) override;
+  void ClickControl(int windowId, int controlId) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -156,6 +158,8 @@ private:
     std::shared_ptr<CListProvider> provider;
     std::unique_ptr<CMediaWindowSource> media;
     MediaWindowState mediaSent;
+    //! Items of the window itself (OpenWindowItems()): 0 its own item, else a container's.
+    std::optional<int> control;
     bool dynamic{false}; //!< its spec has info labels
     std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
     std::vector<Row> rows; //!< as GetListItems() last returned them
@@ -193,6 +197,13 @@ private:
   //! Rows whose items changed since they were read; \param playing all rows, for isPlaying
   void UpdateRows(StateBatch& batch, bool playing);
   void UpdateMediaWindows(StateBatch& batch);
+  /*!
+   * \brief The items of windows, looked at every frame; their rows are read again if
+   * \p reread, as a window's own item can change without a new info generation.
+   */
+  void UpdateWindowItems(StateBatch& batch, bool reread);
+  //! A row's item read again; true if it changed since it was sent.
+  bool ReadAgain(List& list, int handle, size_t row, StateBatch& batch);
 
   //! Something the scene asked for, run on Kodi's thread after the scene showed that it did.
   struct Task
@@ -223,6 +234,7 @@ private:
 
   std::unordered_map<int, List> m_lists;
   int m_nextList{0};
+  int m_windowItems{0}; //!< open lists of OpenWindowItems()
   unsigned int m_listsDue{0};
   std::shared_ptr<Details> m_details{std::make_shared<Details>()};
   int m_lastRequest{0};

@@ -59,6 +59,8 @@ public:
   void CancelMediaLoad(int handle) override;
   void SendMediaAction(int handle, int action, const std::string& text) override;
   void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
+  int OpenWindowItems(int windowId, int controlId) override;
+  void ClickControl(int windowId, int controlId) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -144,6 +146,11 @@ private:
     std::string field; //!< title, year or rating
   };
   void LoadDirectory(OpenedList& opened, const std::string& path, int selected);
+  /*!
+   * \brief What Kodi's video info dialog is given for an item: the item, as window items of
+   * control 0, and its cast (a set's films) as those of container 50.
+   */
+  void ShowInfo(const ItemData& item, const std::unordered_map<std::string, std::string>& labels);
   //! The media window's rows, letters and options for its directory.
   void Arrange(OpenedList& opened);
   int ItemIndex(const OpenedList& opened, int row) const;

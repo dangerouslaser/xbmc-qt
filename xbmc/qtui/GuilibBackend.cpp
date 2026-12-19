@@ -47,6 +47,7 @@
 #include "guilib/XBTF.h"
 #include "guilib/XBTFReader.h"
 #include "guilib/listproviders/DirectoryProvider.h"
+#include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
 #include "input/actions/ActionTranslator.h"
 #include "jobs/JobManager.h"
@@ -834,8 +835,13 @@ int CGuilibBackend::OpenList(int windowId, const ListSpec& spec)
 
 void CGuilibBackend::CloseList(int handle)
 {
+  const auto it = m_lists.find(handle);
+  if (it == m_lists.end())
+    return;
+  if (it->second.control)
+    --m_windowItems;
   // a posted item action keeps the provider until it has run
-  m_lists.erase(handle);
+  m_lists.erase(it);
 }
 
 void CGuilibBackend::UpdateLists(StateBatch& batch, bool dynamic)
@@ -875,15 +881,22 @@ void CGuilibBackend::UpdateRows(StateBatch& batch, bool playing)
       if (item.GetInfoGeneration() == list.rows[i].generation &&
           (!playing || IsPlaying(item, list.windowId) == list.rows[i].sent.isPlaying))
         continue;
-      RowUpdate update{handle, list.rowsGeneration, static_cast<int>(i), {}};
-      list.rows[i].generation = item.GetInfoGeneration();
-      ReadRow(item, list.windowId, update.item);
-      if (update.item == list.rows[i].sent)
-        continue;
-      list.rows[i].sent = update.item;
-      batch.rows.push_back(std::move(update));
+      ReadAgain(list, handle, i, batch);
     }
   }
+}
+
+bool CGuilibBackend::ReadAgain(List& list, int handle, size_t row, StateBatch& batch)
+{
+  const CGUIListItem& item = *list.rows[row].item;
+  RowUpdate update{handle, list.rowsGeneration, static_cast<int>(row), {}};
+  list.rows[row].generation = item.GetInfoGeneration();
+  ReadRow(item, list.windowId, update.item);
+  if (update.item == list.rows[row].sent)
+    return false;
+  list.rows[row].sent = update.item;
+  batch.rows.push_back(std::move(update));
+  return true;
 }
 
 int CGuilibBackend::OpenMediaWindow(int windowId)
@@ -931,6 +944,74 @@ void CGuilibBackend::SendMediaCommand(int handle,
           list->media->Command(command, value, text);
       },
       true);
+}
+
+int CGuilibBackend::OpenWindowItems(int windowId, int controlId)
+{
+  if (controlId < 0 || !m_windowManager.GetWindow(windowId))
+    return -1;
+  const int handle = m_nextList++;
+  List& list = m_lists[handle];
+  list.windowId = windowId;
+  list.control = controlId;
+  ++m_windowItems;
+  return handle;
+}
+
+void CGuilibBackend::ClickControl(int windowId, int controlId)
+{
+  Post(
+      [this, windowId, controlId]
+      {
+        CGUIWindow* window = m_windowManager.GetWindow(windowId);
+        const CGUIControl* control = window ? window->GetControl(controlId) : nullptr;
+        // a disabled control does not click
+        if (control && control->IsDisabled())
+          return;
+        CGUIMessage message(GUI_MSG_CLICKED, controlId, windowId);
+        m_windowManager.SendMessage(message, windowId);
+      });
+}
+
+void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
+{
+  for (auto& [handle, list] : m_lists)
+  {
+    if (!list.control)
+      continue;
+    std::vector<std::shared_ptr<CGUIListItem>> items;
+    if (CGUIWindow* window = m_windowManager.GetWindow(list.windowId))
+    {
+      if (*list.control == 0)
+      {
+        if (std::shared_ptr<CGUIListItem> item = window->GetCurrentListItem())
+          items.push_back(std::move(item));
+      }
+      else if (const auto* container =
+                   dynamic_cast<const CGUIBaseContainer*>(window->GetControl(*list.control)))
+        items = container->GetItems();
+    }
+    if (items != list.items || list.generation == 0)
+    {
+      list.items = std::move(items);
+      if (++list.generation == 0)
+        list.generation = 1;
+    }
+    const ListState state{list.generation, false};
+    if (state != list.sent)
+    {
+      list.sent = state;
+      batch.lists.emplace_back(handle, state);
+    }
+    // rows of these items that changed in place, once the scene has them
+    if (list.rowsGeneration != list.generation)
+      continue;
+    for (size_t i = 0; i < list.rows.size(); ++i)
+    {
+      if (reread || list.rows[i].item->GetInfoGeneration() != list.rows[i].generation)
+        ReadAgain(list, handle, i, batch);
+    }
+  }
 }
 
 void CGuilibBackend::UpdateMediaWindows(StateBatch& batch)
@@ -1012,6 +1093,28 @@ bool CGuilibBackend::DoListItemAction(int handle, int row, int action)
   List* list = FindList(handle);
   if (!list || row < 0 || row >= static_cast<int>(list->rows.size()))
     return false;
+
+  if (list->control)
+  {
+    if (*list->control == 0)
+      return false;
+    // as the container would, on the row; a row that moved by then is not acted on
+    Post(
+        [this, windowId = list->windowId, control = *list->control, row, action,
+         item = list->rows[row].item]
+        {
+          CGUIWindow* window = m_windowManager.GetWindow(windowId);
+          auto* container =
+              window ? dynamic_cast<CGUIBaseContainer*>(window->GetControl(control)) : nullptr;
+          if (!container || row >= static_cast<int>(container->GetItems().size()) ||
+              container->GetItems()[row] != item)
+            return;
+          CGUIMessage select(GUI_MSG_ITEM_SELECT, windowId, control, row);
+          container->OnMessage(select);
+          container->OnAction(CAction(action));
+        });
+    return true;
+  }
 
   if (list->media)
   {
@@ -1144,6 +1247,8 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
     UpdateLists(batch, dynamic);
   if (batch.changed & STATE_MEDIA_WINDOW)
     UpdateMediaWindows(batch);
+  if (m_windowItems > 0)
+    UpdateWindowItems(batch, batch.changed & STATE_ITEMS);
   if (batch.changed & (STATE_ITEMS | STATE_PLAYING_ITEM))
     UpdateRows(batch, batch.changed & STATE_PLAYING_ITEM);
   {

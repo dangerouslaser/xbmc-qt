@@ -64,6 +64,8 @@ by 16.67 ms; nothing happens between commands.
 | `stop` | stop recording |
 | `close`, `waitbusy` | set `open` false; run frames while the root is busy, and print for how long |
 | `open`, `destroy` | `OpenWindow` again; `DestroyWindow` |
+| `dialog <Name> <id>` | open another window over the first, as Kodi opens a dialog; it takes the keys |
+| `closedialog` | close it as guilib does, once its root is no longer busy (at most 2 s), and give the keys back |
 | `measure <label>`, `end` | print, for the frames between them, the time each drawn frame took: median, p95, max and mean of the CPU time (until `Frame` returns) and of the time with GPU (below), how many took longer than 16.7 ms with GPU, and the mean CPU time of the idle ones |
 | `memory <label>` | print the GPU memory the process holds, as the DRM driver reports it (`drm-total-*` of `/proc/self/fdinfo`) |
 | `print <text>` | print the text |
@@ -202,6 +204,11 @@ Native windows' `DirectoryModel`s read `lists`, by path:
   `ListItem.Label`, `Label2`, `Title`, `TVShowTitle`, `Plot`, `Path`,
   `DBType`, `Year`, `PlayCount`, `Season`, `Episode`, `Icon` and
   `Art(type)` from the item.
+* The info action on a row gives the item to `WindowItems` (control 0)
+  and, for container 50, the set's films (from
+  `videodb://movies/sets/<dbId>/`, by title descending) or the cast of
+  its `details`, as `CGUIDialogVideoInfo` fills them; `click(id)` prints
+  `click <window> <id>`.
 * `repeat: n` makes the list its items `n` times over, each followed by
   its copies (labels numbered, `dbId`s distinct), for long lists.
 * `Kodi.localize(n)` reads `strings` of skin.json.

@@ -771,3 +771,87 @@ void CMediaWindow::UpdateCurrent()
   }
   m_current->Set(item);
 }
+
+CWindowItems::CWindowItems(QObject* parent) : CItemListModel(parent), m_item(new CMediaItem(this))
+{
+  m_item->SetInfoSource([this](const std::string& label)
+                        { return info(0, QString::fromStdString(label)).toStdString(); });
+}
+
+CWindowItems::~CWindowItems()
+{
+  Close();
+}
+
+void CWindowItems::componentComplete()
+{
+  m_windowId = WindowIdOf(this);
+  m_complete = true;
+  Open();
+}
+
+void CWindowItems::setControl(int control)
+{
+  if (m_control == control)
+    return;
+  m_control = control;
+  Q_EMIT controlChanged();
+  if (!m_complete)
+    return;
+  Close();
+  ClearRows();
+  Open();
+}
+
+void CWindowItems::setActive(bool active)
+{
+  if (m_active == active)
+    return;
+  m_active = active;
+  Q_EMIT activeChanged();
+  if (!m_complete)
+    return;
+  if (m_active)
+    Open();
+  else
+    Close();
+}
+
+QObject* CWindowItems::item() const
+{
+  return m_item;
+}
+
+void CWindowItems::click(int controlId)
+{
+  if (IBackend* backend = Backend(); backend && m_complete)
+    backend->ClickControl(m_windowId, controlId);
+}
+
+void CWindowItems::Open()
+{
+  IBackend* backend = Backend();
+  if (Handle() >= 0 || !m_active || !backend)
+    return;
+  if (const int handle = backend->OpenWindowItems(m_windowId, m_control); handle >= 0)
+    Attach(handle);
+}
+
+void CWindowItems::Close()
+{
+  const int handle = Handle();
+  if (handle < 0)
+    return;
+  Attach(-1);
+  if (IBackend* backend = Backend())
+    backend->CloseList(handle);
+}
+
+void CWindowItems::RowsChanged()
+{
+  ItemData item;
+  IBackend* backend = Backend();
+  if (count() > 0 && !(backend && Handle() >= 0 && backend->GetListItem(Handle(), 0, item)))
+    item = ItemData{Rows()[0]};
+  m_item->Set(item);
+}

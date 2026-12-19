@@ -330,4 +330,57 @@ private:
   CMediaItem* m_current{nullptr};
 };
 
+/*!
+ * \brief QML type WindowItems: items of the window the QML is for, as the window keeps them:
+ * its own item (control 0: what ListItem means in it, a dialog's item), or the items one of
+ * its containers was given (control: the container's id, a dialog's cast).
+ *
+ * The window stays the controller: act() does what the container does with an action on the
+ * row, click() what a click on one of the window's controls does. Rows changed in place,
+ * and the window giving other items, arrive as for DirectoryModel.
+ */
+class CWindowItems : public CItemListModel, public QQmlParserStatus
+{
+  Q_OBJECT
+  Q_INTERFACES(QQmlParserStatus)
+  Q_PROPERTY(int control READ control WRITE setControl NOTIFY controlChanged)
+  Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+  Q_PROPERTY(QObject* item READ item CONSTANT)
+
+public:
+  explicit CWindowItems(QObject* parent = nullptr);
+  ~CWindowItems() override;
+
+  void classBegin() override {}
+  void componentComplete() override;
+
+  int control() const { return m_control; }
+  void setControl(int control);
+  //! While false the rows stay as they are, and do not follow the window.
+  bool active() const { return m_active; }
+  void setActive(bool active);
+  //! The first row's MediaItem, one object that follows it: for control 0, the window's item.
+  QObject* item() const;
+
+  //! Click the window's control, as guilib clicks it; a disabled control does not click.
+  Q_INVOKABLE void click(int controlId);
+
+Q_SIGNALS:
+  void controlChanged();
+  void activeChanged();
+
+protected:
+  void RowsChanged() override;
+
+private:
+  void Open();
+  void Close();
+
+  int m_control{0};
+  bool m_active{true};
+  bool m_complete{false};
+  int m_windowId{0};
+  CMediaItem* m_item{nullptr};
+};
+
 } // namespace KODI::QTUI

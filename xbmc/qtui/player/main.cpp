@@ -527,6 +527,7 @@ bool RunScript(const SOptions& o,
     return false;
   }
   const int windowId = backend.WindowId();
+  int dialogId = -1;
   std::string line;
   int number = 0;
   while (std::getline(in, line))
@@ -653,6 +654,35 @@ bool RunScript(const SOptions& o,
         std::fprintf(stderr, "qtui-player: %s\n", host.GetError().c_str());
         return false;
       }
+      clock.Step();
+    }
+    else if (command == "dialog")
+    {
+      // another window over the first, as Kodi opens a dialog; it takes the keys
+      dialogId = std::atoi(rest.c_str());
+      if (!host.OpenWindow(dialogId, arg))
+      {
+        std::fprintf(stderr, "qtui-player: %s\n", host.GetError().c_str());
+        return false;
+      }
+      host.SetWindowOrder({windowId, dialogId});
+      host.SetInputWindow(dialogId);
+      clock.Step();
+    }
+    else if (command == "closedialog")
+    {
+      // as guilib closes it: once its root is no longer busy
+      if (dialogId < 0)
+        continue;
+      host.CloseWindow(dialogId);
+      clock.Step();
+      const double start = clock.Now();
+      while (host.IsWindowBusy(dialogId) && clock.Now() - start < 2000)
+        clock.Step();
+      host.DestroyWindow(dialogId);
+      host.SetWindowOrder({windowId});
+      host.SetInputWindow(windowId);
+      dialogId = -1;
       clock.Step();
     }
     else if (command == "measure")

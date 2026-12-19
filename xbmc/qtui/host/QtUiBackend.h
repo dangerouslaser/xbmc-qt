@@ -700,6 +700,17 @@ public:
   {
   }
 
+  /*!
+   * \brief Follow items of a window as it keeps them: control 0, its own item (what ListItem
+   * means in it, a dialog's item); else the items its container \p controlId was given.
+   * CloseList() closes the list. The row actions of a container select the row in it and do
+   * what the container does with the action.
+   * \return a list handle, or -1 if there is no such window
+   */
+  virtual int OpenWindowItems(int windowId, int controlId) { return -1; }
+  //! Send the window a click from its control, as the control would; posted, as clicks are.
+  virtual void ClickControl(int windowId, int controlId) {}
+
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }
   //! A condition with the skin's expressions ($EXP[name]) put in, as the skin's XML gets them.
