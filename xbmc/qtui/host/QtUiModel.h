@@ -80,7 +80,10 @@ public:
   virtual void ApplyState(const ListState& state);
   void ApplyRow(const RowUpdate& update);
 
-  //! Rows are applied as one reset above this many signals: moves plus runs inserted or removed.
+  /*!
+   * \brief Rows are applied as one reset above this many rows moved, inserted or removed: a view
+   * fills again, delegate by delegate, the rows that shifted past it.
+   */
   static size_t ResetThreshold(size_t rows) { return std::max<size_t>(64, rows / 20); }
 
 Q_SIGNALS:

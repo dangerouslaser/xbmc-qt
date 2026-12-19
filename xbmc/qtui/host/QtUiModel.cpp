@@ -69,12 +69,9 @@ std::vector<bool> LongestIncreasing(const std::vector<int>& values)
   return in;
 }
 
-int Runs(const std::vector<bool>& marks)
+size_t Marked(const std::vector<bool>& marks)
 {
-  int runs = 0;
-  for (size_t i = 0; i < marks.size(); ++i)
-    runs += marks[i] && (i == 0 || !marks[i - 1]);
-  return runs;
+  return static_cast<size_t>(std::count(marks.begin(), marks.end(), true));
 }
 
 } // namespace
@@ -198,9 +195,9 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
   for (size_t i = 0; i < want.size(); ++i)
     inserted[i] = from[i] < 0;
   const size_t moves = static_cast<size_t>(std::count(stays.begin(), stays.end(), false));
-  const size_t signals = moves + Runs(removed) + Runs(inserted);
+  const size_t changed = moves + Marked(removed) + Marked(inserted);
 
-  if (oldCount > 0 && signals > ResetThreshold(std::max(m_rows.size(), next.size())))
+  if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())))
   {
     beginResetModel();
     m_rows = std::move(next);
