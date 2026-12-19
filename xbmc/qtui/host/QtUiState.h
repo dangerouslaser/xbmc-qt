@@ -30,6 +30,7 @@ namespace KODI::QTUI
 
 class CStateHub;
 class CItemListModel;
+class CMediaWindow;
 class CMediaItem;
 
 /*!
@@ -672,6 +673,8 @@ public:
 
   void AddList(int handle, CItemListModel* model);
   void RemoveList(int handle);
+  void AddMediaWindow(int handle, CMediaWindow* window);
+  void RemoveMediaWindow(int handle);
   //! Ask for an item's details, given to the item when they arrive. \return false if there are none
   bool RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId);
   void CancelDetails(CMediaItem* item);
@@ -724,6 +727,7 @@ private:
   std::vector<CAddonEntry*> m_changedAddons;
 
   std::map<int, QPointer<CItemListModel>> m_lists;
+  std::map<int, QPointer<CMediaWindow>> m_mediaWindows;
   std::map<int, QPointer<CMediaItem>> m_detailRequests;
 
   std::array<int, 32> m_subscribers{};

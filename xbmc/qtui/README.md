@@ -289,8 +289,8 @@ wherever the row goes. `loadDetails()` reads `cast`, `streams` and
 are there. `Kodi.player.item` is a `MediaItem` too.
 
 `MediaWindow` is the list a media window (Videos, Music, ...) shows, as its
-view control has it: the same roles and methods as `DirectoryModel`, but the
-rows, their order and the selection are the window's, so sorting, filtering,
+view control has it: the same methods as `DirectoryModel`, and its `level`
+the same roles, but the rows, their order and the selection are the window's, so sorting, filtering,
 history and drilling stay Kodi's. The parent folder item ("..") is not a
 row, as Back goes up; Kodi selecting it selects the first row. Out: `ready` (the view has been given
 items), `path`, `label`, `content`, `art`, `properties` (the directory's),
@@ -321,6 +321,20 @@ first letter of the sort labels starts. `sendAction(id, text)` gives a
 letter action (next or previous letter, SMS 2 to 9, a typed letter with its
 `text`) to the window's container, which moves the selection as guilib
 would.
+
+Each directory the window shows is a `MediaLevel` of its own, a list model
+with the directory's `path` (without options), `label`, `content`, `art`,
+`properties`, `view`, `currentIndex` and `depth`. `level` is the live one:
+the rows and the model methods of `MediaWindow` are its. `levels` is a list
+model (role `level`) of all of them, so that a view can be kept for each.
+A level the window can go back to by Kodi's history keeps the rows it had
+when the window left it (`depth` its place in the history); when it is live
+again, the rows the window gives it arrive as a diff of those, never as a
+reset. A level the history dropped is pooled (`depth` -1), up to
+`MediaWindow.POOLED` of them: the next directory of its content and view
+takes it over, as a diff if it is the same directory, else as its rows
+removed and the new inserted, so that a view keeps its delegates.
+`loadingLevel` is the level that has rows of `loadingPath`, if one has.
 
 The window's side menu is there too: `sorts` (the names of the sort
 methods), `sort` (the one in use), `order` (`ascending`, `descending`, or

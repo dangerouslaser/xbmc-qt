@@ -83,9 +83,9 @@ public:
   void ApplyRow(const RowUpdate& update);
 
   /*!
-   * \brief Rows are applied as one reset, or as one layout change if they are the same rows in
-   * another order, above this many rows moved, inserted or removed: a view fills again, delegate
-   * by delegate, the rows that shifted past it.
+   * \brief Rows are applied as one reset (ResetsRows()), or as one layout change if they are the
+   * same rows in another order, above this many rows moved, inserted or removed: a view fills
+   * again, delegate by delegate, the rows that shifted past it.
    */
   static size_t ResetThreshold(size_t rows) { return std::max<size_t>(64, rows / 20); }
 
@@ -103,6 +103,10 @@ protected:
   virtual void RowsChanged() {}
   //! act() and the like do nothing while this is false.
   virtual bool AcceptsActions() const { return true; }
+  //! Rows that changed past ResetThreshold() may come as a reset.
+  virtual bool ResetsRows() const { return true; }
+  //! Remove the rows as rows removed, not as a reset: a view keeps their delegates for reuse.
+  void RemoveRows();
 
 private:
   void Apply(std::vector<ItemRow>&& rows);
@@ -198,16 +202,112 @@ private:
   Status m_status{Null};
 };
 
+class CMediaWindow;
+
 /*!
- * \brief QML type MediaWindow: the media window (videos, music, ...) the native window shows,
- * with the items of its current directory as rows.
+ * \brief QML type MediaLevel: one directory of a MediaWindow, with its own rows, so that a view
+ * of it can stay as it is while the window shows another.
+ *
+ * The level the window shows is live: its rows are the window's, and act() acts on them. A
+ * level the window can go back to (depth >= 0, below the live one) keeps the rows it had when
+ * the window left it; they are the window's again, changed as a diff, when it comes back. A
+ * level Kodi's history dropped is pooled (depth -1), rows and all, for the next directory of
+ * its kind, which arrives as a diff of the same directory or as rows removed and inserted.
+ */
+class CMediaLevel : public CItemListModel
+{
+  Q_OBJECT
+  Q_PROPERTY(QString path READ path NOTIFY directoryChanged)
+  Q_PROPERTY(QString label READ label NOTIFY directoryChanged)
+  Q_PROPERTY(QString content READ content NOTIFY directoryChanged)
+  Q_PROPERTY(QVariantMap art READ art NOTIFY directoryChanged)
+  Q_PROPERTY(QVariantMap properties READ properties NOTIFY directoryChanged)
+  Q_PROPERTY(QVariantMap view READ view NOTIFY directoryChanged)
+  Q_PROPERTY(bool live READ live NOTIFY liveChanged)
+  Q_PROPERTY(int depth READ depth NOTIFY depthChanged)
+  Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged)
+
+public:
+  explicit CMediaLevel(CMediaWindow* window);
+
+  //! The directory, without options
+  QString path() const { return QString::fromStdString(m_directory); }
+  QString label() const { return QString::fromStdString(m_label); }
+  QString content() const { return QString::fromStdString(m_content); }
+  QVariantMap art() const;
+  QVariantMap properties() const;
+  //! { id, type, label } of the view the window showed it in
+  QVariantMap view() const;
+  bool live() const { return Handle() >= 0; }
+  //! Its place in the window's history, 0 the first; the live level is the last. -1: pooled
+  int depth() const { return m_depth; }
+  //! The window's selection while live; the row it was left at otherwise
+  int currentIndex() const { return m_currentIndex; }
+
+Q_SIGNALS:
+  void directoryChanged();
+  void liveChanged();
+  void depthChanged();
+  void currentIndexChanged();
+
+protected:
+  void RowsChanged() override;
+  bool AcceptsActions() const override;
+  bool ResetsRows() const override { return false; }
+
+private:
+  friend class CMediaWindow;
+
+  //! The level's directory and what goes with it; \return whether they changed
+  bool SetDirectory(const MediaWindowState& state);
+  void SetDepth(int depth);
+  void SetLive(int handle);
+  //! The kind of directory a pooled level is kept for
+  bool SameKind(const MediaWindowState& state) const;
+
+  CMediaWindow* m_window;
+  std::string m_directory;
+  std::string m_label;
+  std::string m_content;
+  ItemArt m_art;
+  std::vector<std::pair<std::string, std::string>> m_properties;
+  ViewInfo m_view;
+  int m_depth{-1};
+  int m_currentIndex{-1};
+  uint64_t m_liveAt{0}; //!< when it was made live, of the window's levels
+};
+
+//! A MediaWindow's levels as a list model, role "level": live, kept and pooled, as made.
+class CMediaLevels : public QAbstractListModel
+{
+  Q_OBJECT
+
+public:
+  using QAbstractListModel::QAbstractListModel;
+
+  int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+  QVariant data(const QModelIndex& index, int role) const override;
+  QHash<int, QByteArray> roleNames() const override;
+
+  const std::vector<CMediaLevel*>& Levels() const { return m_levels; }
+  void Add(CMediaLevel* level);
+  void Remove(CMediaLevel* level);
+
+private:
+  std::vector<CMediaLevel*> m_levels;
+};
+
+/*!
+ * \brief QML type MediaWindow: the media window (videos, music, ...) the native window shows:
+ * its current directory, the levels it can go back to (MediaLevel), its options.
  *
  * Kodi's window stays the controller: it fetches, sorts and filters, keeps the history, and
  * acts on the items. currentIndex is the selection of the window's view, set by the window
  * (windowSelected() follows) or by QML; act() does what the window's view does for an action.
- * Back is the window's: a native window declines it.
+ * The rows, and the model functions, are those of the live level. Back is the window's: a
+ * native window declines it.
  */
-class CMediaWindow : public CItemListModel, public QQmlParserStatus
+class CMediaWindow : public QObject, public QQmlParserStatus
 {
   Q_OBJECT
   Q_INTERFACES(QQmlParserStatus)
@@ -217,6 +317,7 @@ class CMediaWindow : public CItemListModel, public QQmlParserStatus
   Q_PROPERTY(QString content READ content NOTIFY directoryChanged)
   Q_PROPERTY(QVariantMap art READ art NOTIFY directoryChanged)
   Q_PROPERTY(QVariantMap properties READ properties NOTIFY directoryChanged)
+  Q_PROPERTY(int count READ count NOTIFY countChanged)
   Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentIndexChanged)
   Q_PROPERTY(QObject* current READ current CONSTANT)
   Q_PROPERTY(QVariantMap view READ view NOTIFY viewChanged)
@@ -224,7 +325,10 @@ class CMediaWindow : public CItemListModel, public QQmlParserStatus
   Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
   Q_PROPERTY(QString loadingPath READ loadingPath NOTIFY loadingChanged)
   Q_PROPERTY(Navigation loadingNavigation READ loadingNavigation NOTIFY loadingChanged)
+  Q_PROPERTY(QObject* loadingLevel READ loadingLevel NOTIFY loadingChanged)
   Q_PROPERTY(Navigation navigation READ navigation NOTIFY directoryChanged)
+  Q_PROPERTY(QObject* level READ level NOTIFY levelChanged)
+  Q_PROPERTY(QAbstractItemModel* levels READ levels CONSTANT)
   Q_PROPERTY(QVariantList letters READ letters NOTIFY lettersChanged)
   Q_PROPERTY(QStringList sorts READ sorts NOTIFY optionsChanged)
   Q_PROPERTY(int sort READ sort NOTIFY optionsChanged)
@@ -249,13 +353,14 @@ public:
   void componentComplete() override;
 
   //! The rows were given at least once.
-  bool ready() const { return State().generation != 0; }
+  bool ready() const { return m_ready; }
   QString path() const { return QString::fromStdString(m_state.path); }
   QString label() const { return QString::fromStdString(m_state.label); }
   QString content() const { return QString::fromStdString(m_state.content); }
   QVariantMap art() const;
   QVariantMap properties() const;
-  int currentIndex() const { return m_currentIndex; }
+  int count() const { return m_live ? m_live->count() : 0; }
+  int currentIndex() const { return m_live ? m_live->m_currentIndex : -1; }
   //! Moves the window's selection too.
   void setCurrentIndex(int row);
   //! The item at currentIndex, a MediaItem that stays the same object.
@@ -272,7 +377,12 @@ public:
   {
     return static_cast<Navigation>(m_state.loadingNavigation);
   }
+  //! The level of loadingPath, if one has rows of it: the one that will be live
+  QObject* loadingLevel() const;
   Navigation navigation() const { return static_cast<Navigation>(m_state.navigation); }
+  //! The live level
+  QObject* level() const;
+  QAbstractItemModel* levels() const;
   //! [{letter, row}]: the first row of each run of rows whose sort label starts alike
   QVariantList letters() const;
   //! The names of the ways the directory can be sorted; sort is the one it is sorted by
@@ -283,6 +393,18 @@ public:
   //! The watched mode's name, empty if the window has none
   QString watched() const { return QString::fromStdString(m_state.watched); }
   QString filter() const { return QString::fromStdString(m_state.filter); }
+
+  // The live level's, as ItemListModel's.
+  Q_INVOKABLE QVariantMap get(int row) const;
+  Q_INVOKABLE int indexOf(const QString& path) const;
+  Q_INVOKABLE QString keyAt(int row) const;
+  Q_INVOKABLE QObject* itemAt(int row);
+  Q_INVOKABLE QString info(int row, const QString& label);
+  Q_INVOKABLE bool act(int row, const QVariant& action);
+  Q_INVOKABLE bool activate(int row) { return act(row, QStringLiteral("select")); }
+  Q_INVOKABLE bool play(int row) { return act(row, QStringLiteral("play")); }
+  Q_INVOKABLE bool showInfo(int row) { return act(row, QStringLiteral("info")); }
+  Q_INVOKABLE bool contextMenu(int row) { return act(row, QStringLiteral("contextmenu")); }
 
   //! Stop the window's directory fetch; it stays where it is.
   Q_INVOKABLE void cancelLoad();
@@ -305,17 +427,23 @@ public:
 
   void Apply(const MediaWindowState& state);
 
+  //! Pooled levels kept, at most, of all kinds
+  static constexpr size_t POOLED = 3;
+
 Q_SIGNALS:
   void readyChanged();
   void directoryChanged();
+  void countChanged();
   void currentIndexChanged();
   //! The window set the selection (a new directory, a restored or a found item).
   void windowSelected();
   void viewChanged();
   void loadingChanged();
   void lettersChanged();
-  //! Another directory replaces the rows, right after this; the old rows are still there.
+  //! Another directory is shown right after this; level is still the one it leaves.
   void navigating(KODI::QTUI::CMediaWindow::Navigation navigation);
+  //! Another level is live: the one of the directory shown.
+  void levelChanged();
   void optionsChanged();
   /*!
    * \brief The rows of the directory shown change, right after this: sorted, filtered, items
@@ -324,18 +452,26 @@ Q_SIGNALS:
   void rearranging();
   void rearranged();
 
-protected:
-  void RowsChanged() override;
-  bool AcceptsActions() const override { return !m_state.loading; }
-
 private:
+  friend class CMediaLevel;
+
+  //! The level that shows the directory of \p state: kept, pooled, or new.
+  CMediaLevel* LevelFor(const MediaWindowState& state);
+  //! Levels in Kodi's history keep their place, the others are pooled.
+  void Arrange(const std::vector<std::string>& history);
+  //! \p previous: the level's currentIndex before
+  void LevelRowsChanged(CMediaLevel* level, int previous);
   void UpdateCurrent();
   void Command(MediaCommand command, int value = 0, const QString& text = QString());
 
   MediaWindowState m_state;
-  int m_currentIndex{-1};
+  int m_handle{-1};
+  bool m_ready{false};
   uint32_t m_sequence{0};
   bool m_applying{false};
+  CMediaLevels* m_levels;
+  CMediaLevel* m_live{nullptr};
+  uint64_t m_liveCount{0};
   CMediaItem* m_current{nullptr};
 };
 

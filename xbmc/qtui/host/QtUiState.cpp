@@ -714,9 +714,9 @@ void CStateHub::Apply(const StateBatch& batch)
   }
   for (const auto& [handle, state] : batch.mediaWindows)
   {
-    auto it = m_lists.find(handle);
-    if (auto* window = it != m_lists.end() ? qobject_cast<CMediaWindow*>(it->second) : nullptr)
-      window->Apply(state);
+    auto it = m_mediaWindows.find(handle);
+    if (it != m_mediaWindows.end() && it->second)
+      it->second->Apply(state);
   }
   for (const RowUpdate& update : batch.rows)
   {
@@ -822,6 +822,16 @@ void CStateHub::AddList(int handle, CItemListModel* model)
 void CStateHub::RemoveList(int handle)
 {
   m_lists.erase(handle);
+}
+
+void CStateHub::AddMediaWindow(int handle, CMediaWindow* window)
+{
+  m_mediaWindows[handle] = window;
+}
+
+void CStateHub::RemoveMediaWindow(int handle)
+{
+  m_mediaWindows.erase(handle);
 }
 
 bool CStateHub::RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId)

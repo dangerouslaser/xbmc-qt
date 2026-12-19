@@ -140,6 +140,18 @@ void CItemListModel::ClearRows()
   Q_EMIT countChanged();
 }
 
+void CItemListModel::RemoveRows()
+{
+  if (m_rows.empty())
+    return;
+  beginRemoveRows({}, 0, count() - 1);
+  m_rows.clear();
+  m_keys.clear();
+  endRemoveRows();
+  RowsChanged();
+  Q_EMIT countChanged();
+}
+
 void CItemListModel::ApplyState(const ListState& state)
 {
   IBackend* backend = Backend();
@@ -197,9 +209,11 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
   const size_t moves = static_cast<size_t>(std::count(stays.begin(), stays.end(), false));
   const size_t changed = moves + Marked(removed) + Marked(inserted);
 
-  if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())))
+  const bool reordered = Marked(removed) == 0 && Marked(inserted) == 0;
+  if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())) &&
+      (reordered || ResetsRows()))
   {
-    if (Marked(removed) == 0 && Marked(inserted) == 0)
+    if (reordered)
     {
       // The same rows in another order: a view keeps its delegates and gives them their new
       // rows, where a reset would make them all anew.
@@ -545,28 +559,139 @@ void CDirectoryModel::UpdateStatus()
   Q_EMIT statusChanged();
 }
 
+CMediaLevel::CMediaLevel(CMediaWindow* window) : CItemListModel(window), m_window(window)
+{
+}
+
+QVariantMap CMediaLevel::art() const
+{
+  return ArtMap(m_art);
+}
+
+QVariantMap CMediaLevel::properties() const
+{
+  QVariantMap map;
+  for (const auto& [name, value] : m_properties)
+    map.insert(QString::fromStdString(name), QString::fromStdString(value));
+  return map;
+}
+
+QVariantMap CMediaLevel::view() const
+{
+  return ViewMap(m_view);
+}
+
+void CMediaLevel::RowsChanged()
+{
+  const int previous = m_currentIndex;
+  if (m_currentIndex >= count())
+    m_currentIndex = count() - 1;
+  if (m_currentIndex != previous)
+    Q_EMIT currentIndexChanged();
+  m_window->LevelRowsChanged(this, previous);
+}
+
+bool CMediaLevel::AcceptsActions() const
+{
+  return live() && !m_window->loading();
+}
+
+bool CMediaLevel::SetDirectory(const MediaWindowState& state)
+{
+  if (m_directory == state.directory && m_label == state.label && m_content == state.content &&
+      m_art == state.art && m_properties == state.properties && m_view == state.view)
+    return false;
+  m_directory = state.directory;
+  m_label = state.label;
+  m_content = state.content;
+  m_art = state.art;
+  m_properties = state.properties;
+  m_view = state.view;
+  Q_EMIT directoryChanged();
+  return true;
+}
+
+void CMediaLevel::SetDepth(int depth)
+{
+  if (depth == m_depth)
+    return;
+  m_depth = depth;
+  Q_EMIT depthChanged();
+}
+
+void CMediaLevel::SetLive(int handle)
+{
+  if (handle == Handle())
+    return;
+  Attach(handle);
+  Q_EMIT liveChanged();
+}
+
+bool CMediaLevel::SameKind(const MediaWindowState& state) const
+{
+  return m_content == state.content && m_view.id == state.view.id;
+}
+
+int CMediaLevels::rowCount(const QModelIndex& parent) const
+{
+  return parent.isValid() ? 0 : static_cast<int>(m_levels.size());
+}
+
+QVariant CMediaLevels::data(const QModelIndex& index, int role) const
+{
+  if (!index.isValid() || index.row() >= rowCount() || role != Qt::UserRole)
+    return {};
+  return QVariant::fromValue<QObject*>(m_levels[index.row()]);
+}
+
+QHash<int, QByteArray> CMediaLevels::roleNames() const
+{
+  return {{Qt::UserRole, "level"}};
+}
+
+void CMediaLevels::Add(CMediaLevel* level)
+{
+  const int row = rowCount();
+  beginInsertRows({}, row, row);
+  m_levels.push_back(level);
+  endInsertRows();
+}
+
+void CMediaLevels::Remove(CMediaLevel* level)
+{
+  const auto it = std::ranges::find(m_levels, level);
+  if (it == m_levels.end())
+    return;
+  const int row = static_cast<int>(it - m_levels.begin());
+  beginRemoveRows({}, row, row);
+  m_levels.erase(it);
+  endRemoveRows();
+}
+
 CMediaWindow::CMediaWindow(QObject* parent)
-  : CItemListModel(parent), m_current(new CMediaItem(this))
+  : QObject(parent), m_levels(new CMediaLevels(this)), m_current(new CMediaItem(this))
 {
   m_current->SetInfoSource(
       [this](const std::string& label)
-      { return info(m_currentIndex, QString::fromStdString(label)).toStdString(); });
+      { return info(currentIndex(), QString::fromStdString(label)).toStdString(); });
 }
 
 CMediaWindow::~CMediaWindow()
 {
-  const int handle = Handle();
-  Attach(-1);
-  if (IBackend* backend = Backend(); backend && handle >= 0)
-    backend->CloseList(handle);
+  if (m_live)
+    m_live->SetLive(-1);
+  if (CStateHub* hub = CStateHub::Instance(); hub && m_handle >= 0)
+    hub->RemoveMediaWindow(m_handle);
+  if (IBackend* backend = Backend(); backend && m_handle >= 0)
+    backend->CloseList(m_handle);
 }
 
 void CMediaWindow::componentComplete()
 {
   IBackend* backend = Backend();
-  const int handle = backend ? backend->OpenMediaWindow(WindowIdOf(this)) : -1;
-  if (handle >= 0)
-    Attach(handle);
+  m_handle = backend ? backend->OpenMediaWindow(WindowIdOf(this)) : -1;
+  if (CStateHub* hub = CStateHub::Instance(); hub && m_handle >= 0)
+    hub->AddMediaWindow(m_handle, this);
 }
 
 QVariantMap CMediaWindow::art() const
@@ -600,6 +725,28 @@ QVariantList CMediaWindow::views() const
   return list;
 }
 
+QObject* CMediaWindow::loadingLevel() const
+{
+  if (m_state.loadingPath.empty())
+    return nullptr;
+  for (CMediaLevel* level : m_levels->Levels())
+  {
+    if (level != m_live && level->m_directory == m_state.loadingPath && level->count() > 0)
+      return level;
+  }
+  return nullptr;
+}
+
+QObject* CMediaWindow::level() const
+{
+  return m_live;
+}
+
+QAbstractItemModel* CMediaWindow::levels() const
+{
+  return m_levels;
+}
+
 QVariantList CMediaWindow::letters() const
 {
   QVariantList list;
@@ -609,16 +756,46 @@ QVariantList CMediaWindow::letters() const
   return list;
 }
 
+QVariantMap CMediaWindow::get(int row) const
+{
+  return m_live ? m_live->get(row) : QVariantMap();
+}
+
+int CMediaWindow::indexOf(const QString& path) const
+{
+  return m_live ? m_live->indexOf(path) : -1;
+}
+
+QString CMediaWindow::keyAt(int row) const
+{
+  return m_live ? m_live->keyAt(row) : QString();
+}
+
+QObject* CMediaWindow::itemAt(int row)
+{
+  return m_live ? m_live->itemAt(row) : nullptr;
+}
+
+QString CMediaWindow::info(int row, const QString& label)
+{
+  return m_live ? m_live->info(row, label) : QString();
+}
+
+bool CMediaWindow::act(int row, const QVariant& action)
+{
+  return m_live && m_live->act(row, action);
+}
+
 void CMediaWindow::cancelLoad()
 {
-  if (IBackend* backend = Backend(); backend && Handle() >= 0 && m_state.loading)
-    backend->CancelMediaLoad(Handle());
+  if (IBackend* backend = Backend(); backend && m_handle >= 0 && m_state.loading)
+    backend->CancelMediaLoad(m_handle);
 }
 
 void CMediaWindow::sendAction(int action, const QString& text)
 {
-  if (IBackend* backend = Backend(); backend && Handle() >= 0 && !m_state.loading)
-    backend->SendMediaAction(Handle(), action, text.toStdString());
+  if (IBackend* backend = Backend(); backend && m_handle >= 0 && !m_state.loading)
+    backend->SendMediaAction(m_handle, action, text.toStdString());
 }
 
 QStringList CMediaWindow::sorts() const
@@ -644,8 +821,8 @@ QString CMediaWindow::order() const
 
 void CMediaWindow::Command(MediaCommand command, int value, const QString& text)
 {
-  if (IBackend* backend = Backend(); backend && Handle() >= 0 && !m_state.loading)
-    backend->SendMediaCommand(Handle(), command, value, text.toStdString());
+  if (IBackend* backend = Backend(); backend && m_handle >= 0 && !m_state.loading)
+    backend->SendMediaCommand(m_handle, command, value, text.toStdString());
 }
 
 void CMediaWindow::setSort(int index)
@@ -689,18 +866,79 @@ void CMediaWindow::search()
 
 void CMediaWindow::setCurrentIndex(int row)
 {
-  if (row < 0 || row >= count() || row == m_currentIndex)
+  if (!m_live || row < 0 || row >= m_live->count() || row == m_live->m_currentIndex)
     return;
-  m_currentIndex = row;
-  if (IBackend* backend = Backend(); backend && Handle() >= 0)
-    backend->SelectMediaItem(Handle(), row);
+  m_live->m_currentIndex = row;
+  if (IBackend* backend = Backend(); backend && m_handle >= 0)
+    backend->SelectMediaItem(m_handle, row);
   UpdateCurrent();
+  Q_EMIT m_live->currentIndexChanged();
   Q_EMIT currentIndexChanged();
+}
+
+CMediaLevel* CMediaWindow::LevelFor(const MediaWindowState& state)
+{
+  const std::vector<CMediaLevel*>& levels = m_levels->Levels();
+  // one with rows of the directory, kept or pooled; else the one pooled for the kind that was
+  // live last
+  CMediaLevel* pooled = nullptr;
+  for (CMediaLevel* level : levels)
+  {
+    if (level == m_live)
+      continue;
+    if (level->m_directory == state.directory)
+      return level;
+    if (level->m_depth < 0 && level->SameKind(state) &&
+        (!pooled || level->m_liveAt > pooled->m_liveAt))
+      pooled = level;
+  }
+  if (pooled)
+    return pooled;
+  auto* level = new CMediaLevel(this);
+  m_levels->Add(level);
+  return level;
+}
+
+void CMediaWindow::Arrange(const std::vector<std::string>& history)
+{
+  std::vector<CMediaLevel*> pooled;
+  for (CMediaLevel* level : m_levels->Levels())
+  {
+    if (level == m_live)
+    {
+      level->SetDepth(static_cast<int>(history.size()));
+      continue;
+    }
+    const auto it = std::ranges::find(history, level->m_directory);
+    if (it != history.end())
+      level->SetDepth(static_cast<int>(it - history.begin()));
+    else
+    {
+      level->SetDepth(-1);
+      pooled.push_back(level);
+    }
+  }
+  // those live the longest ago go
+  std::ranges::sort(pooled, {}, &CMediaLevel::m_liveAt);
+  for (size_t i = 0; i + POOLED < pooled.size(); ++i)
+  {
+    m_levels->Remove(pooled[i]);
+    pooled[i]->deleteLater();
+  }
+}
+
+void CMediaWindow::LevelRowsChanged(CMediaLevel* level, int previous)
+{
+  if (m_applying || level != m_live)
+    return;
+  UpdateCurrent();
+  if (level->m_currentIndex != previous)
+    Q_EMIT currentIndexChanged();
 }
 
 void CMediaWindow::Apply(const MediaWindowState& state)
 {
-  const bool wasReady = ready();
+  const bool wasReady = m_ready;
   const bool directory = state.path != m_state.path || state.label != m_state.label ||
                          state.content != m_state.content || state.art != m_state.art ||
                          state.properties != m_state.properties;
@@ -713,29 +951,58 @@ void CMediaWindow::Apply(const MediaWindowState& state)
   const bool options = state.sorts != m_state.sorts || state.sort != m_state.sort ||
                        state.order != m_state.order || state.watched != m_state.watched ||
                        state.filter != m_state.filter;
-  const bool navigated = state.navigationSequence != m_state.navigationSequence;
-  const bool rearrange = !navigated && state.list.generation != 0 &&
-                           state.list.generation != m_state.list.generation && count() > 0;
-  if (navigated && count() > 0)
+  // another directory has a level of its own; its rows came with it
+  const bool other =
+      state.list.generation != 0 && (!m_live || m_live->m_directory != state.directory);
+  const bool rearrange = !other && state.list.generation != 0 &&
+                         state.list.generation != m_state.list.generation && count() > 0;
+  if (other && count() > 0)
     Q_EMIT navigating(static_cast<Navigation>(state.navigation));
   if (rearrange)
     Q_EMIT rearranging();
   m_state = state;
   m_sequence = state.selectSequence;
+  m_ready = m_ready || state.list.generation != 0;
 
   // the rows first, as the selection is a row of these; current changes once, after both
-  const int previous = m_currentIndex;
+  CMediaLevel* const left = m_live;
+  const int previous = currentIndex();
+  const int previousCount = count();
   m_applying = true;
-  ApplyState(state.list);
+  if (other)
+  {
+    CMediaLevel* next = LevelFor(state);
+    if (m_live)
+      m_live->SetLive(-1);
+    m_live = next;
+    if (next->m_directory != state.directory)
+    {
+      next->RemoveRows();
+      next->m_currentIndex = -1;
+    }
+    next->m_liveAt = ++m_liveCount;
+    next->SetLive(m_handle);
+  }
+  if (m_live)
+  {
+    m_live->SetDirectory(state);
+    Arrange(state.history);
+    m_live->ApplyState(state.list);
+    const int row = m_live->m_currentIndex;
+    if (selected && state.selected >= 0 && state.selected < m_live->count())
+      m_live->m_currentIndex = state.selected;
+    if (m_live->m_currentIndex != row)
+      Q_EMIT m_live->currentIndexChanged();
+  }
   m_applying = false;
-  if (m_currentIndex >= count())
-    m_currentIndex = count() - 1;
-  if (selected && state.selected >= 0 && state.selected < count())
-    m_currentIndex = state.selected;
   UpdateCurrent();
 
-  if (ready() != wasReady)
+  if (m_ready != wasReady)
     Q_EMIT readyChanged();
+  if (m_live != left)
+    Q_EMIT levelChanged();
+  if (count() != previousCount || m_live != left)
+    Q_EMIT countChanged();
   if (directory)
     Q_EMIT directoryChanged();
   if (view)
@@ -746,7 +1013,7 @@ void CMediaWindow::Apply(const MediaWindowState& state)
     Q_EMIT optionsChanged();
   if (loading)
     Q_EMIT loadingChanged();
-  if (m_currentIndex != previous)
+  if (currentIndex() != previous || m_live != left)
     Q_EMIT currentIndexChanged();
   if (selected)
     Q_EMIT windowSelected();
@@ -754,27 +1021,15 @@ void CMediaWindow::Apply(const MediaWindowState& state)
     Q_EMIT rearranged();
 }
 
-void CMediaWindow::RowsChanged()
-{
-  if (m_applying)
-    return;
-  const int previous = m_currentIndex;
-  if (m_currentIndex >= count())
-    m_currentIndex = count() - 1;
-  UpdateCurrent();
-  if (m_currentIndex != previous)
-    Q_EMIT currentIndexChanged();
-}
-
 void CMediaWindow::UpdateCurrent()
 {
   ItemData item;
   IBackend* backend = Backend();
-  if (m_currentIndex < 0 || !backend || Handle() < 0 ||
-      !backend->GetListItem(Handle(), m_currentIndex, item))
+  const int row = currentIndex();
+  if (row < 0 || !backend || m_handle < 0 || !backend->GetListItem(m_handle, row, item))
   {
-    if (m_currentIndex >= 0 && m_currentIndex < count())
-      item = ItemData{Rows()[m_currentIndex]};
+    if (m_live && row >= 0 && row < m_live->count())
+      item = ItemData{m_live->Rows()[row]};
   }
   m_current->Set(item);
 }

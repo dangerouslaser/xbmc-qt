@@ -129,7 +129,11 @@ FocusScope {
         onViewChanged: root.log("view", [view.id, view.type, view.label, views.length].join("|"))
         onCurrentIndexChanged: root.log("current", currentIndex + ":" + current.title)
         onWindowSelected: root.log("windowSelected", currentIndex)
-        onLoadingChanged: root.log("loading", [loading, loadingPath, loadingNavigation].join("|"))
+        onLoadingChanged: {
+            root.log("loading", [loading, loadingPath, loadingNavigation].join("|"))
+            root.log("loadingLevel", loadingLevel ? loadingLevel.path + "#" + loadingLevel.count : "")
+        }
+        onLevelChanged: root.log("level", level.path)
         onLettersChanged: root.log("letters", letters.map(l => l.letter + ":" + l.row).join(" "))
         onNavigating: navigation => root.log("navigating", [navigation, count, get(0).title].join("|"))
         onOptionsChanged: root.log("options", [sorts.join(","), sort, order, watched, filter].join("|"))
@@ -156,6 +160,41 @@ FocusScope {
         for (let i = 0; i < 4; ++i)
             list.push(wanting.itemAt(i).admitted)
         return list.join(",")
+    }
+    // Each level's rows, as a view of it sees them change.
+    Repeater {
+        id: levelViews
+        model: media.levels
+        delegate: Item {
+            id: levelView
+            required property var level
+            Connections {
+                target: levelView.level
+                function onModelReset() { root.log("change", levelView.level.path + " reset") }
+                function onRowsInserted(parent, first, last) {
+                    root.log("change", levelView.level.path + " insert " + first + "-" + last)
+                }
+                function onRowsRemoved(parent, first, last) {
+                    root.log("change", levelView.level.path + " remove " + first + "-" + last)
+                }
+                function onRowsMoved() { root.log("change", levelView.level.path + " move") }
+                function onDataChanged(from, to) {
+                    root.log("change", levelView.level.path + " data " + from.row + "-" + to.row)
+                }
+                function onLayoutChanged() { root.log("change", levelView.level.path + " layout") }
+            }
+            Component.onCompleted: root.log("levelView", "made")
+            Component.onDestruction: root.log("levelView", "gone")
+        }
+    }
+    function levels() {
+        const list = []
+        for (let i = 0; i < levelViews.count; ++i) {
+            const level = levelViews.itemAt(i).level
+            list.push(level.path + "@" + level.depth + (level.live ? "*" : "") + "#" + level.count
+                      + ":" + level.currentIndex)
+        }
+        return list.join("|")
     }
     readonly property string currentTitle: media.current.title
     onCurrentTitleChanged: log("title", currentTitle)
@@ -198,6 +237,8 @@ FocusScope {
                     images.request(wanting.itemAt(i))
             } else if (action.name === "admitted")
                 root.log("admitted", root.admitted() + "|" + images.waiting)
+            else if (action.name === "levels")
+                root.log("levels", root.levels())
             else if (action.name === "release3")
                 images.release(wanting.itemAt(3))
             else if (action.name === "request3")
@@ -611,7 +652,7 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   for (int i = 0; i < 6; ++i)
     rows.items.push_back(Title(i));
   rows.generation = 1;
-  state.path = "videodb://movies/titles/";
+  state.path = state.directory = "videodb://movies/titles/";
   state.label = "Movies";
   state.content = "movies";
   state.art = {{"fanart", "fanart.jpg"}};
@@ -714,7 +755,7 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   state.loading = false;
   state.loadingPath.clear();
   state.loadingNavigation = Navigation::Jump;
-  state.path = "videodb://movies/genres/";
+  state.path = state.directory = "videodb://movies/genres/";
   state.navigation = Navigation::Down;
   ++state.navigationSequence;
   state.letters = {{"A", 0}, {"T", 1}};
@@ -804,6 +845,137 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
             Logs(backend, "navigating").empty(),
         "rows changed in the same directory signal rearranging, then rearranged",
         Join(Logs(backend, "rearranging")) + Join(Logs(backend, "rearranged")));
+
+  // Each directory has a level of its own: kept while Kodi's history can go back to it, its
+  // rows a diff when it is live again; pooled, for a directory of its kind, once dropped.
+  const auto levels = [&]
+  {
+    host.SendAction(NavKey::None, 1, "levels");
+    const std::vector<std::string> logged = Logs(backend, "levels");
+    return logged.empty() ? std::string() : logged.back();
+  };
+  const auto load = [&](const std::string& path, Navigation navigation)
+  {
+    state.loading = true;
+    state.loadingPath = path;
+    state.loadingNavigation = navigation;
+    frame();
+  };
+  const auto arrive = [&](const std::string& path, std::vector<std::string> history,
+                          std::vector<ItemData> items, Navigation navigation)
+  {
+    state.loading = false;
+    state.loadingPath.clear();
+    state.loadingNavigation = Navigation::Jump;
+    state.path = state.directory = path;
+    state.history = std::move(history);
+    state.navigation = navigation;
+    ++state.navigationSequence;
+    rows.items = std::move(items);
+    ++rows.generation;
+    state.selected = 0;
+    ++state.selectSequence;
+    frame();
+  };
+  const std::string genres = "videodb://movies/genres/";
+  const std::string genre1 = genres + "1/";
+  const std::string genre2 = genres + "2/";
+  const std::vector<ItemData> genre1Rows{Title(20), Title(21), Title(22), Title(23)};
+  std::vector<ItemData> genresRows = rows.items;
+
+  backend.builtins.clear();
+  load(genre1, Navigation::Down);
+  arrive(genre1, {genres}, genre1Rows, Navigation::Down);
+  check(levels() == genre1 + "@1*#4:0|" + genres + "@0#3:0" &&
+            Logs(backend, "change") ==
+                std::vector<std::string>{"videodb://movies/titles/ remove 0-5",
+                                         genre1 + " insert 0-3"} &&
+            Logs(backend, "levelView").empty() &&
+            Logs(backend, "level") == std::vector<std::string>{genre1},
+        "going down, the parent's level keeps its rows; the next takes over a level pooled "
+        "for its kind, its rows removed and the new inserted, its view kept",
+        levels() + Join(Logs(backend, "change")) + Join(Logs(backend, "levelView")));
+
+  backend.builtins.clear();
+  load(genres, Navigation::Up);
+  check(Logs(backend, "loadingLevel") == std::vector<std::string>{genres + "#3"},
+        "going back, the level it goes to is there at once", Join(Logs(backend, "loadingLevel")));
+  genresRows[1].playCount = 1;
+  arrive(genres, {}, genresRows, Navigation::Up);
+  check(levels() == genre1 + "@-1#4:0|" + genres + "@0*#3:0" &&
+            Logs(backend, "change") == std::vector<std::string>{genres + " data 1-1"},
+        "a kept level live again: an item watched meanwhile is its row's data changed",
+        levels() + Join(Logs(backend, "change")));
+
+  backend.builtins.clear();
+  load(genre1, Navigation::Down);
+  arrive(genre1, {genres}, genre1Rows, Navigation::Down);
+  check(Logs(backend, "loadingLevel") == std::vector<std::string>{genre1 + "#4", ""} &&
+            Logs(backend, "change").empty() && Logs(backend, "levelView").empty(),
+        "the directory a pooled level has is there at once, and nothing changes when it comes",
+        Join(Logs(backend, "loadingLevel")) + Join(Logs(backend, "change")));
+
+  backend.builtins.clear();
+  load(genres, Navigation::Up);
+  genresRows.erase(genresRows.begin() + 1);
+  arrive(genres, {}, genresRows, Navigation::Up);
+  check(Logs(backend, "change") == std::vector<std::string>{genres + " remove 1-1"},
+        "a kept level live again: an item gone meanwhile is its row removed",
+        Join(Logs(backend, "change")));
+
+  load(genre1, Navigation::Down);
+  arrive(genre1, {genres}, genre1Rows, Navigation::Down);
+  backend.builtins.clear();
+  load(genres, Navigation::Up);
+  genresRows.insert(genresRows.begin() + 1, Title(13));
+  arrive(genres, {}, genresRows, Navigation::Up);
+  check(Logs(backend, "change") == std::vector<std::string>{genres + " insert 1-1"},
+        "a kept level live again: a refresh done meanwhile is its rows inserted, not a reset",
+        Join(Logs(backend, "change")));
+
+  backend.builtins.clear();
+  load(genre2, Navigation::Down);
+  arrive(genre2, {genres}, {Title(30), Title(31), Title(32)}, Navigation::Down);
+  check(Logs(backend, "loadingLevel") == std::vector<std::string>{"", ""} &&
+            Logs(backend, "change") ==
+                std::vector<std::string>{genre1 + " remove 0-3", genre2 + " insert 0-2"} &&
+            Logs(backend, "levelView").empty(),
+        "another directory of a pooled level's kind: its rows removed and inserted, never a "
+        "reset; the view stays",
+        Join(Logs(backend, "loadingLevel")) + Join(Logs(backend, "change")));
+
+  // A filter in the level: the same level, its rows changed.
+  backend.builtins.clear();
+  rows.items.pop_back();
+  ++rows.generation;
+  frame();
+  check(Logs(backend, "change") == std::vector<std::string>{genre2 + " remove 2-2"} &&
+            Logs(backend, "level").empty() && Logs(backend, "rearranging").size() == 1,
+        "rows filtered or sorted are the same level's", Join(Logs(backend, "change")));
+
+  // A jump elsewhere (a search, Home's widget): the levels its history has not are pooled;
+  // past MediaWindow.POOLED, those live the longest ago go.
+  backend.builtins.clear();
+  const std::vector<std::string> shows{"", "videodb://", "videodb://tvshows/"};
+  state.content = "tvshows";
+  arrive("videodb://tvshows/titles/", shows, {Title(40)}, Navigation::Jump);
+  check(levels() == genre2 + "@-1#2:0|" + genres + "@-1#3:0|videodb://tvshows/titles/@3*#1:0" &&
+            Logs(backend, "levelView") == std::vector<std::string>{"made"},
+        "levels Kodi's history drops are pooled", levels());
+  backend.builtins.clear();
+  load("videodb://tvshows/", Navigation::Up);
+  check(Logs(backend, "loadingLevel") == std::vector<std::string>{""},
+        "going back to a directory no level has (a jump in deep), none is there", "");
+  state.content = "seasons";
+  arrive("videodb://tvshows/", {"", "videodb://"}, {Title(41)}, Navigation::Up);
+  state.content = "episodes";
+  arrive("videodb://tvshows/titles/1/", {"", "videodb://"}, {Title(42)}, Navigation::Jump);
+  check(Logs(backend, "levelView") == std::vector<std::string>{"made", "made", "gone"} &&
+            levels() == genre2 + "@-1#2:0|videodb://tvshows/titles/@-1#1:0|"
+                            "videodb://tvshows/@-1#1:0|videodb://tvshows/titles/1/@2*#1:0",
+        "at most MediaWindow.POOLED levels are pooled", levels());
+  state.content = "movies";
+  state.history.clear();
 
   // ImageAdmission: a few a frame, by priority; an image admitted before at once.
   backend.builtins.clear();

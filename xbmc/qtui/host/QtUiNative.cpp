@@ -347,6 +347,8 @@ void KODI::QTUI::RegisterNativeTypes(const char* uri)
 {
   qmlRegisterType<CDirectoryModel>(uri, 1, 0, "DirectoryModel");
   qmlRegisterType<CMediaWindow>(uri, 1, 0, "MediaWindow");
+  qmlRegisterUncreatableType<CMediaLevel>(uri, 1, 0, "MediaLevel",
+                                          QStringLiteral("a level of MediaWindow.levels"));
   qmlRegisterType<CWindowItems>(uri, 1, 0, "WindowItems");
   qmlRegisterType<CImageAdmission>(uri, 1, 0, "ImageAdmission");
   qmlRegisterUncreatableType<CActionEvent>(uri, 1, 0, "ActionEvent",

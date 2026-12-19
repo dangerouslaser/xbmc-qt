@@ -582,9 +582,13 @@ FocusScope {
         Qt.callLater(collectSet)
     }
     onEpisodesChanged: rowsChanged()
-    onInSetChanged: rowsChanged()
     Connections {
         target: media
+        function onLevelChanged() { nav.rowsChanged() }
+    }
+    onInSetChanged: rowsChanged()
+    Connections {
+        target: media.level
         function onModelReset() { nav.rowsChanged() }
         function onRowsInserted() { nav.rowsChanged() }
         function onRowsRemoved() { nav.rowsChanged() }
@@ -1111,7 +1115,7 @@ FocusScope {
         highlightFollowsCurrentItem: false
         currentIndex: -1
         keyNavigationEnabled: false
-        model: media
+        model: media.level
         delegate: nav.episodes ? episodeRow : nav.showcase ? poster : category
 
         // Where contentY is headed, from the first row: the focused row a row
@@ -1151,7 +1155,7 @@ FocusScope {
         }
 
         Connections {
-            target: media
+            target: media.level
             function onModelReset() {
                 if (!nav.rearranging)
                     wall.place(true)
