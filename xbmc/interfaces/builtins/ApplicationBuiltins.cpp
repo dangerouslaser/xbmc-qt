@@ -29,7 +29,10 @@
 #include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
 #endif
 
+#include <algorithm>
+#include <chrono>
 #include <stdlib.h>
+#include <thread>
 
 /*! \brief Extract an archive.
  *  \param params The parameters
@@ -223,12 +226,32 @@ static int DumpScanout(const std::vector<std::string>& params)
 }
 #endif
 
+/*! \brief Debugging: the main loop stops for a while (presenter measurements).
+ *  \param params The parameters.
+ *  \details params[0] = milliseconds, at most 2000.
+ */
+static int DebugStall(const std::vector<std::string>& params)
+{
+  const int ms = std::clamp(atoi(params[0].c_str()), 0, 2000);
+  auto& messenger = *CServiceBroker::GetAppMessenger();
+  if (!messenger.IsProcessThread())
+  {
+    messenger.PostMsg(TMSG_EXECUTE_BUILT_IN, -1, -1, nullptr,
+                      StringUtils::Format("DebugStall({})", ms));
+    return 0;
+  }
+  CLog::Log(LOGINFO, "DebugStall: the main loop stops for {} ms", ms);
+  std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+  return 0;
+}
+
 CBuiltins::CommandMap CApplicationBuiltins::GetOperations() const
 {
   return {
 #ifdef HAVE_DVBRIDGE
            {"dumpscanout", {"Debugging: write the next engine picture shown to a file", 1, DumpScanout}},
 #endif
+           {"debugstall", {"Debugging: stop the main loop for N ms", 1, DebugStall}},
            {"extract", {"Extracts the specified archive", 1, Extract}},
            {"mute", {"Mute the player", 0, Mute}},
            {"notifyall", {"Notify all connected clients", 2, NotifyAll}},
