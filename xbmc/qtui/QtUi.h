@@ -93,6 +93,12 @@ public:
   bool IsNative(const CGUIWindow& window);
   //! Whether a native window that guilib closes still plays its close transition.
   bool IsClosing(const CGUIWindow& window);
+  /*!
+   * \brief At skin load, for each window: a window the skin has a native window for gets its
+   * skin file loaded now rather than on its first open, and its native root made ahead in
+   * frames where nothing changes.
+   */
+  void PrepareWindow(CGUIWindow& window);
 
   /*!
    * \brief Offer an action guilib hands to a window to its QML first.
@@ -126,10 +132,16 @@ private:
     std::shared_ptr<INFO::InfoBool> when; //!< the condition for native, if it has one
     uint32_t bound{0}; //!< ViewBindCount() when it was evaluated
     bool open{false};
+    //! seen first this frame: opened in the next, apart from the work that opened it
+    bool pending{true};
     bool closing{false};
     bool closed{false}; //!< a native window's close transition is over
     std::chrono::steady_clock::time_point closeStart{};
   };
+  //! Windows to make ahead (PrepareWindow()), with their native QML names; the last first.
+  std::vector<std::pair<int, std::string>> m_toPrepare;
+  //! Frames in a row in which the scene was not drawn.
+  int m_idleFrames{0};
 
   enum class Threading
   {

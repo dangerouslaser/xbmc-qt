@@ -64,6 +64,9 @@ constexpr double NATIVE_HEIGHT = 1080.0;
 // The longest a native window's close transition holds up guilib.
 constexpr std::chrono::milliseconds CLOSE_TIMEOUT{2000};
 
+// How long the scene rests, in frames, before a native window is made ahead of its first open.
+constexpr int PREPARE_AFTER_IDLE_FRAMES = 120;
+
 NavKey KeyOf(int actionId)
 {
   switch (actionId)
@@ -342,6 +345,7 @@ void CQtUi::UnloadSkin()
   m_qmlNames.clear();
   m_nativeNames.clear();
   m_nativeWhen.clear();
+  m_toPrepare.clear();
 }
 
 void CQtUi::Reset()
@@ -603,6 +607,23 @@ bool CQtUi::IsClosing(const CGUIWindow& window)
   return entry && entry->native && entry->open && !entry->closed;
 }
 
+void CQtUi::PrepareWindow(CGUIWindow& window)
+{
+  const std::string xmlFile = window.GetProperty("xmlfile").asString();
+  if (m_skinDir.empty() || xmlFile.find('/') != std::string::npos || IsOff() || IsNativeOff() ||
+      window.GetLoadType() != CGUIWindow::KEEP_IN_MEMORY)
+    return;
+  std::string name = URIUtils::GetFileName(xmlFile);
+  URIUtils::RemoveExtension(name);
+  StringUtils::ToLower(name);
+  const auto it = m_nativeNames.find(name);
+  if (it == m_nativeNames.end())
+    return;
+  // its controls are read while it is open
+  window.Initialize();
+  m_toPrepare.emplace_back(window.GetID(), it->second);
+}
+
 bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
 {
   if (!m_host || m_hostFailed || action.IsMouse() || action.IsGesture())
@@ -758,6 +779,12 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
         entry.open = false;
       }
     }
+    if (!entry.open && entry.pending)
+    {
+      entry.pending = false;
+      changed = true;
+      continue;
+    }
     if (!entry.open)
     {
       if (!CreateHost())
@@ -864,6 +891,15 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     m_idleTime += spent;
   if (m_frames >= STATISTICS_FRAMES)
     LogStatistics();
+
+  // one at a time, once the scene has rested a while
+  m_idleFrames = drew || changed ? 0 : m_idleFrames + 1;
+  if (m_idleFrames >= PREPARE_AFTER_IDLE_FRAMES && !m_toPrepare.empty() && !m_host->IsPreparing())
+  {
+    const auto [id, name] = m_toPrepare.back();
+    m_toPrepare.pop_back();
+    m_host->PrepareWindow(id, name);
+  }
 
   return drew || changed;
 }
