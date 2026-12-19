@@ -129,9 +129,6 @@ enum class WindowKind
   Native,
 };
 
-// Buffers a threaded OpenGL ES host draws into: one shown, one published, one drawn.
-constexpr int THREADED_BUFFERS = 3;
-
 int64_t SteadyNs()
 {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -274,6 +271,8 @@ struct CQtUiHost::Impl
   std::string error;
 
   bool threaded{false};
+  //! Threaded OpenGL ES: one buffer shown, one published, one drawn.
+  VulkanOptions bufferOptions{.bufferCount = 3};
   CQtUiThread* thread{nullptr};
   QObject* pixmapCache{nullptr};
   int64_t lastMs{0}; //!< the last Frame()'s time
@@ -383,6 +382,11 @@ void CQtUiHost::SetThreaded(bool threaded)
   m_impl->threaded = threaded;
 }
 
+void CQtUiHost::SetBufferOptions(const VulkanOptions& options)
+{
+  m_impl->bufferOptions = options;
+}
+
 IBackend* CQtUiHost::StartThread(IBackend* backend)
 {
   m_thread = std::make_unique<CQtUiThread>();
@@ -400,7 +404,7 @@ bool CQtUiHost::Initialize(
   {
     d.buffers = std::make_shared<CBufferPool>();
     auto renderer =
-        CreateGlBufferRenderer(eglDisplay, eglContext, THREADED_BUFFERS, d.buffers, d.vulkanInfo);
+        CreateGlBufferRenderer(eglDisplay, eglContext, d.bufferOptions, d.buffers, d.vulkanInfo);
     IBackend* served = StartThread(backend);
     return d.OnQt([&] { return d.Start(std::move(renderer), width, height, served); });
   }

@@ -221,7 +221,16 @@ bool CDmabufAllocator::Allocate(const SVulkanDevice& vk,
   }
   if (candidates.empty())
   {
-    error = "no ABGR8888 modifier that Vulkan renders to, EGL imports and the consumer takes";
+    SDmabufConstraints own = constraints;
+    own.consumer.clear();
+    error = "no ABGR8888 modifier that Vulkan renders to, EGL imports and the consumer takes "
+            "(consumer:";
+    for (const uint64_t m : constraints.consumer)
+      error += " " + ModifierName(m);
+    error += "; Vulkan and EGL:";
+    for (const SCandidate& c : Candidates(vk, own))
+      error += " " + ModifierName(c.modifier);
+    error += ")";
     return false;
   }
 

@@ -84,11 +84,12 @@ std::unique_ptr<IRenderer> CreateGlRenderer(void* eglDisplay, void* eglContext);
 
 /*!
  * \brief OpenGL ES into dma-bufs of \p pool, in a context that shares nothing with the host's,
- * for Qt on a thread of its own. Made with \p eglContext current: it reads its version.
+ * for Qt on a thread of its own. Made with \p eglContext current: it reads its version. Of
+ * \p options it takes the buffer count, the consumers' modifiers and scanout.
  */
 std::unique_ptr<IRenderer> CreateGlBufferRenderer(void* eglDisplay,
                                                   void* eglContext,
-                                                  int bufferCount,
+                                                  const VulkanOptions& options,
                                                   std::shared_ptr<CBufferPool> pool,
                                                   VulkanInfo& info);
 

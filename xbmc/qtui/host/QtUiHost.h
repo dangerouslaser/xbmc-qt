@@ -67,6 +67,9 @@ struct VulkanOptions
   //! Buffers must be allocated for scanout; otherwise scanout is asked for where it costs
   //! nothing (VulkanInfo::scanout says whether it was granted).
   bool requireScanout{false};
+  //! \p modifiers and \p requireScanout are wishes: if no buffer meets them, buffers meet the
+  //! rest (VulkanInfo::consumersMissed says why).
+  bool consumersOptional{false};
   //! The Khronos validation layer, its messages to stderr.
   bool validation{false};
 };
@@ -79,6 +82,7 @@ struct VulkanInfo
   uint32_t planeCount{0};
   int bufferCount{0};
   bool scanout{false}; //!< allocated with GBM_BO_USE_SCANOUT
+  std::string consumersMissed; //!< why VulkanOptions::consumersOptional's wishes were not met
   // Counters since initialisation.
   uint64_t drawn{0}; //!< frames drawn
   uint64_t readerWaits{0}; //!< drawn into a buffer readers had not finished with (GPU wait)
@@ -147,6 +151,13 @@ public:
    * application's.
    */
   void SetThreaded(bool threaded);
+
+  /*!
+   * \brief Before Initialize(), threaded: the buffers' count, the layouts their consumers take
+   * and whether they are scanned out, as InitializeVulkan() takes them. Three buffers, any
+   * layout EGL imports, no scanout by default.
+   */
+  void SetBufferOptions(const VulkanOptions& options);
 
   /*!
    * \param backend answers the scene's questions about the application; may be

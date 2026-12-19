@@ -307,7 +307,17 @@ private:
       ids.push_back(NextBufferId());
     if (!m_allocator.Allocate(m_device, m_constraints, size.width(), size.height(), ids,
                               m_images, error))
-      return false;
+    {
+      if (!m_options.consumersOptional ||
+          (m_constraints.consumer.empty() && !m_constraints.requireScanout))
+        return false;
+      m_info.consumersMissed = error;
+      m_constraints.consumer.clear();
+      m_constraints.requireScanout = false;
+      if (!m_allocator.Allocate(m_device, m_constraints, size.width(), size.height(), ids,
+                                m_images, error))
+        return false;
+    }
     m_size = size;
     std::vector<std::shared_ptr<SBufferMemory>> memories;
     for (const SDmabufImage& image : m_images)

@@ -13,6 +13,7 @@
 #include "QtUiPlatform.h"
 #include "QtUiRenderer.h"
 
+#include <algorithm>
 #include <cerrno>
 
 #include <EGL/egl.h>
@@ -94,12 +95,15 @@ class CGlBufferRenderer : public IRenderer
 public:
   CGlBufferRenderer(void* eglDisplay,
                     void* eglContext,
-                    int bufferCount,
+                    const VulkanOptions& options,
                     std::shared_ptr<CBufferPool> pool,
                     VulkanInfo& info)
     : m_display(static_cast<EGLDisplay>(eglDisplay)),
       m_context(eglContext),
-      m_count(bufferCount),
+      m_count(options.bufferCount),
+      m_consumers(options.modifiers),
+      m_scanout(options.requireScanout),
+      m_optional(options.consumersOptional),
       m_pool(std::move(pool)),
       m_info(info)
   {
@@ -119,11 +123,31 @@ public:
       error = "EGL has no native fence sync";
       return false;
     }
-    m_modifiers = EglImportableModifiers(m_display);
-    if (m_modifiers.empty())
+    m_eglModifiers = EglImportableModifiers(m_display);
+    if (m_eglModifiers.empty())
     {
       error = "EGL imports no ABGR8888 modifier as GL_TEXTURE_2D";
       return false;
+    }
+    m_modifiers = m_eglModifiers;
+    if (!m_consumers.empty())
+    {
+      std::erase_if(m_modifiers, [this](uint64_t m)
+                    { return std::ranges::find(m_consumers, m) == m_consumers.end(); });
+      if (m_modifiers.empty())
+      {
+        error = "no ABGR8888 layout both EGL and the consumers take (consumers:";
+        for (const uint64_t m : m_consumers)
+          error += " " + ModifierName(m);
+        error += "; EGL:";
+        for (const uint64_t m : m_eglModifiers)
+          error += " " + ModifierName(m);
+        error += ")";
+        if (!m_optional)
+          return false;
+        Relax(error);
+        error.clear();
+      }
     }
     const std::string node = RenderNode(m_display);
     const int fd = node.empty() ? -1 : open(node.c_str(), O_RDWR | O_CLOEXEC);
@@ -143,6 +167,7 @@ public:
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     m_info.device = "OpenGL ES " + std::to_string(m_major) + "." + std::to_string(m_minor);
     m_info.bufferCount = m_count;
+    m_info.scanout = m_scanout;
     return true;
   }
 
@@ -284,11 +309,30 @@ public:
   }
 
 private:
+  void Relax(const std::string& why)
+  {
+    m_info.consumersMissed = why;
+    m_modifiers = m_eglModifiers;
+    m_scanout = false;
+    m_info.scanout = false;
+  }
+
   bool Allocate(QSize size, STarget& t, std::string& error)
   {
-    gbm_bo* bo = gbm_bo_create_with_modifiers2(
-        m_gbm.get(), size.width(), size.height(), GBM_FORMAT_ABGR8888, m_modifiers.data(),
-        static_cast<unsigned>(m_modifiers.size()), GBM_BO_USE_RENDERING);
+    const auto create = [&]
+    {
+      return gbm_bo_create_with_modifiers2(
+          m_gbm.get(), size.width(), size.height(), GBM_FORMAT_ABGR8888, m_modifiers.data(),
+          static_cast<unsigned>(m_modifiers.size()),
+          GBM_BO_USE_RENDERING | (m_scanout ? GBM_BO_USE_SCANOUT : 0));
+    };
+    gbm_bo* bo = create();
+    if (!bo && m_optional && (m_scanout || m_modifiers != m_eglModifiers))
+    {
+      Relax("GBM allocates none of the consumers' layouts for them (errno " +
+            std::to_string(errno) + ")");
+      bo = create();
+    }
     if (!bo)
     {
       error = "gbm_bo_create_with_modifiers2 failed (errno " + std::to_string(errno) + ")";
@@ -358,9 +402,13 @@ private:
   GLint m_major{0};
   GLint m_minor{0};
   int m_count;
+  std::vector<uint64_t> m_consumers;
+  bool m_scanout;
+  bool m_optional;
   std::shared_ptr<CBufferPool> m_pool;
   VulkanInfo& m_info;
   SEgl m_egl;
+  std::vector<uint64_t> m_eglModifiers;
   std::vector<uint64_t> m_modifiers;
   std::shared_ptr<gbm_device> m_gbm;
   std::unique_ptr<QOpenGLContext> m_qtContext;
@@ -375,10 +423,10 @@ private:
 
 std::unique_ptr<IRenderer> KODI::QTUI::CreateGlBufferRenderer(void* eglDisplay,
                                                               void* eglContext,
-                                                              int bufferCount,
+                                                              const VulkanOptions& options,
                                                               std::shared_ptr<CBufferPool> pool,
                                                               VulkanInfo& info)
 {
-  return std::make_unique<CGlBufferRenderer>(eglDisplay, eglContext, bufferCount,
+  return std::make_unique<CGlBufferRenderer>(eglDisplay, eglContext, options,
                                              std::move(pool), info);
 }
