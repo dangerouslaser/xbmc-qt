@@ -23,23 +23,31 @@
 #include "input/actions/ActionIDs.h"
 #include "interfaces/info/Info.h"
 #include "interfaces/info/InfoBool.h"
+#include "qtui/host/QtUiGlImport.h"
 #include "qtui/host/QtUiHost.h"
 #include "rendering/gles/RenderSystemGLES.h"
 #include "settings/AdvancedSettings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/CharsetConverter.h"
+#include "utils/FrameStats.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
+#include "windowing/GuiPageSink.h"
 #include "windowing/WinSystem.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <drm_fourcc.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "system_gl.h"
 
@@ -110,6 +118,38 @@ double DevicePixelRatio(const RESOLUTION_INFO& res)
   return res.iHeight / NATIVE_HEIGHT;
 }
 
+int64_t SteadyNs()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+//! The render node of the display's GPU, opened; -1 if EGL does not say.
+int OpenRenderNode(EGLDisplay display)
+{
+  const auto queryDisplay = reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
+      eglGetProcAddress("eglQueryDisplayAttribEXT"));
+  const auto queryDevice = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+      eglGetProcAddress("eglQueryDeviceStringEXT"));
+  EGLAttrib device = 0;
+  if (!queryDisplay || !queryDevice || !queryDisplay(display, EGL_DEVICE_EXT, &device))
+    return -1;
+  const auto eglDevice = reinterpret_cast<EGLDeviceEXT>(device);
+  const char* node = queryDevice(eglDevice, EGL_DRM_RENDER_NODE_FILE_EXT);
+  if (!node)
+    node = queryDevice(eglDevice, EGL_DRM_DEVICE_FILE_EXT);
+  return node ? open(node, O_RDWR | O_CLOEXEC) : -1;
+}
+
+std::string ModifierList(const std::vector<uint64_t>& modifiers)
+{
+  std::string list;
+  for (const uint64_t modifier : modifiers)
+    list += StringUtils::Format("{}{:#x}", list.empty() ? "" : " ", modifier);
+  return list.empty() ? "none" : list;
+}
+
 //! The condition of a "// qtui-when: <condition>" line among the file's first lines.
 std::string NativeCondition(const std::filesystem::path& file)
 {
@@ -126,9 +166,70 @@ std::string NativeCondition(const std::filesystem::path& file)
 }
 } // namespace
 
+//! Hands the pages Qt's thread draws to the window system.
+class CQtUi::CPagePublisher : public IPagePresenter
+{
+public:
+  CPagePublisher(CQtUiHost& host, KODI::WINDOWING::IGuiPageSink& sink) : m_host(host), m_sink(sink)
+  {
+  }
+
+  void NextPresentation(int64_t& timeNs, int64_t& periodNs) override
+  {
+    if (CServiceBroker::GetWinSystem()->GetNextPresentation(timeNs, periodNs))
+      return;
+    periodNs = 16'666'667;
+    timeNs = SteadyNs() + periodNs;
+  }
+
+  void Publish(CQtUiBuffer buffer, int64_t timeNs) override
+  {
+    const BufferInfo& info = buffer.Info();
+    KODI::WINDOWING::IGuiPageSink::Page page;
+    page.bufferId = info.id;
+    page.width = info.width;
+    page.height = info.height;
+    page.format = info.format;
+    page.modifier = info.modifier;
+    page.planeCount = info.planeCount;
+    for (uint32_t i = 0; i < info.planeCount && i < 4; ++i)
+      page.planes[i] = {info.planes[i].fd, info.planes[i].offset, info.planes[i].stride};
+    page.fenceFd = buffer.DupFence();
+    page.hold = std::make_shared<CQtUiBuffer>(std::move(buffer));
+    page.taken = [this] { m_host.PageTaken(); };
+    page.decided = [this, keyNs = m_keyNs.exchange(0)](bool shown)
+    {
+      m_host.PageShown(shown);
+      if (shown && keyNs)
+        CLog::Log(LOGINFO, "QtUi: key to page shown {:.1f} ms", (SteadyNs() - keyNs) / 1e6);
+    };
+    if (!m_sink.PublishPage(std::move(page)))
+      m_host.PageShown(false);
+  }
+
+  //! KODI_FRAME_STATS: the scene took a key pressed at \p ns; the next page shows it.
+  void KeyTaken(int64_t ns) { m_keyNs = ns; }
+
+private:
+  CQtUiHost& m_host;
+  KODI::WINDOWING::IGuiPageSink& m_sink;
+  std::atomic<int64_t> m_keyNs{0};
+};
+
 CQtUi::CQtUi(CGUIWindowManager& windowManager)
   : m_windowManager(windowManager),
-    m_backend(std::make_unique<CGuilibBackend>(windowManager))
+    m_backend(std::make_unique<CGuilibBackend>(windowManager)),
+    m_threading(
+        []
+        {
+          const char* value = std::getenv("KODI_QTUI_THREAD");
+          const std::string mode = value ? value : "";
+          if (mode == "1" || mode == "vulkan")
+            return Threading::Vulkan;
+          if (mode == "gl")
+            return Threading::Gl;
+          return Threading::Off;
+        }())
 {
 }
 
@@ -206,7 +307,11 @@ void CQtUi::Reset()
 
 void CQtUi::Destroy()
 {
+  StopPublishing();
   UnloadSkin();
+  m_drawn.Reset();
+  m_import.reset();
+  m_publisher.reset();
   m_host.reset();
 }
 
@@ -219,8 +324,10 @@ bool CQtUi::CreateHost()
   m_host = std::make_unique<CQtUiHost>();
   m_host->SetDevicePixelRatio(DevicePixelRatio(res));
   m_host->SetNativeWindowsEnabled(!m_nativeOff);
-  if (!m_host->Initialize(eglGetCurrentDisplay(), eglGetCurrentContext(), res.iWidth,
-                          res.iHeight, m_backend.get()))
+  if (m_threading != Threading::Off ? !InitializeThreaded(res.iWidth, res.iHeight)
+                                    : !m_host->Initialize(eglGetCurrentDisplay(),
+                                                          eglGetCurrentContext(), res.iWidth,
+                                                          res.iHeight, m_backend.get()))
   {
     CLog::Log(LOGERROR, "QtUi: {}", m_host->GetError());
     // Qt's application object cannot be created a second time; keep what exists.
@@ -231,6 +338,106 @@ bool CQtUi::CreateHost()
   CLog::Log(LOGINFO, "QtUi: scene at {}x{}", res.iWidth, res.iHeight);
   m_host->SetSkinDir(m_skinDir);
   return true;
+}
+
+bool CQtUi::InitializeThreaded(int width, int height)
+{
+  VulkanOptions options;
+  options.eglDisplay = eglGetCurrentDisplay();
+  // one buffer on screen, one published, one drawn into
+  options.bufferCount = 3;
+  m_sink = CServiceBroker::GetWinSystem()->GetGuiPageSink();
+  if (m_sink)
+  {
+    options.modifiers = m_sink->ScanoutModifiers(DRM_FORMAT_ABGR8888);
+    options.requireScanout = true;
+    options.consumersOptional = true;
+  }
+
+  bool initialized = false;
+  if (m_threading == Threading::Vulkan)
+  {
+    options.drmFd = OpenRenderNode(options.eglDisplay);
+    m_host->SetThreaded(true);
+    initialized = m_host->InitializeVulkan(options, width, height, m_backend.get());
+    if (options.drmFd >= 0)
+      close(options.drmFd);
+    options.drmFd = -1;
+    if (!initialized)
+    {
+      CLog::Log(LOGWARNING, "QtUi: no Vulkan ({}), OpenGL ES instead", m_host->GetError());
+      // what failed, failed before Qt's application object existed
+      const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
+      m_host = std::make_unique<CQtUiHost>();
+      m_host->SetDevicePixelRatio(DevicePixelRatio(res));
+      m_host->SetNativeWindowsEnabled(!m_nativeOff);
+    }
+  }
+  if (!initialized)
+  {
+    m_host->SetThreaded(true);
+    m_host->SetBufferOptions(options);
+    initialized = m_host->Initialize(options.eglDisplay, eglGetCurrentContext(), width, height,
+                                     m_backend.get());
+  }
+  if (!initialized)
+    return false;
+
+  const VulkanInfo info = m_host->GetVulkanInfo();
+  m_scanout = m_sink && info.scanout;
+  CLog::Log(LOGINFO, "QtUi: threaded, {}, {} buffers of {} ({} planes){}", info.device,
+            info.bufferCount, info.modifierName, info.planeCount,
+            m_scanout ? ", scanned out" : "");
+  if (m_sink && !m_scanout)
+    CLog::Log(LOGWARNING,
+              "QtUi: the GUI plane scans out none of the layouts the renderer draws into "
+              "(plane: {}): {}; the main loop shows the scene",
+              ModifierList(options.modifiers), info.consumersMissed);
+  m_import = std::make_unique<CQtUiGlImport>(options.eglDisplay);
+  if (m_scanout)
+    m_publisher = std::make_unique<CPagePublisher>(*m_host, *m_sink);
+  return true;
+}
+
+void CQtUi::UpdatePublishing()
+{
+  // Only while Qt shows every window guilib renders and nothing is drawn below it.
+  const bool all = !m_order.empty() && CGUIControl::s_qtBelowScene == 0 &&
+                   std::ranges::all_of(m_rendered,
+                                       [this](const CGUIWindow* window)
+                                       {
+                                         const auto it =
+                                             std::ranges::find(m_windows, window, &Window::window);
+                                         return it != m_windows.end() && it->open;
+                                       });
+  if (m_publishing)
+  {
+    if (!all || !m_sink->PagesOpen())
+      StopPublishing();
+    return;
+  }
+  const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
+  if (!all || !m_publisher ||
+      !m_sink->OpenPages(static_cast<uint32_t>(res.iWidth), static_cast<uint32_t>(res.iHeight)))
+    return;
+  if (!m_host->StartPresenting(m_publisher.get()))
+  {
+    m_sink->ClosePages();
+    return;
+  }
+  m_publishing = true;
+  m_drawn.Reset();
+  m_drawnTexture = 0;
+}
+
+void CQtUi::StopPublishing()
+{
+  if (!m_publishing)
+    return;
+  m_host->StopPresenting();
+  m_sink->ClosePages();
+  m_publishing = false;
+  m_windowManager.MarkDirty();
 }
 
 std::string CQtUi::FindQmlName(const CGUIWindow& window,
@@ -357,8 +564,17 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   std::string text;
   if (action.GetUnicode())
     g_charsetConverter.wToUTF8(std::wstring(1, action.GetUnicode()), text);
-  return m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
-                            action.GetHoldTime() > 0, action.GetHoldTime(), text);
+  const int64_t keyNs = SteadyNs();
+  const bool taken = m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
+                                        action.GetHoldTime() > 0, action.GetHoldTime(), text);
+  if (CFrameStats::Enabled())
+  {
+    CLog::Log(LOGINFO, "QtUi: key {} at {:.3f} ms, in the scene after {:.1f} ms", action.GetID(),
+              keyNs / 1e6, (SteadyNs() - keyNs) / 1e6);
+    if (m_publisher && m_publishing)
+      m_publisher->KeyTaken(keyNs);
+  }
+  return taken;
 }
 
 void CQtUi::SetInputWindow(int windowId)
@@ -544,6 +760,9 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     inputWindow = activeWindow ? activeWindow->GetID() : 0;
   SetInputWindow(inputWindow);
 
+  if (m_threading != Threading::Off)
+    UpdatePublishing();
+
   if (m_order.empty() && !changed)
     return changed;
 
@@ -551,6 +770,15 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   const bool drew = m_host->Frame(currentTime);
   const auto end = std::chrono::steady_clock::now();
   const auto spent = end - start;
+  if (m_threading != Threading::Off && !m_publishing)
+  {
+    // The newest buffer, held until the next frame: GL has read it by then.
+    if (CQtUiBuffer buffer = m_host->AcquireBuffer(); buffer.Serial() != m_drawn.Serial())
+    {
+      m_drawn = std::move(buffer);
+      m_drawnTexture = m_import->Texture(m_drawn);
+    }
+  }
 
   for (Window& entry : m_windows)
   {
@@ -591,6 +819,16 @@ void CQtUi::LogStatistics()
             m_frames, m_draws, m_draws ? FloatMs(m_drawTime).count() / m_draws : 0.0,
             FloatMs(m_drawTimeMax).count(), idle ? FloatMs(m_idleTime).count() / idle : 0.0,
             m_order.size());
+  if (m_threading != Threading::Off)
+  {
+    const PresentInfo info = m_host->GetPresentInfo();
+    std::string calls;
+    for (const auto& [name, count] : info.unscheduledByName)
+      calls += StringUtils::Format(" {}={}", name, count);
+    CLog::Log(LOGINFO, "QtUi: pages published={} shown={} dropped={}, publishing={}; calls "
+              "outside a rendezvous={}{}",
+              info.published, info.shown, info.dropped, m_publishing, info.unscheduled, calls);
+  }
   m_frames = 0;
   m_draws = 0;
   m_drawTime = {};
@@ -678,8 +916,11 @@ void CQtUi::DrawScene() const
   const RESOLUTION_INFO res = gfx.GetResInfo();
   gfx.SetRenderingResolution(res, false);
 
+  const bool threaded = m_threading != Threading::Off;
+  if (threaded && !m_drawnTexture)
+    return;
   glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, m_host->GetTexture());
+  glBindTexture(GL_TEXTURE_2D, threaded ? m_drawnTexture : m_host->GetTexture());
   glEnable(GL_BLEND);
   glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
@@ -693,8 +934,10 @@ void CQtUi::DrawScene() const
   const GLfloat width = static_cast<GLfloat>(res.iWidth);
   const GLfloat height = static_cast<GLfloat>(res.iHeight);
   const GLfloat ver[4][2] = {{0.0f, 0.0f}, {width, 0.0f}, {width, height}, {0.0f, height}};
-  // The texture's rows are bottom first.
-  const GLfloat tex[4][2] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}};
+  // The host's texture has its rows bottom first, a buffer top first.
+  const GLfloat t0 = threaded ? 0.0f : 1.0f;
+  const GLfloat t1 = 1.0f - t0;
+  const GLfloat tex[4][2] = {{0.0f, t0}, {1.0f, t0}, {1.0f, t1}, {0.0f, t1}};
   const GLubyte idx[4] = {0, 1, 3, 2};
 
   glVertexAttribPointer(posLoc, 2, GL_FLOAT, GL_FALSE, 0, ver);

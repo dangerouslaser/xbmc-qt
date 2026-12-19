@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "qtui/host/QtUiBuffer.h"
+
 #include <chrono>
 #include <memory>
 #include <string>
@@ -24,10 +26,16 @@ namespace INFO
 class InfoBool;
 }
 
+namespace KODI::WINDOWING
+{
+class IGuiPageSink;
+}
+
 namespace KODI::QTUI
 {
 
 class CGuilibBackend;
+class CQtUiGlImport;
 class CQtUiHost;
 
 /*!
@@ -49,6 +57,12 @@ class CQtUiHost;
  * otherwise its converted QML shows it.
  *
  * Without a converted skin directory nothing happens.
+ *
+ * KODI_QTUI_THREAD=1 (or vulkan; gl for OpenGL ES): Qt runs on a thread of its own and draws into
+ * buffers. The main loop draws the newest of them with what guilib draws. While Qt shows every
+ * window guilib renders, nothing is drawn below it and the window system takes pages drawn
+ * outside the main loop (IGuiPageSink), Qt's thread hands its pages to the window system itself
+ * and the main loop draws nothing.
  */
 class CQtUi
 {
@@ -90,6 +104,9 @@ public:
   void RenderPass(CGUIWindow* activeWindow,
                   const std::vector<std::shared_ptr<CGUIWindow>>& dialogs) const;
 
+  //! The scene's pages go to the screen without the main loop, which then renders nothing.
+  bool PublishesPages() const { return m_publishing; }
+
 private:
   enum class Kind
   {
@@ -112,7 +129,18 @@ private:
     std::chrono::steady_clock::time_point closeStart{};
   };
 
+  enum class Threading
+  {
+    Off,
+    Vulkan,
+    Gl,
+  };
+  class CPagePublisher;
+
   bool CreateHost();
+  bool InitializeThreaded(int width, int height);
+  void UpdatePublishing();
+  void StopPublishing();
   bool IsOff();
   bool IsNativeOff();
   Kind KindOf(const CGUIWindow& window);
@@ -131,6 +159,15 @@ private:
   std::unique_ptr<CGuilibBackend> m_backend;
   std::unique_ptr<CQtUiHost> m_host;
   bool m_hostFailed{false};
+
+  const Threading m_threading;
+  std::unique_ptr<CQtUiGlImport> m_import;
+  CQtUiBuffer m_drawn; //!< threaded: the buffer the main loop draws, held until the next frame
+  unsigned int m_drawnTexture{0};
+  KODI::WINDOWING::IGuiPageSink* m_sink{nullptr};
+  std::unique_ptr<CPagePublisher> m_publisher;
+  bool m_scanout{false};
+  bool m_publishing{false};
 
   std::string m_skinDir;
   std::unordered_map<std::string, std::string> m_qmlNames; //!< lower case -> as on disk

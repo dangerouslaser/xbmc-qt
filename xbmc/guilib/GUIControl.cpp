@@ -187,6 +187,8 @@ void CGUIControl::DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyreg
   // the scene reports its own changes
   if (s_qtDrawn && !IsDrawnBelowQtScene(ControlType))
     changed = false;
+  else if (s_qtDrawn && IsVisible())
+    ++s_qtBelowScene;
 #endif
 
   if (changed)

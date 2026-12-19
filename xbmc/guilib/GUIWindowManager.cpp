@@ -1310,6 +1310,9 @@ void CGUIWindowManager::Process(unsigned int currentTime)
   std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
 
   m_dirtyregions.clear();
+#ifdef HAVE_QTUI
+  CGUIControl::s_qtBelowScene = 0;
+#endif
 
   CGUIWindow* pWindow = GetWindow(GetActiveWindow());
   if (pWindow)
@@ -1469,6 +1472,15 @@ bool CGUIWindowManager::Render()
 {
   assert(CServiceBroker::GetAppMessenger()->IsProcessThread());
   CSingleExit lock(CServiceBroker::GetWinSystem()->GetGfxContext());
+
+#ifdef HAVE_QTUI
+  // the scene presents whole pages of its own: what changed is in them
+  if (m_qtUi->PublishesPages())
+  {
+    m_tracker.CleanMarkedRegions(0);
+    return false;
+  }
+#endif
 
   int bufferAge = CServiceBroker::GetWinSystem()->GetBufferAge();
   // Native DV clears its GUI FBO before this pass; swapchain age cannot

@@ -100,6 +100,8 @@ public:
   //! Set while guilib processes a window the Qt Quick UI draws: of its controls, only those Kodi
   //! draws below the scene mark dirty regions.
   static inline bool s_qtDrawn{false};
+  //! Visible controls of such windows drawn below the scene, counted while processing.
+  static inline unsigned int s_qtBelowScene{0};
 #endif
   // Called after the actual rendering is completed to trigger additional
   // non GUI rendering operations
