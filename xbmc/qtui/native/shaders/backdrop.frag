@@ -5,6 +5,9 @@
 // fading into the background towards the text on its left and the rows
 // below it. Two fanart images make a crossfade, each with its own zoom.
 // Without fanart the hero area takes a soft light in the accent colour.
+// Under the hero's text, the clock and the rows' headers a scrim in each
+// fanart's own dark hue is as strong as that fanart needs; it crossfades
+// with it.
 // Colours are premultiplied.
 
 layout(location = 0) in vec2 qt_TexCoord0;
@@ -21,6 +24,14 @@ layout(std140, binding = 0) uniform buf {
   float weightB;
   float zoomA;    // >= 1, around the image's centre
   float zoomB;
+  vec4 textArea;  // the hero's text, from the left edge, as the areas
+  vec4 clockArea; // the clock's, to the right edge
+  vec4 headerArea; // the rows' headers, to the bottom
+  vec3 scrimA;    // fanart A's scrim under the text, the clock and the headers, 0..1
+  vec3 scrimB;
+  vec4 scrimTintA;
+  vec4 scrimTintB;
+  vec4 scrimTintNone;
 };
 
 layout(binding = 1) uniform sampler2D base;
@@ -65,12 +76,19 @@ void main()
   }
   colour = art + colour * (1.0 - art.a);
 
-  // Darker behind the hero's text, under the clock and towards the bottom,
-  // so that text stays readable over bright fanart.
-  float text = (1.0 - smoothstep(0.38, 0.72, uv.x)) * (1.0 - smoothstep(0.5, 0.64, uv.y));
-  float clock = (1.0 - smoothstep(0.1, 0.3, uv.y)) * smoothstep(0.62, 0.86, uv.x);
+  // The scrim, and darker towards the bottom.
+  vec3 scrim = scrimA * weightA + scrimB * weightB;
+  vec4 scrimTint = scrimTintA * weightA + scrimTintB * weightB + scrimTintNone * max(none, 0.0);
+  // Each from its corner of the screen over its text, falling off past it.
+  float text = (1.0 - smoothstep(textArea.x + textArea.z, textArea.x + textArea.z + 0.16, uv.x))
+             * (1.0 - smoothstep(textArea.y + textArea.w, textArea.y + textArea.w + 0.1, uv.y));
+  float clock = smoothstep(clockArea.x - 0.14, clockArea.x, uv.x)
+              * (1.0 - smoothstep(clockArea.y + clockArea.w, clockArea.y + clockArea.w + 0.12, uv.y));
+  float headers = smoothstep(headerArea.y - 0.08, headerArea.y, uv.y);
   float bottom = smoothstep(0.6, 1.0, uv.y);
-  colour.rgb *= 1.0 - clamp(0.55 * text + 0.7 * clock + 0.35 * bottom, 0.0, 0.85);
+  float shade = clamp(max(max(scrim.x * text, scrim.y * clock), scrim.z * headers) + 0.35 * bottom,
+                      0.0, 0.9);
+  colour.rgb = mix(colour.rgb, scrimTint.rgb * colour.a, shade);
 
   fragColor = colour * qt_Opacity;
 }

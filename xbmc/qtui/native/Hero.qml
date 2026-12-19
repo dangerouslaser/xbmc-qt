@@ -17,6 +17,9 @@ Item {
 
     readonly property string key: item ? item.key : ""
     property int front: 0
+    // The extent of the title and text shown, from the bottom left.
+    readonly property real textWidth: Math.max(a.textWidth, b.textWidth)
+    readonly property real textHeight: Math.max(a.textHeight, b.textHeight)
 
     onKeyChanged: Qt.callLater(hero.update)
     onItemChanged: if (item && item.key === shown) (front === 0 ? a : b).item = item
@@ -91,6 +94,13 @@ Item {
                                             : item.kind === "poster" || item.kind === "episode"
                                               ? Style.typeIcon(item.mediaType, item.art) : ""
         readonly property real minutes: item ? Math.round(item.duration / 60) : 0
+        // While the page is shown.
+        readonly property real textWidth: Math.max(
+            titleText.visible ? titleText.x + titleText.contentWidth : logoEffect.visible ? logoEffect.width : 0,
+            facts.visible ? facts.width : 0, badgeRow.visible ? badgeRow.width : 0,
+            resume.visible ? resume.width : 0,
+            plot.visible ? plot.contentWidth : 0)
+        readonly property real textHeight: visible ? column.height : 0
 
         // The new page comes in once the old one is mostly gone, so that the
         // two do not read as one.
@@ -160,6 +170,7 @@ Item {
         }
 
         Column {
+            id: column
             anchors.bottom: parent.bottom
             width: parent.width
             spacing: 14
@@ -199,6 +210,7 @@ Item {
                 }
 
                 ShaderEffect {
+                    id: logoEffect
                     y: logo.height - height
                     width: logo.paintedWidth
                     height: logo.paintedHeight
@@ -212,6 +224,7 @@ Item {
                 }
 
                 Text {
+                    id: titleText
                     x: icon.width > 0 ? icon.width + 36 : 0
                     anchors.bottom: parent.bottom
                     width: parent.width - x

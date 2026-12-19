@@ -21,9 +21,18 @@ Item {
     // its title.
     property string fallbackIcon
     property string fallbackTitle
+    // The part of the card whose tone is measured, in its coordinates 0..1.
+    property rect toneRegion: Qt.rect(0, 0, 1, 1)
 
     readonly property alias image: image
     readonly property bool loaded: image.status === Image.Ready
+    // What the image looks like in toneRegion, once it has loaded
+    // (Kodi.imageTone): { color, luminance, peak }; null before.
+    readonly property var tone: loaded ? Kodi.imageTone(source, Qt.rect(crop.x + toneRegion.x * crop.width,
+                                                                        crop.y + toneRegion.y * crop.height,
+                                                                        toneRegion.width * crop.width,
+                                                                        toneRegion.height * crop.height))
+                                       : null
     // The image's texture coordinates that fill the card.
     readonly property rect crop: {
         const w = image.implicitWidth, h = image.implicitHeight

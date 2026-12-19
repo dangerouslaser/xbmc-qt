@@ -130,9 +130,16 @@ FocusScope {
         anchors.fill: parent
         fanart: home.section ? home.section.fanart : ""
         opacity: 0.35 + 0.65 * home.reveal
+        // The hero's text, from the left edge; the clock with its date at
+        // its widest; the focused row's header.
+        textArea: Qt.rect(0, (hero.y + hero.height - hero.textHeight) / height,
+                          (hero.x + hero.textWidth) / width, hero.textHeight / height)
+        clockArea: Qt.rect((width - 380) / width, 20 / height, 320 / width, 130 / height)
+        headerArea: Qt.rect(0, Style.rowsTop / height, 1, 44 / height)
     }
 
     Hero {
+        id: hero
         x: content.x
         width: Math.min(940, home.width - x - 540)
         height: Style.rowsTop - 52
