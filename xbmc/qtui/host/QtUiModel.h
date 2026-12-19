@@ -61,6 +61,8 @@ public:
   Q_INVOKABLE QVariantMap get(int row) const;
   //! \return the first row with that path, or -1
   Q_INVOKABLE int indexOf(const QString& path) const;
+  //! The row's key; empty for a row out of range.
+  Q_INVOKABLE QString keyAt(int row) const;
   //! The row's item with every field (a MediaItem), kept up to date while it is referenced.
   Q_INVOKABLE QObject* itemAt(int row);
   //! Any info label of the row's item, e.g. "ListItem.Studio"; empty while the list is closed.
@@ -81,8 +83,9 @@ public:
   void ApplyRow(const RowUpdate& update);
 
   /*!
-   * \brief Rows are applied as one reset above this many rows moved, inserted or removed: a view
-   * fills again, delegate by delegate, the rows that shifted past it.
+   * \brief Rows are applied as one reset, or as one layout change if they are the same rows in
+   * another order, above this many rows moved, inserted or removed: a view fills again, delegate
+   * by delegate, the rows that shifted past it.
    */
   static size_t ResetThreshold(size_t rows) { return std::max<size_t>(64, rows / 20); }
 

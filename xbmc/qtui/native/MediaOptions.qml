@@ -190,12 +190,13 @@ FocusScope {
             }
 
             Repeater {
-                model: blade.rows
+                // by count: rows that change in place keep their delegates
+                model: blade.rows.length
                 delegate: Item {
                     id: entry
 
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: blade.rows[index] || { kind: "", label: "", value: "" }
                     readonly property bool choice: modelData.kind === "sortBy"
                     readonly property bool focused: index === blade.current
 

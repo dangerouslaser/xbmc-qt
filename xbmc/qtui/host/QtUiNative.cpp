@@ -411,6 +411,7 @@ void CImageAdmission::request(QObject* item)
     return;
   if (const QString image = item->property("image").toString(); m_seen.contains(image))
   {
+    item->setProperty("admittedFor", image);
     item->setProperty("admitted", true);
     return;
   }
@@ -425,12 +426,17 @@ void CImageAdmission::release(QObject* item)
 {
   if (!item)
     return;
+  withdraw(item);
+  item->setProperty("admitted", false);
+}
+
+void CImageAdmission::withdraw(QObject* item)
+{
   if (const auto it = std::find(m_waiting.begin(), m_waiting.end(), item); it != m_waiting.end())
   {
     m_waiting.erase(it);
     Q_EMIT waitingChanged();
   }
-  item->setProperty("admitted", false);
 }
 
 void CImageAdmission::itemChange(ItemChange change, const ItemChangeData& data)
@@ -463,7 +469,9 @@ void CImageAdmission::Admit()
   for (size_t i = 0; i < count; ++i)
   {
     std::erase(m_waiting, order[i].second);
-    Remember(order[i].second->property("image").toString());
+    const QString image = order[i].second->property("image").toString();
+    Remember(image);
+    order[i].second->setProperty("admittedFor", image);
     order[i].second->setProperty("admitted", true);
   }
   // the next frame admits more, if the images admitted are not in flight (cached, or none)

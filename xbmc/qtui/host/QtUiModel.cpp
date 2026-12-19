@@ -199,10 +199,31 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
 
   if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())))
   {
-    beginResetModel();
-    m_rows = std::move(next);
-    m_keys = std::move(want);
-    endResetModel();
+    if (Marked(removed) == 0 && Marked(inserted) == 0)
+    {
+      // The same rows in another order: a view keeps its delegates and gives them their new
+      // rows, where a reset would make them all anew.
+      Q_EMIT layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
+      std::vector<int> newRow(m_keys.size());
+      for (size_t i = 0; i < from.size(); ++i)
+        newRow[from[i]] = static_cast<int>(i);
+      const QModelIndexList persistent = persistentIndexList();
+      QModelIndexList moved;
+      moved.reserve(persistent.size());
+      for (const QModelIndex& at : persistent)
+        moved.push_back(index(newRow[at.row()]));
+      m_rows = std::move(next);
+      m_keys = std::move(want);
+      changePersistentIndexList(persistent, moved);
+      Q_EMIT layoutChanged({}, QAbstractItemModel::VerticalSortHint);
+    }
+    else
+    {
+      beginResetModel();
+      m_rows = std::move(next);
+      m_keys = std::move(want);
+      endResetModel();
+    }
   }
   else
   {
@@ -388,6 +409,11 @@ int CItemListModel::indexOf(const QString& path) const
       return static_cast<int>(i);
   }
   return -1;
+}
+
+QString CItemListModel::keyAt(int row) const
+{
+  return row >= 0 && row < count() ? QString::fromStdString(m_keys[row]) : QString();
 }
 
 CDirectoryModel::CDirectoryModel(QObject* parent) : CItemListModel(parent)

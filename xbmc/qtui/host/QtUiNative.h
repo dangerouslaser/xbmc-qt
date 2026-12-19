@@ -155,8 +155,9 @@ private:
  *
  * An item asks with request(); on a coming frame its admitted property is set, in the order of
  * its priority property (lowest first), while fewer than limit images of image://kodi/ are
- * decoding or waiting for their upload (AdmitImages()). release() takes the admission back
- * (admitted unset) or the request. Items that scroll past while they wait never start an image;
+ * decoding or waiting for their upload (AdmitImages()), and its admittedFor property to the image
+ * admitted. release() takes the admission back (admitted unset) or the request; withdraw() only
+ * the request. Items that scroll past while they wait never start an image;
  * those that come into view near the focus go first. An item whose image property names an
  * image admitted lately is admitted at once: it is most likely still cached.
  */
@@ -175,6 +176,7 @@ public:
 
   Q_INVOKABLE void request(QObject* item);
   Q_INVOKABLE void release(QObject* item);
+  Q_INVOKABLE void withdraw(QObject* item);
 
 Q_SIGNALS:
   void limitChanged();

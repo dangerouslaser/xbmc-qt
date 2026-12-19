@@ -57,14 +57,21 @@ FocusScope {
         // jump) are not moves the user should see.
         onWindowSelected: {
             nav.stale = false
-            wall.place(true)
+            if (!nav.rearranging)
+                wall.place(true)
             if (nav.jumping) {
                 nav.jumping = false
                 jumpIn.restart()
             }
         }
         onNavigating: navigation => nav.leave(navigation)
-        onRearranging: nav.flipBefore = nav.tilesOnScreen()
+        onRearranging: {
+            nav.flipBefore = nav.tilesOnScreen()
+            nav.rearranging = true
+            // its tiles wait for their new rows in the pool
+            wall.filled = 0
+            wall.forceLayout()
+        }
         onRearranged: nav.rearrange()
         onLoadingChanged: {
             if (loading) {
@@ -458,36 +465,49 @@ FocusScope {
     // The rows rearranged (another sort or order, a filter, an item gone):
     // the tiles that stay on screen move from where they were to where they
     // are, those that leave it shrink and fade, those that come fade in. If
-    // fewer than a quarter stay, the rows cross-fade.
+    // fewer than a quarter stay, the rows cross-fade. The wall is laid out
+    // once, where the focused row goes; for a cross-fade, a couple of rows a
+    // frame while it is out of sight, as a whole screen of new tiles takes
+    // longer than a frame to make. With the options open, the wall's layer
+    // keeps the rows as they were for the cross-fade: they fade out, then the
+    // rows as they are rise in.
     property var flipBefore: []
+    property bool rearranging: false
+    property bool frozen: false
+    property real thaw: 1
     property int flipGeneration: 0
     property real flip: 1
     function rearrange() {
+        rearranging = false
         const before = flipBefore
         flipBefore = []
-        if (before.length === 0)
+        if (frozen)
             return
-        wall.forceLayout()
+        if (before.length === 0) {
+            wall.place(true)
+            wall.filled = -1
+            return
+        }
         const was = {}
         for (const tile of before)
             was[tile.key] = tile
-        const stayed = {}
         let stay = 0
-        ++flipGeneration
-        forTilesOnScreen((child, x, y) => {
-            const tile = was[child.key]
-            child.flipAt = flipGeneration
-            child.fresh = !tile
-            child.flipX = tile ? tile.x - x : 0
-            child.flipY = tile ? tile.y - y : 0
-            if (tile) {
-                stayed[child.key] = true
+        const top = wall.placement()
+        const first = Math.max(0, Math.floor(top / rowHeight)) * columns
+        const last = Math.min(media.count, first + (Math.ceil(wall.height / rowHeight) + 1) * columns)
+        for (let i = first; i < last; ++i) {
+            const y = Math.floor(i / columns) * rowHeight
+            if (was[media.keyAt(i)] && y - top <= wall.height && wall.fade({ y: y - top + wall.contentY }) > 0)
                 ++stay
-            }
-        })
+        }
         leaving = MediaWindow.Jump
+        ++flipGeneration
         if (stay < before.length / 4) {
-            ++flipGeneration
+            if (wall.layer.enabled) {
+                frozen = true
+                fadeThrough.restart()
+                return
+            }
             ghost.shrink = false
             ghost.tiles = before
             departure.duration = 220
@@ -496,11 +516,50 @@ FocusScope {
             arrival.restart()
             return
         }
+        wall.place(true)
+        wall.filled = -1
+        wall.forceLayout()
+        const stayed = {}
+        forTilesOnScreen((child, x, y) => {
+            const tile = was[child.key]
+            child.flipAt = flipGeneration
+            child.fresh = !tile
+            child.flipX = tile ? tile.x - x : 0
+            child.flipY = tile ? tile.y - y : 0
+            if (tile)
+                stayed[child.key] = true
+        })
         ghost.shrink = true
         ghost.tiles = before.filter(tile => !stayed[tile.key])
         departure.duration = Style.move
         departure.restart()
         flipAnimation.restart()
+    }
+
+    SequentialAnimation {
+        id: fadeThrough
+        NumberAnimation {
+            target: nav
+            property: "thaw"
+            from: 1
+            to: 0
+            duration: 160
+            easing.type: Easing.InCubic
+        }
+        ScriptAction {
+            script: {
+                nav.arrive = 0
+                nav.frozen = false
+                nav.thaw = 1
+            }
+        }
+        NumberAnimation {
+            target: nav
+            property: "arrive"
+            to: 1
+            duration: Style.move
+            easing.type: Easing.OutCubic
+        }
     }
 
     NumberAnimation {
@@ -639,6 +698,7 @@ FocusScope {
     GridView {
         id: wall
         layer.enabled: options.open
+        layer.live: !nav.frozen
 
         // The row above the focused one scrolls up beneath the hero and fades;
         // in the dense wall it scrolls out at the top.
@@ -646,7 +706,7 @@ FocusScope {
         y: nav.dense ? nav.wallTop : nav.wallTop - nav.rowHeight
         width: nav.columns * cellWidth
         height: nav.height - y
-        opacity: nav.stale ? 0 : nav.reveal * nav.dim * nav.arrive * nav.jump
+        opacity: nav.stale ? 0 : nav.reveal * nav.dim * nav.arrive * nav.jump * nav.thaw
         transform: [
             Translate {
                 y: (1 - nav.reveal) * 60 + (1 - nav.jump) * 16
@@ -667,7 +727,7 @@ FocusScope {
         bottomMargin: height
         interactive: false
         reuseItems: true
-        cacheBuffer: nav.rowHeight
+        cacheBuffer: filled < 0 ? nav.rowHeight : 0
         highlightFollowsCurrentItem: false
         currentIndex: -1
         keyNavigationEnabled: false
@@ -682,12 +742,24 @@ FocusScope {
                 speed.begin()
         }
 
-        function place(instant) {
+        // Where contentY goes for the focused row.
+        function placement() {
             const row = Math.floor(Math.max(0, media.currentIndex) / nav.columns)
             // the dense wall stays full at its end
             const last = Math.floor((media.count - 1) / nav.columns)
-            const to = (nav.dense ? Math.max(0, Math.min(row - 1, last - nav.pageRows + 1)) : row - 1)
-                       * nav.rowHeight
+            return (nav.dense ? Math.max(0, Math.min(row - 1, last - nav.pageRows + 1)) : row - 1)
+                   * nav.rowHeight
+        }
+
+        function place(instant) {
+            const to = placement()
+            // laid out from the rows it goes to, not from those it was on
+            if (instant && media.count > 0) {
+                if (to < 0)
+                    positionViewAtBeginning()
+                else
+                    positionViewAtIndex(Math.round(to / nav.rowHeight) * nav.columns, GridView.Beginning)
+            }
             scrollBehavior.enabled = !instant
             scroll = to
             scrollBehavior.enabled = true
@@ -698,7 +770,29 @@ FocusScope {
 
         Connections {
             target: media
-            function onModelReset() { wall.place(true) }
+            function onModelReset() {
+                if (!nav.rearranging)
+                    wall.place(true)
+            }
+        }
+
+        // How many rows from the top it lays out while it fills in; -1 all.
+        // With none it is placed on its first rows.
+        property int filled: -1
+        // A view keeps the rows that touch where it lays out, and one item at
+        // least: for none, where it lays out ends rows before it begins.
+        displayMarginBeginning: filled === 0 ? -3 * nav.rowHeight : 0
+        displayMarginEnd: filled < 0 ? 0 : filled * nav.rowHeight - height
+        FrameAnimation {
+            running: wall.filled >= 0 && !nav.rearranging
+            onTriggered: {
+                const first = wall.filled === 0
+                wall.filled += 2
+                if (first)
+                    wall.place(true)
+                if (wall.filled * nav.rowHeight >= wall.height)
+                    wall.filled = -1
+            }
         }
 
         Behavior on scroll {
@@ -770,7 +864,6 @@ FocusScope {
                 // the nearest; one shown when the wall starts moving fast is
                 // kept, and none start while it does.
                 property bool taken: false
-                readonly property string image: art.poster || art.thumb || ""
                 readonly property bool wanted: nav.visible && (taken || !nav.fast)
                 readonly property real priority: {
                     const at = media.currentIndex
@@ -779,6 +872,7 @@ FocusScope {
                 }
                 admitted: false
                 onWantedChanged: wanted ? images.request(tile) : images.release(tile)
+                onImageChanged: if (wanted) images.request(tile)
                 Component.onCompleted: if (wanted) images.request(tile)
                 Connections {
                     target: nav
@@ -786,11 +880,10 @@ FocusScope {
                 }
                 GridView.onReused: {
                     taken = false
-                    images.release(tile)
-                    if (wanted)
-                        images.request(tile)
+                    wanted ? images.request(tile) : images.release(tile)
                 }
-                GridView.onPooled: images.release(tile)
+                // keeps its image until another row takes it over
+                GridView.onPooled: images.withdraw(tile)
 
                 property int flipAt: -1
                 property bool fresh: false
@@ -879,10 +972,11 @@ FocusScope {
         }
 
         Repeater {
-            model: rail.letters
+            // by count: letters that change in place keep their delegates
+            model: rail.letters.length
             delegate: Text {
-                required property var modelData
                 required property int index
+                readonly property var modelData: rail.letters[index] || { letter: "", row: 0 }
 
                 y: index * rail.step
                 width: rail.width
