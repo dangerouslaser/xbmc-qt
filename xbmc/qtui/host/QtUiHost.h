@@ -301,7 +301,7 @@ public:
   void SetDevicePixelRatio(double ratio);
 
   //! The last error; in Vulkan mode also a device loss, which the host recovers from itself.
-  const std::string& GetError() const;
+  std::string GetError() const;
 
   /*!
    * \brief Threaded: from now on the Qt thread draws pages on its own, one per presentation

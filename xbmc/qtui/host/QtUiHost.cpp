@@ -1144,8 +1144,10 @@ void CQtUiHost::SetDevicePixelRatio(double ratio)
     d.ApplySize();
 }
 
-const std::string& CQtUiHost::GetError() const
+std::string CQtUiHost::GetError() const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return GetError(); });
   return m_impl->error;
 }
 
