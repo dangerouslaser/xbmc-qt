@@ -424,7 +424,7 @@ void CGUIDialogVideoInfo::SetMovie(const CFileItem *item)
     database.GetMoviesNav(m_movieItem->GetPath(), *m_castList, -1, -1, -1, -1, -1, -1,
                           m_movieItem->GetVideoInfoTag()->m_set.GetID(), -1, SortDescription(),
                           VideoDbDetailsAll);
-    m_castList->Sort(SortBy::SORT_TITLE, SortOrder::DESCENDING);
+    m_castList->Sort(SortBy::YEAR, SortOrder::ASCENDING);
     CVideoThumbLoader loader;
     // one database connection for all of them rather than two for each
     loader.OnLoaderStart();
