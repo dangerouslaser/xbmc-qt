@@ -388,6 +388,7 @@ struct SDiffResult
   bool followed{true}; //!< persistent indexes of rows that stayed point at them
   int moves{0};
   int resets{0};
+  int layouts{0};
   int signals{0};
   double ms{0};
 };
@@ -427,6 +428,10 @@ SDiffResult ApplyDiff(CTestModel& model,
   });
   QObject::connect(&model, &QAbstractItemModel::modelReset, &guard, [&result] {
     ++result.resets;
+    ++result.signals;
+  });
+  QObject::connect(&model, &QAbstractItemModel::layoutChanged, &guard, [&result] {
+    ++result.layouts;
     ++result.signals;
   });
   QObject::connect(&model, &QAbstractItemModel::rowsInserted, &guard, [&result] { ++result.signals; });
@@ -529,16 +534,24 @@ void RunDiff(SProbe& probe)
         "a row moved across 10000 is one move",
         std::to_string(one.moves) + " moves, " + std::to_string(one.ms) + " ms");
 
-  // A re-sort of a long list is one reset, fast.
+  // A re-sort of a long list is one layout change, fast, that keeps every row followed.
   std::shuffle(rows.begin(), rows.end(), random);
   const SDiffResult shuffled = ApplyDiff(model, list, rows);
   std::reverse(rows.begin(), rows.end());
   const SDiffResult reversed = ApplyDiff(model, list, rows);
-  check(shuffled.order && shuffled.resets == 1 && shuffled.signals == 1 && reversed.order &&
-            reversed.resets == 1 && shuffled.ms < 100 && reversed.ms < 100,
-        "re-sorting 10000 rows is one reset",
+  check(shuffled.order && shuffled.followed && shuffled.layouts == 1 && shuffled.signals == 1 &&
+            reversed.order && reversed.followed && reversed.layouts == 1 &&
+            reversed.signals == 1 && shuffled.ms < 100 && reversed.ms < 100,
+        "re-sorting 10000 rows is one layout change that keeps every row followed",
         std::to_string(shuffled.ms) + " ms shuffled, " + std::to_string(reversed.ms) +
             " ms reversed");
+
+  // With rows gone as well it is one reset.
+  std::shuffle(rows.begin(), rows.end(), random);
+  rows.pop_back();
+  const SDiffResult fewer = ApplyDiff(model, list, rows);
+  check(fewer.order && fewer.resets == 1 && fewer.signals == 1,
+        "re-sorting 10000 rows less one is one reset", std::to_string(fewer.ms) + " ms");
 
   model.Attach(-1);
   backend.CloseList(handle);
