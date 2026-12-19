@@ -419,6 +419,8 @@ void Run(SProbe& probe)
   check(host.IsNativeWindow("Home") && host.OpenWindow(10000, "Home"), "the native Home opens",
         host.GetError());
   probe.settle();
+  if (probe.snapshot)
+    probe.snapshot("home");
   const int64_t calls = probe.backendCalls();
   const auto t0 = std::chrono::steady_clock::now();
   const int draws = probe.countDraws(300);

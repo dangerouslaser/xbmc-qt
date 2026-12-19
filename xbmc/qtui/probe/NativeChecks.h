@@ -87,6 +87,7 @@ struct SProbe
   std::function<int64_t(const std::string& name)> polls;
   int width;
   int height;
+  std::function<void(const std::string& name)> snapshot; //!< the scene now, for comparison
 };
 
 void Run(SProbe& probe);

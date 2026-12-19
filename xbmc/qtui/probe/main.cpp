@@ -11,6 +11,7 @@
 
 #include "NativeChecks.h"
 #include "QtUiBackend.h"
+#include "QtUiGlImport.h"
 #include "QtUiHost.h"
 
 #include <algorithm>
@@ -19,9 +20,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,6 +34,10 @@
 #include <GLES3/gl3.h>
 #include <fcntl.h>
 #include <gbm.h>
+#include <linux/dma-buf.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace
@@ -133,40 +140,150 @@ struct Pixel
   }
 };
 
-// Reads from the host's context; x and y count from the scene's top left.
+// Reads what the host drew last, in the host's context; x and y count from the scene's top left.
 class CReader
 {
 public:
   CReader() { glGenFramebuffers(1, &m_fbo); }
+  //! OpenGL ES mode: the host's texture, rows bottom first.
   void Attach(GLuint texture)
   {
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
   }
-  Pixel At(int x, int y) const
+  //! Vulkan mode: the buffer drawn last, held while it is read, rows top first.
+  void Attach(KODI::QTUI::CQtUiHost& host, KODI::QTUI::CQtUiGlImport& import)
+  {
+    m_host = &host;
+    m_import = &import;
+  }
+  Pixel At(int x, int y) const { return At(Latest(), x, y); }
+  //! Vulkan mode: a buffer the caller holds.
+  Pixel At(const KODI::QTUI::CQtUiBuffer& buffer, int x, int y) const
   {
     Pixel p{};
-    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
-    glReadPixels(x, HEIGHT - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &p);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Read(buffer, x, y, 1, 1, &p);
     return p;
   }
   int CoveredIn(int x, int y, int w, int h) const
   {
     std::vector<unsigned char> data(static_cast<size_t>(w) * h * 4);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
-    glReadPixels(x, HEIGHT - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, data.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Read(Latest(), x, y, w, h, data.data());
     int covered = 0;
     for (size_t i = 3; i < data.size(); i += 4)
       covered += data[i] > 128;
     return covered;
   }
+  //! The whole scene, rows top first.
+  std::vector<unsigned char> Picture(int w, int h) const
+  {
+    std::vector<unsigned char> data(static_cast<size_t>(w) * h * 4);
+    Read(Latest(), 0, 0, w, h, data.data());
+    if (!m_import)
+    {
+      const size_t row = static_cast<size_t>(w) * 4;
+      for (int y = 0; y < h / 2; ++y)
+        std::swap_ranges(data.begin() + y * row, data.begin() + (y + 1) * row,
+                         data.begin() + (h - 1 - y) * row);
+    }
+    return data;
+  }
 
 private:
+  KODI::QTUI::CQtUiBuffer Latest() const
+  {
+    return m_host ? m_host->AcquireBuffer() : KODI::QTUI::CQtUiBuffer{};
+  }
+  void Read(const KODI::QTUI::CQtUiBuffer& buffer, int x, int y, int w, int h, void* data) const
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+    if (m_import)
+    {
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                             m_import->Texture(buffer), 0);
+      glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, data);
+    }
+    else
+      glReadPixels(x, HEIGHT - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, data);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+
   GLuint m_fbo{0};
+  KODI::QTUI::CQtUiHost* m_host{nullptr};
+  KODI::QTUI::CQtUiGlImport* m_import{nullptr};
 };
+
+// GL and Vulkan pictures: a GL run writes them at named points of the checks, a Vulkan run
+// compares its own with them.
+std::string g_dumpDir;
+std::string g_refDir;
+constexpr int SAME_TOLERANCE = 4;
+
+bool Snapshots()
+{
+  return !g_dumpDir.empty() || !g_refDir.empty();
+}
+
+struct SDiff
+{
+  int max{0};
+  int x{0};
+  int y{0};
+  size_t differ{0};
+  size_t beyond{0};
+  std::string Str() const
+  {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "max %d at (%d,%d), %zu pixels differ, %zu by more than %d",
+                  max, x, y, differ, beyond, SAME_TOLERANCE);
+    return buf;
+  }
+};
+
+SDiff Compare(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b, int width)
+{
+  SDiff d;
+  for (size_t i = 0; i < a.size() && i < b.size(); i += 4)
+  {
+    int m = 0;
+    for (size_t c = 0; c < 4; ++c)
+      m = std::max(m, std::abs(a[i + c] - b[i + c]));
+    d.differ += m > 0;
+    d.beyond += m > SAME_TOLERANCE;
+    if (m > d.max)
+    {
+      d.max = m;
+      d.x = static_cast<int>(i / 4 % width);
+      d.y = static_cast<int>(i / 4 / width);
+    }
+  }
+  return d;
+}
+
+void Snapshot(const CReader& reader, const std::string& name, int tolerance = SAME_TOLERANCE)
+{
+  if (!Snapshots())
+    return;
+  const std::vector<unsigned char> picture = reader.Picture(WIDTH, HEIGHT);
+  if (!g_dumpDir.empty())
+  {
+    if (FILE* f = std::fopen((g_dumpDir + "/" + name + ".rgba").c_str(), "wb"))
+    {
+      std::fwrite(picture.data(), 1, picture.size(), f);
+      std::fclose(f);
+    }
+    return;
+  }
+  std::vector<unsigned char> ref(picture.size());
+  FILE* f = std::fopen((g_refDir + "/" + name + ".rgba").c_str(), "rb");
+  const bool read = f && std::fread(ref.data(), 1, ref.size(), f) == ref.size();
+  if (f)
+    std::fclose(f);
+  const SDiff d = Compare(picture, ref, WIDTH);
+  Check(read && d.max <= tolerance, ("GL and Vulkan draw alike: " + name).c_str(),
+        read ? d.Str() : "no GL picture");
+}
 
 double Ms(std::chrono::steady_clock::duration d)
 {
@@ -745,7 +862,8 @@ void VisibilityChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, i
   Settle(host, now);
 }
 
-void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
+// \return the skin directory of its windows
+std::string KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
 {
   char dirTemplate[] = "/tmp/qtui-probe-XXXXXX";
   const std::string dir = mkdtemp(dirTemplate);
@@ -828,6 +946,7 @@ void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t
   backend.labels["fadesource"] = "red";
   Check(host.OpenWindow(10001, "Textures"), "the texture window opens", host.GetError());
   Settle(host, now);
+  Snapshot(reader, "textures");
   Check(!backend.loadedOnMainThread, "textures load on worker threads");
   Check(Near(reader.At(50, 50), 255, 0, 0, 255), "a texture is drawn", reader.At(50, 50).Str());
   Check(Near(reader.At(150, 50), 128, 0, 0, 128), "diffuse multiplies, premultiplied",
@@ -955,13 +1074,478 @@ void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t
   Settle(host, now);
 
   VisibilityChecks(host, backend, reader, now);
+  return dir;
+}
+
+const char* TEXT_QML = R"(
+import QtQuick
+
+Item {
+    Rectangle { width: 1920; height: 2160; color: "#203040" }
+    Column {
+        x: 40; y: 40; spacing: 8
+        Repeater {
+            model: [11, 13, 16, 20, 24, 32, 48, 72, 110, 160]
+            Text {
+                required property int modelData
+                text: "Sphinx of black quartz, judge my vow 0123456789 " + modelData
+                color: "white"; font.pixelSize: modelData
+            }
+        }
+        Text { text: "Native rendering 22"; renderType: Text.NativeRendering
+               color: "#ffe080"; font.pixelSize: 22 }
+        Text { text: "Bold italic outline"; font { bold: true; italic: true; pixelSize: 90 }
+               color: "white"; style: Text.Outline; styleColor: "#ff2060" }
+        Text { text: "Rotated"; rotation: 7; color: "white"; font.pixelSize: 80 }
+        Text { text: "Translucent"; color: "#80ffffff"; font.pixelSize: 80 }
+    }
+)" R"(
+    Text { x: 2000; y: 200; width: 1700; wrapMode: Text.WordWrap; color: "#c0ffffff"
+           font.pixelSize: 36
+           text: "Text over nothing: glyph edges over a transparent background, " +
+                 "premultiplied, must come out the same in both renderers." }
+    Text { x: 2000; y: 600; text: "Large over nothing"; color: "#ffffff"; font.pixelSize: 200 }
+    Text { x: 2000; y: 900; text: "Scaled"; color: "#ff8040"; font.pixelSize: 40; scale: 3.5
+           transformOrigin: Item.TopLeft }
+}
+)";
+
+// For the Vulkan checks: one square in four colours.
+const char* VK_SCENE = R"(
+import QtQuick
+
+Item {
+    id: root
+    property bool a: false
+    property bool b: false
+    Rectangle {
+        width: 400; height: 400
+        color: root.a ? (root.b ? "#ff0000" : "#00ff00") : (root.b ? "#0000ff" : "#ffffff")
+    }
+}
+)";
+
+void Show(CQtUiHost& host, int colour)
+{
+  host.SetRootProperty("a", colour & 1);
+  host.SetRootProperty("b", colour & 2);
+}
+
+bool Shows(const Pixel& p, int colour)
+{
+  static const Pixel COLOURS[4] = {
+      {255, 255, 255, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 0, 0, 255}};
+  const Pixel& c = COLOURS[colour];
+  return p.Near(c.r, c.g, c.b, c.a);
+}
+
+std::string Join(const std::vector<uint64_t>& values)
+{
+  std::string s;
+  for (const uint64_t v : values)
+    s += (s.empty() ? "" : " ") + std::to_string(v);
+  return s;
+}
+
+bool Signalled(int fence)
+{
+  pollfd p{fence, POLLIN, 0};
+  return fence < 0 || poll(&p, 1, 0) == 1;
+}
+
+// A GL reader slow enough to be still reading when the host draws: draws a texture over a
+// 3840x2160 target of its own many times, flushed and not waited for.
+class CSlowReader
+{
+public:
+  explicit CSlowReader(int targets)
+  {
+    const char* vs = "#version 300 es\n"
+                     "out vec2 uv;\n"
+                     "void main() {\n"
+                     "  uv = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));\n"
+                     "  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n"
+                     "}\n";
+    const char* fs = "#version 300 es\n"
+                     "precision mediump float;\n"
+                     "uniform sampler2D tex;\n"
+                     "in vec2 uv;\n"
+                     "out vec4 colour;\n"
+                     "void main() { colour = texture(tex, uv); }\n";
+    m_program = glCreateProgram();
+    for (const auto& [type, source] : {std::pair{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, fs}})
+    {
+      const GLuint shader = glCreateShader(type);
+      glShaderSource(shader, 1, &source, nullptr);
+      glCompileShader(shader);
+      glAttachShader(m_program, shader);
+      glDeleteShader(shader);
+    }
+    glLinkProgram(m_program);
+    m_textures.resize(targets);
+    m_fbos.resize(targets);
+    glGenTextures(targets, m_textures.data());
+    glGenFramebuffers(targets, m_fbos.data());
+    for (int i = 0; i < targets; ++i)
+    {
+      glBindTexture(GL_TEXTURE_2D, m_textures[i]);
+      glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, WIDTH, HEIGHT);
+      glBindFramebuffer(GL_FRAMEBUFFER, m_fbos[i]);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_textures[i], 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  ~CSlowReader()
+  {
+    glDeleteFramebuffers(static_cast<GLsizei>(m_fbos.size()), m_fbos.data());
+    glDeleteTextures(static_cast<GLsizei>(m_textures.size()), m_textures.data());
+    glDeleteProgram(m_program);
+  }
+  void Read(int target, GLuint texture, int quads)
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbos[target]);
+    glViewport(0, 0, WIDTH, HEIGHT);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glUseProgram(m_program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    for (int i = 0; i < quads; ++i)
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glFlush();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  //! Row 0 of the target is row 0 of what was read.
+  Pixel At(int target, int x, int y)
+  {
+    Pixel p{};
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbos[target]);
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &p);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return p;
+  }
+
+private:
+  GLuint m_program{0};
+  std::vector<GLuint> m_textures;
+  std::vector<GLuint> m_fbos;
+};
+
+void DeviceLossCheck(CQtUiHost& host,
+                     CTestBackend& backend,
+                     CReader& reader,
+                     int64_t& now,
+                     uint64_t& maxId,
+                     const char* what)
+{
+  const std::vector<unsigned char> before = reader.Picture(WIDTH, HEIGHT);
+  int loadsBefore = 0;
+  for (const auto& [url, count] : backend.Loads())
+    loadsBefore += count;
+  const uint64_t losses = host.GetVulkanInfo().deviceLosses;
+  host.SimulateDeviceLoss();
+  const bool drew = host.Frame(now += 16);
+  Check(!drew && host.GetVulkanInfo().deviceLosses == losses + 1 && !host.GetError().empty(),
+        (std::string("a lost device is reported: ") + what).c_str(), host.GetError());
+  Settle(host, now);
+  int loadsAfter = 0;
+  for (const auto& [url, count] : backend.Loads())
+    loadsAfter += count;
+  const CQtUiBuffer after = host.AcquireBuffer();
+  const SDiff d = Compare(before, reader.Picture(WIDTH, HEIGHT), WIDTH);
+  Check(after && after.Info().id > maxId && d.max <= SAME_TOLERANCE,
+        "after it the host draws the same picture into new buffers",
+        d.Str() + ", buffer " + std::to_string(after.Info().id) + " after " +
+            std::to_string(maxId) + ", images loaded again: " +
+            std::to_string(loadsAfter - loadsBefore));
+  maxId = after.Info().id;
+}
+
+void VulkanChecks(CQtUiHost& host,
+                  CTestBackend& backend,
+                  CReader& reader,
+                  CQtUiGlImport& import,
+                  int64_t& now,
+                  const std::string& kodiDir)
+{
+  Check(host.LoadData(VK_SCENE, "vulkan.qml"), "the Vulkan check scene loads", host.GetError());
+  Show(host, 0);
+  Settle(host, now);
+  const int count = host.GetVulkanInfo().bufferCount;
+
+  // Round the buffers, each keeping its id.
+  std::vector<uint64_t> ids;
+  uint64_t serial = 0;
+  bool drew = true;
+  bool rising = true;
+  bool shows = true;
+  for (int i = 0; i < 2 * count; ++i)
+  {
+    Show(host, 1 + i % 3);
+    drew = host.Frame(now += 16) && drew;
+    const CQtUiBuffer b = host.AcquireBuffer();
+    ids.push_back(b.Info().id);
+    rising = rising && b.Serial() > serial;
+    serial = b.Serial();
+    shows = shows && Shows(reader.At(b, 200, 200), 1 + i % 3);
+  }
+  bool rotates = std::set<uint64_t>(ids.begin(), ids.end()).size() == static_cast<size_t>(count);
+  for (int i = 1; i < 2 * count; ++i)
+    rotates = rotates && ids[i] != ids[i - 1] && (i < count || ids[i] == ids[i - count]);
+  Check(drew && rotates && rising && shows, "frames go round the buffers, which keep their ids",
+        Join(ids));
+  uint64_t maxId = *std::max_element(ids.begin(), ids.end());
+
+  Settle(host, now);
+  const uint64_t drawn = host.GetVulkanInfo().drawn;
+  serial = host.AcquireBuffer().Serial();
+  const int idleDraws = CountDraws(host, now, 100);
+  Check(idleDraws == 0 && host.GetVulkanInfo().drawn == drawn &&
+            host.AcquireBuffer().Serial() == serial,
+        "an idle scene draws into no buffer");
+
+  // Holding.
+  Show(host, 0);
+  host.Frame(now += 16);
+  std::vector<CQtUiBuffer> held{host.AcquireBuffer()};
+  std::vector<int> heldColours{0};
+  std::vector<uint64_t> others;
+  drew = true;
+  for (int i = 0; i < 6; ++i)
+  {
+    Show(host, 1 + i % 3);
+    drew = host.Frame(now += 16) && drew;
+    others.push_back(host.AcquireBuffer().Info().id);
+  }
+  Check(drew && Shows(reader.At(held[0], 200, 200), 0) &&
+            std::find(others.begin(), others.end(), held[0].Info().id) == others.end(),
+        "a held buffer is not drawn into",
+        std::to_string(held[0].Info().id) + " held; drawn: " + Join(others));
+  while (static_cast<int>(held.size()) < count)
+  {
+    const int colour = 1 + static_cast<int>(held.size()) % 2;
+    Show(host, colour);
+    host.Frame(now += 16);
+    held.push_back(host.AcquireBuffer());
+    heldColours.push_back(colour);
+  }
+  const uint64_t starved = host.GetVulkanInfo().starved;
+  Show(host, 3);
+  drew = host.Frame(now += 16);
+  bool kept = true;
+  for (size_t i = 0; i < held.size(); ++i)
+    kept = kept && Shows(reader.At(held[i], 200, 200), heldColours[i]);
+  Check(!drew && host.GetVulkanInfo().starved == starved + 1 && kept,
+        "with every buffer held nothing is drawn over");
+  held.pop_back();
+  drew = host.Frame(now += 16);
+  Check(drew && Shows(reader.At(200, 200), 3), "the frame is drawn once a buffer is released",
+        reader.At(200, 200).Str());
+  held.clear();
+
+  // Readers: a buffer still being read is avoided while another is free, waited for on the GPU
+  // when none is, and never drawn over before its reads are done.
+  CSlowReader slow(count);
+  int quads = 300;
+  {
+    const CQtUiBuffer b = host.AcquireBuffer();
+    glFinish();
+    const auto t0 = std::chrono::steady_clock::now();
+    slow.Read(0, import.Texture(b), quads);
+    glFinish();
+    const double ms = Ms(std::chrono::steady_clock::now() - t0);
+    quads = std::clamp(static_cast<int>(quads * 250 / std::max(ms, 1.0)), 300, 20000);
+    std::printf("slow reader: %d quads, about 250 ms of GPU time\n", quads);
+  }
+  Show(host, 0);
+  host.Frame(now += 16);
+  uint64_t read = 0;
+  {
+    const CQtUiBuffer b = host.AcquireBuffer();
+    read = b.Info().id;
+    slow.Read(0, import.Texture(b), quads);
+  }
+  uint64_t waits = host.GetVulkanInfo().readerWaits;
+  std::vector<uint64_t> next;
+  for (const int colour : {1, 2})
+  {
+    Show(host, colour);
+    host.Frame(now += 16);
+    next.push_back(host.AcquireBuffer().Info().id);
+  }
+  Check(next[0] != read && host.GetVulkanInfo().readerWaits == waits,
+        "a buffer still being read is not drawn into while another is free",
+        std::to_string(read) + " read; drawn: " + Join(next));
+  Check(Shows(slow.At(0, 200, 200), 0), "the reader read the picture it was given",
+        slow.At(0, 200, 200).Str());
+
+  // Every buffer drawn and held, then all read at once.
+  glFinish();
+  std::vector<uint64_t> reads;
+  for (int k = 0; k < count; ++k)
+  {
+    Show(host, k);
+    host.Frame(now += 16);
+    held.push_back(host.AcquireBuffer());
+    reads.push_back(held.back().Info().id);
+  }
+  for (int k = 0; k < count; ++k)
+    slow.Read(k, import.Texture(held[k]), quads);
+  held.clear();
+  waits = host.GetVulkanInfo().readerWaits;
+  Show(host, 3);
+  const auto t0 = std::chrono::steady_clock::now();
+  drew = host.Frame(now += 16);
+  const double blocked = Ms(std::chrono::steady_clock::now() - t0);
+  Check(drew && host.GetVulkanInfo().readerWaits == waits + 1 &&
+            std::set<uint64_t>(reads.begin(), reads.end()).size() == static_cast<size_t>(count),
+        "with every buffer being read the frame waits for its readers on the GPU",
+        "read: " + Join(reads) + "; Frame() took " + std::to_string(blocked) + " ms");
+  bool readersSaw = Shows(reader.At(200, 200), 3);
+  std::string saw;
+  for (int k = 0; k < count; ++k)
+  {
+    readersSaw = readersSaw && Shows(slow.At(k, 200, 200), k);
+    saw += slow.At(k, 200, 200).Str();
+  }
+  Check(readersSaw, "each reader saw its picture and the frame after them is complete", saw);
+
+  {
+    const CQtUiBuffer b = host.AcquireBuffer();
+    const int fence = b.DupFence();
+    const bool frameDone = Signalled(fence);
+    if (fence >= 0)
+      close(fence);
+    dma_buf_export_sync_file writers{DMA_BUF_SYNC_READ, -1};
+    const bool exported =
+        ioctl(b.Info().planes[0].fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &writers) == 0;
+    const bool dmabufDone = exported && Signalled(writers.fd);
+    if (writers.fd >= 0)
+      close(writers.fd);
+    Check(frameDone && dmabufDone,
+          "a frame's fence, also the dma-buf's write fence, has signalled when Frame() returns");
+  }
+
+  // Device loss with images, then with native windows and their shaders after a skin reload.
+  host.SetRootProperty("visible", false);
+  host.SetSkinDir(kodiDir);
+  Check(host.OpenWindow(10001, "Textures"), "the texture window opens again", host.GetError());
+  Settle(host, now);
+  DeviceLossCheck(host, backend, reader, now, maxId, "texture window");
+  host.DestroyAllWindows();
+  Settle(host, now);
+
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP the native Home on Vulkan (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  host.SetSkinDir(skin);
+  host.SetDevicePixelRatio(2.0);
+  Check(host.OpenWindow(10000, "Home"), "the native Home opens after a skin reload",
+        host.GetError());
+  Settle(host, now);
+  Snapshot(reader, "home");
+  DeviceLossCheck(host, backend, reader, now, maxId, "native Home");
+  host.DestroyAllWindows();
+  Settle(host, now);
+  host.SetDevicePixelRatio(1.0);
+}
+
+// Runs this probe in OpenGL ES mode in a child process that writes its pictures to a new
+// directory. \return the directory
+std::string RunGlReference(const char* node)
+{
+  char dirTemplate[] = "/tmp/qtui-probe-gl-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  std::fflush(stdout);
+  const pid_t pid = fork();
+  if (pid == 0)
+  {
+    const int log = open((dir + "/gl.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    dup2(log, STDOUT_FILENO);
+    dup2(log, STDERR_FILENO);
+    execl("/proc/self/exe", "qtui-probe", "--gl-reference", dir.c_str(), node, nullptr);
+    _exit(127);
+  }
+  int status = -1;
+  waitpid(pid, &status, 0);
+  std::string last;
+  int checks = 0;
+  std::string timing;
+  if (FILE* f = std::fopen((dir + "/gl.log").c_str(), "r"))
+  {
+    char line[512];
+    while (std::fgets(line, sizeof(line), f))
+    {
+      std::string l(line);
+      if (!l.empty() && l.back() == '\n')
+        l.pop_back();
+      checks += l.rfind("PASS", 0) == 0 || l.rfind("FAIL", 0) == 0;
+      if (l.rfind("time at", 0) == 0)
+        timing = l;
+      last = l;
+    }
+    std::fclose(f);
+  }
+  std::printf("GL reference: %s\n", timing.c_str());
+  Check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the GL reference run passes",
+        std::to_string(checks) + " checks, " + last);
+  return dir;
 }
 
 } // namespace
 
+void Usage()
+{
+  std::fprintf(stderr,
+               "usage: qtui-probe [--vulkan [--no-compare] [--max-planes N] [--buffers N]\n"
+               "                  [--modifiers M,M...] [--scanout] [--validation]] [node]\n");
+}
+
 int main(int argc, char** argv)
 {
-  const char* node = argc > 1 ? argv[1] : "/dev/dri/renderD128";
+  const char* node = "/dev/dri/renderD128";
+  bool vulkan = false;
+  bool compare = true;
+  VulkanOptions options;
+  for (int i = 1; i < argc; ++i)
+  {
+    const std::string arg = argv[i];
+    const bool value = i + 1 < argc;
+    if (arg == "--vulkan")
+      vulkan = true;
+    else if (arg == "--no-compare")
+      compare = false;
+    else if (arg == "--gl-reference" && value)
+      g_dumpDir = argv[++i];
+    else if (arg == "--max-planes" && value)
+      options.maxPlanes = std::atoi(argv[++i]);
+    else if (arg == "--buffers" && value)
+      options.bufferCount = std::atoi(argv[++i]);
+    else if (arg == "--modifiers" && value)
+    {
+      for (char* m = std::strtok(argv[++i], ","); m; m = std::strtok(nullptr, ","))
+        options.modifiers.push_back(std::strtoull(m, nullptr, 0));
+    }
+    else if (arg == "--scanout")
+      options.requireScanout = true;
+    else if (arg == "--validation")
+      options.validation = true;
+    else if (arg.rfind("--", 0) == 0)
+    {
+      Usage();
+      return 2;
+    }
+    else
+      node = argv[i];
+  }
+  if (vulkan && compare)
+    g_refDir = RunGlReference(node);
+
   const int fd = open(node, O_RDWR | O_CLOEXEC);
   if (fd < 0)
   {
@@ -1026,10 +1610,28 @@ int main(int argc, char** argv)
 
   CTestBackend backend;
   KODI::QTUI::CQtUiHost host;
-  if (!host.Initialize(display, context, WIDTH, HEIGHT, &backend) || !host.LoadData(SCENE, "probe.qml"))
+  options.drmFd = fd;
+  options.eglDisplay = display;
+  const bool initialized = vulkan ? host.InitializeVulkan(options, WIDTH, HEIGHT, &backend)
+                                  : host.Initialize(display, context, WIDTH, HEIGHT, &backend);
+  if (!initialized || !host.LoadData(SCENE, "probe.qml"))
   {
     std::fprintf(stderr, "host: %s\n", host.GetError().c_str());
     return 1;
+  }
+  if (vulkan)
+  {
+    const VulkanInfo info = host.GetVulkanInfo();
+    std::printf("vulkan: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
+                info.bufferCount, info.modifierName.c_str(), info.planeCount,
+                info.scanout ? "" : "no ");
+    const bool listed = options.modifiers.empty() ||
+                        std::find(options.modifiers.begin(), options.modifiers.end(),
+                                  info.modifier) != options.modifiers.end();
+    Check(info.bufferCount == options.bufferCount &&
+              info.planeCount <= static_cast<uint32_t>(options.maxPlanes) && listed &&
+              (info.scanout || !options.requireScanout),
+          "the buffers are what was asked for");
   }
   Check(std::strcmp(std::setlocale(LC_NUMERIC, nullptr), "C") == 0,
         "the host's locale is untouched");
@@ -1041,10 +1643,17 @@ int main(int argc, char** argv)
   // The readback changes host state on purpose from here on.
   glDisable(GL_SCISSOR_TEST);
   CReader reader;
-  reader.Attach(host.GetTexture());
+  CQtUiGlImport import(display);
+  if (vulkan)
+    reader.Attach(host, import);
+  else
+    reader.Attach(host.GetTexture());
 
   Pixel p = reader.At(100, 50);
-  Check(p.Near(255, 0, 0, 255), "opaque red at the top left (rows are bottom first)", p.Str());
+  Check(p.Near(255, 0, 0, 255),
+        vulkan ? "opaque red at the top left (rows are top first)"
+               : "opaque red at the top left (rows are bottom first)",
+        p.Str());
   p = reader.At(500, 50);
   Check(p.Near(0, 0, 128, 128), "half-transparent blue is premultiplied", p.Str());
   p = reader.At(2000, 800);
@@ -1063,6 +1672,7 @@ int main(int argc, char** argv)
         std::to_string(settling) + " settling draws, then " + std::to_string(draws) +
             " in 300 frames");
   Check(!host.IsAnimating(), "an idle scene reports no animation");
+  Snapshot(reader, "scene");
 
   Check(host.SendKey(KEY_RETURN, "\r"), "a key press reaches the focused item");
   Check(host.Frame(now += 16), "the key press redraws the scene");
@@ -1125,10 +1735,11 @@ int main(int argc, char** argv)
                 "max %.2f ms; CPU and GPU median %.2f ms, max %.2f ms\n",
                 WIDTH, HEIGHT, idleMs, cpu[cpu.size() / 2], cpu.back(),
                 total[total.size() / 2], total.back());
+  Snapshot(reader, "osd");
 
   host.SetRootProperty("busy", false);
   host.SetRootProperty("visible", false);
-  KodiChecks(host, backend, reader, now);
+  const std::string kodiDir = KodiChecks(host, backend, reader, now);
 
   NATIVE_PROBE::SProbe probe{
       .host = host,
@@ -1154,20 +1765,56 @@ int main(int argc, char** argv)
       .backendCalls = [&backend] { return backend.getCalls; },
       .polls = [&backend](const std::string& name) { return backend.Polls(name); },
       .width = WIDTH,
-      .height = HEIGHT};
+      .height = HEIGHT,
+      .snapshot = [&reader](const std::string& name) { Snapshot(reader, name); }};
   NATIVE_PROBE::Run(probe);
   NATIVE_PROBE::RunState(probe);
 
+  if (Snapshots())
+  {
+    host.DestroyAllWindows();
+    host.LoadData(TEXT_QML, "text.qml");
+    Settle(host, now);
+    // The edges of glyphs magnified from a distance field differ a little more: the two APIs
+    // filter its 8-bit texture differently, and magnification steepens the edge.
+    Snapshot(reader, "text", 6);
+  }
+  if (vulkan)
+    VulkanChecks(host, backend, reader, import, now, kodiDir);
+
   while (glGetError() != GL_NO_ERROR)
     ;
-  const GLuint target = host.GetTexture();
-  const bool resized = host.Resize(WIDTH / 2, HEIGHT / 2);
-  Check(resized && host.Frame(now += 16) && host.GetTexture() != target &&
-            glGetError() == GL_NO_ERROR && !host.Resize(WIDTH / 2, HEIGHT / 2),
-        "a resize renders into a new target");
+  if (vulkan)
+  {
+    host.SetRootProperty("visible", true);
+    host.Frame(now += 16);
+    const CQtUiBuffer old = host.AcquireBuffer();
+    const Pixel before = reader.At(old, 20, 20);
+    const bool resized = host.Resize(WIDTH / 2, HEIGHT / 2);
+    const bool drew = host.Frame(now += 16);
+    const CQtUiBuffer b = host.AcquireBuffer();
+    Check(resized && drew && b.Info().width == WIDTH / 2 && b.Info().height == HEIGHT / 2 &&
+              b.Info().id > old.Info().id && !host.Resize(WIDTH / 2, HEIGHT / 2),
+          "a resize renders into a new target");
+    const Pixel after = reader.At(old, 20, 20);
+    Check(old.Info().width == WIDTH && before.a == 255 &&
+              std::memcmp(&before, &after, sizeof(Pixel)) == 0 &&
+              glGetError() == GL_NO_ERROR,
+          "a buffer held over a resize stays readable", after.Str());
+  }
+  else
+  {
+    const GLuint target = host.GetTexture();
+    const bool resized = host.Resize(WIDTH / 2, HEIGHT / 2);
+    Check(resized && host.Frame(now += 16) && host.GetTexture() != target &&
+              glGetError() == GL_NO_ERROR && !host.Resize(WIDTH / 2, HEIGHT / 2),
+          "a resize renders into a new target");
+  }
 
   Check(eglGetCurrentContext() == context && eglGetCurrentSurface(EGL_DRAW) == surface,
         "the host context is current at the end");
+  if (!g_refDir.empty())
+    std::filesystem::remove_all(g_refDir);
   std::printf("%s\n", g_failures == 0 ? "ALL PASS" : "FAILURES");
   return g_failures == 0 ? 0 : 1;
 }
