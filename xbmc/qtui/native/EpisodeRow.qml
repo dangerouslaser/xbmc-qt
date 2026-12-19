@@ -29,6 +29,7 @@ Item {
     property bool showShown: false
 
     readonly property string image: art.thumb || art.landscape || art.fanart || ""
+    readonly property alias still: still
     // As PosterTile's.
     property bool admitted: true
     property var admittedFor

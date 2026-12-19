@@ -1,2 +1,3 @@
 singleton Style 1.0 Style.qml
 singleton NativeState 1.0 NativeState.qml
+singleton Handoff 1.0 Handoff.qml

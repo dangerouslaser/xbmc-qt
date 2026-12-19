@@ -20,19 +20,38 @@ FocusScope {
     property bool busy
     // Open and close transition, 0..1.
     property real reveal: 0
-    // Kodi's info dialog over the library (until a native one takes the
-    // poster over from it): the library steps back for it, as Estuary's
-    // windows do, and only the backdrop stays, as the dialog's background.
+    // Kodi's info dialog over the library: the library steps back for it,
+    // as Estuary's windows do, and only the backdrop stays, as the dialog's
+    // background. The native dialog takes the focused poster over (Handoff)
+    // and has the backdrop show its fanart under its text; the library
+    // comes back as soon as it starts to close.
     WindowStatus {
         id: infoDialog
         window: "movieinformation"
     }
-    property real uncovered: infoDialog.active ? 0 : 1
+    readonly property bool lent: infoDialog.active && Handoff.covering
+    property real uncovered: infoDialog.active && !Handoff.returning ? 0 : 1
     Behavior on uncovered { NumberAnimation { duration: 200; easing.type: Easing.InOutSine } }
     // How much of the library is shown, but for its backdrop.
     readonly property real shown: reveal * uncovered
     // Hidden, not destroyed, when the window closes; its images are released.
     property bool keepAlive: true
+
+    Binding {
+        target: Handoff
+        property: "lends"
+        value: nav.visible && nav.open
+    }
+
+    // Offers the focused item to a window opened over the library.
+    function offerFocused() {
+        const child = wall.itemAtIndex(media.currentIndex)
+        const art = child ? (nav.episodes ? child.still : child.artwork) : null
+        if (!art || !child.image)
+            return
+        Handoff.offer(child.key, child.image, art.mapToItem(null, 0, 0, art.width, art.height),
+                      Qt.size(art.width, art.height))
+    }
 
     width: 1920
     height: 1080
@@ -364,11 +383,14 @@ FocusScope {
         active: nav.visible
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
-            fanart: nav.stale ? "" : nav.heroItem && (nav.heroItem.art.fanart || nav.heroItem.art.landscape)
-                                     || media.art["tvshow.fanart"] || ""
+            fanart: nav.stale ? "" : nav.lent && Handoff.fanart ? Handoff.fanart
+                                     : nav.heroItem && (nav.heroItem.art.fanart || nav.heroItem.art.landscape)
+                                       || media.art["tvshow.fanart"] || ""
             // The heading and the hero's text, the wall's caption or the
             // season's, from the top left; the clock.
             textArea: {
+                if (nav.lent)
+                    return Handoff.textArea
                 if (nav.episodes)
                     return Qt.rect(0, 0, (seasonPanel.x + seasonPanel.width) / width, (seasonPanel.y + seasonPanel.height) / height)
                 if (nav.dense) {
@@ -1255,7 +1277,8 @@ FocusScope {
                 width: nav.tileSize.width
                 height: nav.tileSize.height
                 lit: index === media.currentIndex && nav.activeFocus
-                opacity: nav.drillKey === key ? 0 : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
+                opacity: nav.drillKey === key || Handoff.taken && Handoff.key === key ? 0
+                         : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
                 visible: opacity > 0
                 transform: Translate {
                     x: tile.flipping ? tile.flipX * (1 - nav.flip) : 0
@@ -1304,7 +1327,8 @@ FocusScope {
                 width: nav.tileSize.width
                 height: nav.tileSize.height
                 lit: index === media.currentIndex && nav.activeFocus
-                opacity: wall.fade(episodeTile) * (flipping && fresh ? nav.flip : 1)
+                opacity: Handoff.taken && Handoff.key === key ? 0
+                         : wall.fade(episodeTile) * (flipping && fresh ? nav.flip : 1)
                 visible: opacity > 0
                 transform: Translate {
                     x: episodeTile.flipping ? episodeTile.flipX * (1 - nav.flip) : 0
@@ -1628,9 +1652,12 @@ FocusScope {
             event.accepted = media.count > 0 && media.activate(at)
             break
         case Qt.Key_Menu:
+            // its Information opens the info dialog
+            offerFocused()
             event.accepted = media.count > 0 && media.contextMenu(at)
             break
         case Qt.Key_Info:
+            offerFocused()
             event.accepted = media.count > 0 && media.showInfo(at)
             break
         case Qt.Key_MediaPlay:

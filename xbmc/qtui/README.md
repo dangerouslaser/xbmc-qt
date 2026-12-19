@@ -340,11 +340,37 @@ property is set, in the order of its `priority` property, lowest first;
 `release(item)` takes it back. An item whose `image` property names an
 image admitted lately is admitted at once, as Qt most likely has it.
 
+`WindowItems` is what the window itself holds, for windows whose code
+fills them (dialogs): with `control: 0` its own item, the one `ListItem`
+means in it (`item`, a `MediaItem` of row 0); otherwise the items the
+window gave its container `control`, with `DirectoryModel`'s roles and
+methods. `act()` selects the row in that container and gives it the
+action, so the window does what it does for a click on its list.
+`click(id)` sends the window a click from its control `id`, as the
+control would (posted, as clicks are; not if the control is disabled), so
+that window code reached by buttons stays the controller. `active: false`
+keeps the rows and stops following. `native/DialogVideoInfo.qml` reads
+its film, show, season, episode or set from control 0, its cast (a set's
+films) from container 50, and gives `CGUIDialogVideoInfo` the clicks of
+its buttons by their ids (8 play or browse, 9 resume, 11 trailer, 7
+rating, 13 same director, 14 versions, 15 extras, 10 art, 6 refresh);
+`ControlState` of 6, 7 and 10 tells whether those are offered.
+
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
 window opens and whenever its view is given items, and the window's
 converted QML is shown otherwise (`native/MyVideoNav.qml`: movie lists
-and every level of the movie library).
+and every level of the movie library; `native/DialogVideoInfo.qml`: a
+library film, show, season, episode or set).
+
+Native roots share one engine, so QML singletons of `native/` are shared
+between windows. `Handoff` passes an image from one window to the next:
+the library offers its focused poster or still (`offer(key, image,
+rect)`) before it asks for the info dialog, the dialog takes it if its
+item has that key and flies it from there, and gives it back on close.
+While the dialog covers it (`covering`) the library shows its own
+backdrop with the dialog's `fanart` and `textArea`; opened anywhere else
+the dialog has a backdrop and an entrance of its own.
 
 The stand-in controls of a native window are not processed, but
 `ControlState.visible` still follows their `<visible>` conditions.
