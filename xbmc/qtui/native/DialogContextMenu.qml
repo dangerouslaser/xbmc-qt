@@ -26,18 +26,22 @@ FocusScope {
     }
 
     // Kodi's buttons: as many as it made. Made once, as making and
-    // destroying them on every open costs a long frame; a hidden menu does
-    // not poll them.
+    // destroying them on every open costs a long frame; while the menu is
+    // closed they follow no control.
     Instantiator {
         id: buttons
         model: 40
-        delegate: ControlState { controlId: menu.firstId + index }
+        delegate: ControlState {
+            controlId: menu.open || menu.busy ? menu.firstId + index : 0
+            onExistsChanged: Qt.callLater(menu.recount)
+        }
     }
-    readonly property int count: {
+    property int count: 0
+    function recount() {
         let n = 0
-        while (n < buttons.count && buttons.objectAt(n) && buttons.objectAt(n).exists)
+        while (n < buttons.count && buttons.objectAt(n).exists)
             ++n
-        return n
+        count = n
     }
     function label(index) {
         const button = buttons.objectAt(index)
