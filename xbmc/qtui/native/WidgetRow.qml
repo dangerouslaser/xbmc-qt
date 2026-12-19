@@ -17,8 +17,8 @@ FocusScope {
     readonly property bool lit: activeFocus
     // A key is held: focus changes show at once instead of fading.
     property bool repeating: false
-    // The focused item, for the hero.
-    readonly property var current: describe(list.currentIndex, list.count)
+    // The focused item, for the hero; again when infoLater() has its labels.
+    readonly property var current: describe(list.currentIndex, list.count, items ? items.infoRevision : 0)
     // Where NativeState keeps the focused item; "" to keep nothing.
     property string stateKey
     // The user has moved along the row. Until then the focused item is the
@@ -42,13 +42,13 @@ FocusScope {
         const item = items.get(index)
         item.key = spec.path + "#" + index + "#" + item.path
         item.kind = spec.kind
-        item.plot = items.info(index, "ListItem.Plot")
+        item.plot = items.infoLater(index, "ListItem.Plot")
         if (item.mediaType === "movie" || item.mediaType === "tvshow")
-            item.genre = items.info(index, "ListItem.Genre")
+            item.genre = items.infoLater(index, "ListItem.Genre")
         if (spec.kind === "channel") {
-            item.now = items.info(index, "ListItem.EpgEventTitle")
-            item.next = items.info(index, "ListItem.NextTitle")
-            item.progress = Number(items.info(index, "ListItem.Progress")) || 0
+            item.now = items.infoLater(index, "ListItem.EpgEventTitle")
+            item.next = items.infoLater(index, "ListItem.NextTitle")
+            item.progress = Number(items.infoLater(index, "ListItem.Progress")) || 0
         }
         return item
     }

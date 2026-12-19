@@ -13,8 +13,10 @@ Item {
     readonly property Item row: ListView.view ? ListView.view.row : null
     readonly property bool lit: ListView.isCurrentItem && row !== null && row.lit
     readonly property Item artwork: null
-    readonly property string now: row ? row.items.info(index, "ListItem.EpgEventTitle") : ""
-    readonly property real progress: row ? Number(row.items.info(index, "ListItem.Progress")) || 0 : 0
+    // Again when infoLater() has the labels.
+    readonly property int infoRevision: row ? row.items.infoRevision : 0
+    readonly property string now: row && infoRevision >= 0 ? row.items.infoLater(index, "ListItem.EpgEventTitle") : ""
+    readonly property real progress: row && infoRevision >= 0 ? Number(row.items.infoLater(index, "ListItem.Progress")) || 0 : 0
 
     width: row ? row.tileSize.width : 380
     height: row ? row.tileSize.height : 214
