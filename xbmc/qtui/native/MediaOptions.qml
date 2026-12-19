@@ -93,6 +93,18 @@ FocusScope {
         case Qt.Key_Down:
             current = Math.min(rows.length - 1, current + 1)
             break
+        case Qt.Key_Home:
+        case Qt.Key_PageUp:
+            current = 0
+            break
+        case Qt.Key_End:
+        case Qt.Key_PageDown:
+            current = rows.length - 1
+            break
+        // the wall's, which it does not take while the blade is open
+        case Qt.Key_Info:
+        case Qt.Key_MediaPlay:
+            break
         case Qt.Key_Return:
         case Qt.Key_Enter:
             if (row)
