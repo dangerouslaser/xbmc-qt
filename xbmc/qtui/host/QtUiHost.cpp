@@ -9,6 +9,7 @@
 #include "QtUiHost.h"
 
 #include "QtUiContext.h"
+#include "QtUiNative.h"
 #include "QtUiPlatform.h"
 #include "QtUiTexture.h"
 #include "QtUiTypes.h"
@@ -36,6 +37,7 @@
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
+#include <QtQml/QQmlIncubationController>
 #include <QtQuick/QQuickGraphicsDevice>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickRenderControl>
@@ -103,6 +105,21 @@ private:
 
 constexpr size_t TEXTURE_BUDGET = 256 * 1024 * 1024;
 
+// Asynchronous Loaders and the delegates views create ahead get this much of each frame.
+constexpr int INCUBATION_MS = 3;
+
+class CIncubationController : public QQmlIncubationController
+{
+public:
+  bool Incubate()
+  {
+    if (incubatingObjectCount() == 0)
+      return false;
+    incubateFor(INCUBATION_MS);
+    return true;
+  }
+};
+
 class CHostCurrent
 {
 public:
@@ -127,7 +144,69 @@ struct SWindow
   // Destroyed in this order: the root before the context its objects live in.
   std::unique_ptr<QQmlContext> context;
   std::unique_ptr<QQuickItem> root;
+  bool native{false};
+  QQuickTransform* scale{nullptr};
 };
+
+enum class WindowKind
+{
+  None,
+  Converted,
+  Native,
+};
+
+// Native windows are written for a scene this tall.
+constexpr qreal NATIVE_HEIGHT = 1080;
+
+int QtKey(NavKey key)
+{
+  switch (key)
+  {
+    case NavKey::Left:
+      return Qt::Key_Left;
+    case NavKey::Right:
+      return Qt::Key_Right;
+    case NavKey::Up:
+      return Qt::Key_Up;
+    case NavKey::Down:
+      return Qt::Key_Down;
+    case NavKey::Select:
+      return Qt::Key_Return;
+    case NavKey::Back:
+      return Qt::Key_Back;
+    case NavKey::ContextMenu:
+      return Qt::Key_Menu;
+    case NavKey::Info:
+      return Qt::Key_Info;
+    case NavKey::PageUp:
+      return Qt::Key_PageUp;
+    case NavKey::PageDown:
+      return Qt::Key_PageDown;
+    case NavKey::Home:
+      return Qt::Key_Home;
+    case NavKey::End:
+      return Qt::Key_End;
+    case NavKey::Play:
+      return Qt::Key_MediaPlay;
+    case NavKey::Pause:
+      return Qt::Key_MediaPause;
+    case NavKey::PlayPause:
+      return Qt::Key_MediaTogglePlayPause;
+    case NavKey::Stop:
+      return Qt::Key_MediaStop;
+    case NavKey::Next:
+      return Qt::Key_MediaNext;
+    case NavKey::Previous:
+      return Qt::Key_MediaPrevious;
+    case NavKey::FastForward:
+      return Qt::Key_AudioForward;
+    case NavKey::Rewind:
+      return Qt::Key_AudioRewind;
+    case NavKey::None:
+      break;
+  }
+  return 0;
+}
 
 } // namespace
 
@@ -144,27 +223,36 @@ struct CQtUiHost::Impl
   std::unique_ptr<QQuickRenderControl> renderControl;
   std::unique_ptr<QQuickWindow> window;
   std::unique_ptr<QQmlEngine> engine;
+  CIncubationController incubation;
   std::unique_ptr<QQuickItem> root;
 
   SHostContext shared;
   std::unique_ptr<CTextureCache> textures;
   QStringList defaultImportPaths;
   QHash<QString, QQmlComponent*> components;
-  QHash<QString, bool> hasWindow;
+  QHash<QString, WindowKind> windowKinds;
   std::map<int, SWindow> windows;
   std::vector<int> order;
+  int inputWindow{0};
+  bool focusIn{false};
 
   GLuint texture{0};
   int width{0};
   int height{0};
+  double dpr{1.0};
   bool sceneChanged{false};
   bool renderRequested{false};
   std::string error;
 
   bool Load(QQmlComponent& component);
+  WindowKind Kind(const QString& name);
+  QString WindowFile(const QString& name, WindowKind kind) const;
   QQmlComponent* Component(const QString& name);
-  void PlaceWindow(QQuickItem* root);
+  QSize Logical() const;
+  void ApplySize();
+  void PlaceWindow(SWindow& w);
   void ApplyOrder();
+  void ApplyFocus();
 };
 
 CQtUiHost::CQtUiHost() : m_impl(std::make_unique<Impl>())
@@ -270,7 +358,11 @@ bool CQtUiHost::Initialize(
   RegisterQmlTypes();
 
   d.engine = std::make_unique<QQmlEngine>();
+  d.engine->addImageProvider(QStringLiteral("kodi"), new CKodiImageProvider(backend));
+  d.engine->setIncubationController(&d.incubation);
   d.defaultImportPaths = d.engine->importPathList();
+  if (d.dpr != 1.0)
+    d.ApplySize();
   d.sceneChanged = true;
   return true;
 }
@@ -293,7 +385,7 @@ bool CQtUiHost::Impl::Load(QQmlComponent& component)
   }
   root.reset(item);
   root->setParentItem(window->contentItem());
-  root->setSize(QSizeF(width, height));
+  root->setSize(Logical());
 
   QFocusEvent focus(QEvent::FocusIn);
   QCoreApplication::sendEvent(window.get(), &focus);
@@ -321,7 +413,7 @@ void CQtUiHost::SetSkinDir(const std::string& dir)
 {
   Impl& d = *m_impl;
   d.shared.skinDir = QString::fromStdString(dir);
-  d.hasWindow.clear();
+  d.windowKinds.clear();
   qDeleteAll(d.components);
   d.components.clear();
   ResetQmlSingleton();
@@ -338,17 +430,38 @@ void CQtUiHost::SetSkinDir(const std::string& dir)
     LoadSkinFont(d.shared, file);
 }
 
+WindowKind CQtUiHost::Impl::Kind(const QString& name)
+{
+  if (shared.skinDir.isEmpty())
+    return WindowKind::None;
+  auto it = windowKinds.constFind(name);
+  if (it == windowKinds.constEnd())
+  {
+    WindowKind kind = WindowKind::None;
+    if (QFileInfo::exists(WindowFile(name, WindowKind::Native)))
+      kind = WindowKind::Native;
+    else if (QFileInfo::exists(WindowFile(name, WindowKind::Converted)))
+      kind = WindowKind::Converted;
+    it = windowKinds.insert(name, kind);
+  }
+  return *it;
+}
+
+QString CQtUiHost::Impl::WindowFile(const QString& name, WindowKind kind) const
+{
+  const QString file = name + QStringLiteral(".qml");
+  const QDir dir(shared.skinDir);
+  return dir.filePath(kind == WindowKind::Native ? QStringLiteral("native/") + file : file);
+}
+
 bool CQtUiHost::HasWindow(const std::string& name) const
 {
-  Impl& d = *m_impl;
-  if (d.shared.skinDir.isEmpty())
-    return false;
-  const QString qname = QString::fromStdString(name);
-  auto it = d.hasWindow.constFind(qname);
-  if (it == d.hasWindow.constEnd())
-    it = d.hasWindow.insert(qname,
-                            QFileInfo::exists(QDir(d.shared.skinDir).filePath(qname + ".qml")));
-  return *it;
+  return m_impl->Kind(QString::fromStdString(name)) != WindowKind::None;
+}
+
+bool CQtUiHost::IsNativeWindow(const std::string& name) const
+{
+  return m_impl->Kind(QString::fromStdString(name)) == WindowKind::Native;
 }
 
 QQmlComponent* CQtUiHost::Impl::Component(const QString& name)
@@ -356,7 +469,7 @@ QQmlComponent* CQtUiHost::Impl::Component(const QString& name)
   if (QQmlComponent* component = components.value(name))
     return component;
 
-  const QUrl url = QUrl::fromLocalFile(QDir(shared.skinDir).filePath(name + ".qml"));
+  const QUrl url = QUrl::fromLocalFile(WindowFile(name, Kind(name)));
   auto* component = new QQmlComponent(engine.get(), url, QQmlComponent::PreferSynchronous);
   if (component->isError())
   {
@@ -368,19 +481,58 @@ QQmlComponent* CQtUiHost::Impl::Component(const QString& name)
   return component;
 }
 
-void CQtUiHost::Impl::PlaceWindow(QQuickItem* item)
+QSize CQtUiHost::Impl::Logical() const
 {
-  const int skinWidth = item->property("skinWidth").toInt();
-  const int skinHeight = item->property("skinHeight").toInt();
-  const qreal w = skinWidth > 0 ? skinWidth : width;
-  const qreal h = skinHeight > 0 ? skinHeight : height;
-  if (item->width() <= 0)
-    item->setWidth(w);
-  if (item->height() <= 0)
-    item->setHeight(h);
+  return QSize(qRound(width / dpr), qRound(height / dpr));
+}
+
+void CQtUiHost::Impl::ApplySize()
+{
+  const QSize logical = Logical();
+  window->setGeometry(0, 0, logical.width(), logical.height());
+  QQuickRenderTarget target = QQuickRenderTarget::fromOpenGLTexture(texture, QSize(width, height));
+  target.setDevicePixelRatio(dpr);
+  window->setRenderTarget(target);
+  if (root)
+    root->setSize(logical);
+  for (auto& [id, w] : windows)
+    PlaceWindow(w);
+  sceneChanged = true;
+}
+
+void CQtUiHost::Impl::PlaceWindow(SWindow& w)
+{
+  QQuickItem* item = w.root.get();
+  const QSize logical = Logical();
+  qreal w0 = logical.width();
+  qreal h0 = logical.height();
+  if (w.native)
+  {
+    h0 = NATIVE_HEIGHT;
+    w0 = logical.width() * NATIVE_HEIGHT / logical.height();
+    item->setSize(QSizeF(w0, h0));
+  }
+  else
+  {
+    const int skinWidth = item->property("skinWidth").toInt();
+    const int skinHeight = item->property("skinHeight").toInt();
+    if (skinWidth > 0)
+      w0 = skinWidth;
+    if (skinHeight > 0)
+      h0 = skinHeight;
+    if (item->width() <= 0)
+      item->setWidth(w0);
+    if (item->height() <= 0)
+      item->setHeight(h0);
+  }
   item->setPosition(QPointF(0, 0));
-  if (w != width || h != height)
-    (new CScaleTransform(item, width / w, height / h))->appendToItem(item);
+  delete w.scale;
+  w.scale = nullptr;
+  if (w0 != logical.width() || h0 != logical.height())
+  {
+    w.scale = new CScaleTransform(item, logical.width() / w0, logical.height() / h0);
+    w.scale->appendToItem(item);
+  }
   item->setParentItem(window->contentItem());
 }
 
@@ -428,6 +580,8 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
   if (existing != d.windows.end())
   {
     existing->second.root->setProperty("open", true);
+    if (existing->second.native)
+      SetInputWindow(windowId);
     return true;
   }
 
@@ -441,11 +595,16 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
   SWindow w;
   w.context = std::make_unique<QQmlContext>(d.engine->rootContext());
   w.context->setContextProperty(QStringLiteral("kodiWindowId"), windowId);
-  QObject* object = component->create(w.context.get());
+  QObject* object = component->beginCreate(w.context.get());
+  auto* item = qobject_cast<QQuickItem*>(object);
+  // In the scene before completion, so that images loading then see its device pixel ratio.
+  if (item)
+    item->setParentItem(d.window->contentItem());
+  if (object)
+    component->completeCreate();
   if (stats)
     fprintf(stderr, "QtUi open %s: component %.1f ms, create %.1f ms\n", name.c_str(),
             Ms(compiled - start), Ms(std::chrono::steady_clock::now() - compiled));
-  auto* item = qobject_cast<QQuickItem*>(object);
   if (!item)
   {
     delete object;
@@ -454,10 +613,14 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
     return false;
   }
   w.root.reset(item);
-  d.PlaceWindow(item);
+  w.native = d.Kind(QString::fromStdString(name)) == WindowKind::Native;
+  d.PlaceWindow(w);
   item->setProperty("open", true);
+  const bool native = w.native;
   d.windows.emplace(windowId, std::move(w));
   d.ApplyOrder();
+  if (native)
+    SetInputWindow(windowId);
   d.sceneChanged = true;
   return true;
 }
@@ -503,10 +666,14 @@ bool CQtUiHost::Frame(int64_t nowMs)
     d.driver->advance();
   QCoreApplication::sendPostedEvents();
   QCoreApplication::processEvents();
+  // Outside an event loop, objects whose deletion is deferred (delegates a
+  // view lets go of, among others) are only deleted when asked for.
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   if (stats)
     RecordEventTime(std::chrono::steady_clock::now() - start);
   if (d.shared.backend)
     d.shared.registry.PollAll(*d.shared.backend, nowMs);
+  d.incubation.Incubate();
 
   if (!d.sceneChanged && !d.renderRequested)
     return false;
@@ -544,12 +711,13 @@ bool CQtUiHost::Frame(int64_t nowMs)
 
 bool CQtUiHost::IsAnimating() const
 {
-  return m_impl->driver && m_impl->driver->isRunning();
+  return (m_impl->driver && m_impl->driver->isRunning()) ||
+         m_impl->incubation.incubatingObjectCount() > 0;
 }
 
 bool CQtUiHost::IsLoading() const
 {
-  return m_impl->textures && m_impl->textures->IsLoading();
+  return (m_impl->textures && m_impl->textures->IsLoading()) || PendingImages() > 0;
 }
 
 unsigned int CQtUiHost::GetTexture() const
@@ -568,6 +736,71 @@ bool CQtUiHost::SendKey(int qtKey, const std::string& text)
   QKeyEvent release(QEvent::KeyRelease, qtKey, Qt::NoModifier, qtext);
   QCoreApplication::sendEvent(m_impl->window.get(), &release);
   return press.isAccepted();
+}
+
+bool CQtUiHost::IsWindowBusy(int windowId) const
+{
+  auto it = m_impl->windows.find(windowId);
+  return it != m_impl->windows.end() && it->second.root->property("busy").toBool();
+}
+
+void CQtUiHost::Impl::ApplyFocus()
+{
+  SetInputWindowId(inputWindow);
+  if (!window)
+    return;
+  if (!focusIn)
+  {
+    QFocusEvent focus(QEvent::FocusIn);
+    QCoreApplication::sendEvent(window.get(), &focus);
+    focusIn = true;
+  }
+  auto it = windows.find(inputWindow);
+  QQuickItem* target = it != windows.end() && it->second.native ? it->second.root.get() : nullptr;
+  for (auto& [id, w] : windows)
+  {
+    if (w.native && w.root.get() != target && w.root->hasFocus())
+      w.root->setFocus(false);
+  }
+  if (target && !target->hasActiveFocus())
+    target->forceActiveFocus();
+}
+
+void CQtUiHost::SetInputWindow(int windowId)
+{
+  m_impl->inputWindow = windowId;
+  m_impl->ApplyFocus();
+}
+
+bool CQtUiHost::SendAction(NavKey key, int id, const std::string& name, bool repeat)
+{
+  Impl& d = *m_impl;
+  if (!d.window)
+    return false;
+  if (key == NavKey::None)
+  {
+    CKodiNative* kodi = CKodiNative::Instance();
+    return kodi && kodi->TriggerAction(id, QString::fromStdString(name));
+  }
+  // Without a focused item Qt reports a key event accepted that nobody saw.
+  if (!d.window->activeFocusItem())
+    return false;
+  const int qtKey = QtKey(key);
+  QKeyEvent press(QEvent::KeyPress, qtKey, Qt::NoModifier, QString(), repeat);
+  QCoreApplication::sendEvent(d.window.get(), &press);
+  QKeyEvent release(QEvent::KeyRelease, qtKey, Qt::NoModifier, QString(), repeat);
+  QCoreApplication::sendEvent(d.window.get(), &release);
+  return press.isAccepted();
+}
+
+void CQtUiHost::SetDevicePixelRatio(double ratio)
+{
+  Impl& d = *m_impl;
+  if (ratio <= 0 || ratio == d.dpr)
+    return;
+  d.dpr = ratio;
+  if (d.window)
+    d.ApplySize();
 }
 
 const std::string& CQtUiHost::GetError() const

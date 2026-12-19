@@ -723,8 +723,9 @@ QSize CTextureItem::RequestSize() const
     return QSize();
 
   const QRectF scene = mapRectToScene(QRectF(0, 0, width(), height()));
-  int w = static_cast<int>(std::ceil(scene.width()));
-  int h = static_cast<int>(std::ceil(scene.height()));
+  const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+  int w = static_cast<int>(std::ceil(scene.width() * dpr));
+  int h = static_cast<int>(std::ceil(scene.height() * dpr));
   if (w <= 0 || h <= 0)
     return QSize();
   // Fill and crop need the image to cover the item whatever its aspect.

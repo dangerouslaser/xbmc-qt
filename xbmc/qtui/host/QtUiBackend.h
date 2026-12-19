@@ -95,6 +95,59 @@ struct Image
   std::vector<uint8_t> bgra; //!< straight alpha, rows top first
 };
 
+//! A directory shown by a native window, as a container's <content> element gives it.
+struct ListSpec
+{
+  std::string path; //!< videodb://, library://, addons://, favourites://, a playlist, a folder ...
+  std::string target; //!< window that opens folders, e.g. "videos"; empty: the path's own
+  std::string sortBy; //!< as <content sortby>: "title", "random", "lastplayed", ...
+  std::string sortOrder; //!< "ascending" or "descending"
+  std::string browse; //!< as <content browse>: "auto", "always", "never"
+  int limit{0}; //!< 0: no limit
+
+  bool operator==(const ListSpec&) const = default;
+};
+
+struct ListState
+{
+  uint32_t generation{0}; //!< 0 until the first fetch is done, then changes with the items
+  bool updating{false};
+
+  bool operator==(const ListState&) const = default;
+};
+
+//! A snapshot of one item of a list; fields that do not apply are empty or zero.
+struct ListItem
+{
+  std::string label;
+  std::string label2;
+  std::string path;
+  bool isFolder{false};
+  std::string mediaType; //!< ListItem.DBType: movie, tvshow, season, episode, album, ...
+  std::string title;
+  std::string showTitle;
+  std::string plot;
+  int year{0};
+  float rating{0.0f};
+  int duration{0}; //!< seconds
+  int playCount{0};
+  float resumePercent{0.0f};
+  int season{-1};
+  int episode{-1};
+  //! art type -> image URL as LoadImage() takes it: poster, fanart, thumb, icon, landscape, ...
+  std::vector<std::pair<std::string, std::string>> art;
+
+  bool operator==(const ListItem&) const = default;
+};
+
+enum class ItemAction
+{
+  Activate, //!< what a click does: play, open or browse
+  Play,
+  Info,
+  ContextMenu,
+};
+
 /*!
  * \brief What the Qt Quick scene asks of the application it draws for.
  *
@@ -155,6 +208,26 @@ public:
    * \param maxWidth,maxHeight the largest size wanted; 0 for the texture's own
    */
   virtual bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) = 0;
+
+  // Native windows. Lists are fetched asynchronously; a list's rows are the
+  // items its last GetListItems() returned.
+
+  //! \return a handle, or -1 if the list cannot be shown
+  virtual int OpenList(int windowId, const ListSpec& spec) { return -1; }
+  virtual void CloseList(int handle) {}
+  //! Asked once per frame for every open list.
+  virtual ListState GetListState(int handle) { return {}; }
+  virtual std::vector<ListItem> GetListItems(int handle) { return {}; }
+  //! \param label an info label for the row's item: "ListItem.Studio" or "$INFO[ListItem.Studio]"
+  virtual std::string GetListItemLabel(int handle, int row, const std::string& label)
+  {
+    return {};
+  }
+  virtual bool DoListItemAction(int handle, int row, ItemAction action) { return false; }
+
+  //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
+  virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }
+  virtual std::string Localize(int id) { return {}; }
 };
 
 } // namespace KODI::QTUI

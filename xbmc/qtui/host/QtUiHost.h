@@ -18,6 +18,32 @@ namespace KODI::QTUI
 
 class IBackend;
 
+//! Actions a native window receives as Qt key events (Qt.Key_Left, ..., see README.md).
+enum class NavKey
+{
+  None,
+  Left,
+  Right,
+  Up,
+  Down,
+  Select,
+  Back,
+  ContextMenu,
+  Info,
+  PageUp,
+  PageDown,
+  Home,
+  End,
+  Play,
+  Pause,
+  PlayPause,
+  Stop,
+  Next,
+  Previous,
+  FastForward,
+  Rewind,
+};
+
 /*!
  * \brief A Qt Quick scene rendered into a texture of the host's OpenGL ES context.
  *
@@ -81,16 +107,49 @@ public:
    */
   bool Frame(int64_t nowMs);
 
-  //! True while the scene has running animations, so the next frame will draw again.
+  //! True while the scene has running animations or objects being created over several
+  //! frames, so the next frame will draw again.
   bool IsAnimating() const;
 
-  //! True while textures are being loaded; each one draws a frame when it arrives.
+  //! True while textures or images are being loaded; each one draws a frame when it arrives.
   bool IsLoading() const;
 
   //! Premultiplied RGBA, rows bottom first.
   unsigned int GetTexture() const;
 
   bool SendKey(int qtKey, const std::string& text);
+
+  /*!
+   * \brief A window drawn entirely by its QML: <skin dir>/native/<name>.qml, which wins
+   * over <skin dir>/<name>.qml. HasWindow() is true for both kinds.
+   */
+  bool IsNativeWindow(const std::string& name) const;
+
+  //! True while the window's root runs its own open or close transition (its property busy).
+  bool IsWindowBusy(int windowId) const;
+
+  /*!
+   * \brief The window that gets SendAction(); its root gets active focus if it is a
+   * native window. Opening a native window makes it the input window; 0 for none.
+   */
+  void SetInputWindow(int windowId);
+
+  /*!
+   * \brief Hand an action to the input window.
+   * \param key a navigation key, sent as a Qt key event to the focused item; NavKey::None
+   * offers the action to the singleton Kodi's actionTriggered signal instead
+   * \param id, name the application's action
+   * \param repeat the key is held
+   * \return true if the scene accepted the action; else the application handles it
+   */
+  bool SendAction(NavKey key, int id, const std::string& name, bool repeat = false);
+
+  /*!
+   * \brief Lay the scene out in units of output pixels / ratio: windows see a
+   * (width / ratio) x (height / ratio) scene, rendered at the output's resolution.
+   * The default is 1.
+   */
+  void SetDevicePixelRatio(double ratio);
 
   const std::string& GetError() const;
 

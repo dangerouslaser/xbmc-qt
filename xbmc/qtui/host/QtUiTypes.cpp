@@ -8,6 +8,7 @@
 
 #include "QtUiTypes.h"
 
+#include "QtUiNative.h"
 #include "QtUiTexture.h"
 
 #include <utility>
@@ -57,7 +58,8 @@ void KODI::QTUI::RegisterQmlTypes()
   qmlRegisterType<CWindowState>(uri, 1, 0, "WindowState");
   qmlRegisterType<CGroupState>(uri, 1, 0, "GroupState");
   qmlRegisterType<CTextureItem>(uri, 1, 0, "Texture");
-  g_singleton = new CKodiSingleton;
+  RegisterNativeTypes(uri);
+  g_singleton = new CKodiNative;
   qmlRegisterSingletonInstance(uri, 1, 0, "Kodi", g_singleton);
 }
 

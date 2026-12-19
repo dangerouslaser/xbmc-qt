@@ -31,7 +31,8 @@ tools/skin2qml/         XML skin -> QML (Python)
   qml/KodiSkin/         QML components the generated files use
 xbmc/qtui/host/         Qt side, no Kodi headers: scene, QML types, textures
 xbmc/qtui/              Kodi side, no Qt headers: IBackend over guilib, hooks
-xbmc/qtui/player/       renders a converted window to a PNG without Kodi
+xbmc/qtui/player/       renders a window to a PNG without Kodi
+xbmc/qtui/native/       native windows: Home
 ```
 
 `host/QtUiBackend.h` (`IBackend`) is the only thing the Qt side knows about
@@ -132,9 +133,75 @@ A window's QML root has:
 * `property int skinWidth`, `skinHeight`: the skin's coordinate space; the
   host scales the root to the output.
 
+## Native windows
+
+A window can instead be written by hand for Qt Quick:
+`<skin dir>/native/<Name>.qml` wins over `<skin dir>/<Name>.qml`, and
+guilib then neither processes nor draws its controls; the QML does all of
+it, with the Kodi types above and these. Both kinds share the one scene,
+`SetWindowOrder` and the open/close/destroy cycle. The Native Home in
+`native/` is deployed to `<skin dir>/native/` with its shaders, which the
+build bakes to `.qsb` (SPIR-V for Vulkan, GLSL for OpenGL).
+
+The root:
+
+* is a `FocusScope` with `property bool open`, as above; it gets active
+  focus while its window is the input window (`SetInputWindow`; opening a
+  native window makes it one).
+* may have `property bool busy`, true while it plays its open or close
+  transition; `IsWindowBusy` reports it so Kodi can keep the window until
+  the transition is done.
+* is laid out 1080 high and as wide as the output's aspect gives,
+  whatever the output; the host renders it at the output's resolution
+  (`SetDevicePixelRatio(height / 1080)`). `Image.sourceSize` is in those
+  units and images are decoded at it times the ratio. Converted windows are
+  unaffected.
+
+Input: Kodi's navigation actions arrive through `SendAction` as Qt key
+events to the focused item (`Key_Left` ..., `Key_Return` select,
+`Key_Back` back/previous menu, `Key_Menu` context menu, `Key_Info`,
+`Key_PageUp/Down`, `Key_Home/End` first/last page, `Key_Media*` player
+keys; held keys are auto-repeat). Other actions go to the singleton's
+`actionTriggered(action)` signal (`id`, `name`, `windowId`, `accepted`). An
+action that QML does not accept returns false, and Kodi handles it as
+usual.
+
+Singleton `Kodi`, in addition to `color()`:
+
+* `execute(builtin)`: runs a built-in for the input window (posted, as clicks
+  are); `localize(id)`; `evaluate(condition)` once, where `InfoBool` would
+  follow it;
+* `image(url)`: the `Image.source` of an image Kodi can load (art URLs,
+  `special://`, skin media). Decoding is on worker threads, at
+  `sourceSize`.
+
+`DirectoryModel` is a list model over what `<content>` gives guilib
+containers: `path`, `limit`, `sortBy`, `sortOrder`, `target`, `browse`,
+`active` (false closes it). Out: `status` (`Null`, `Loading`, `Ready`,
+`Error`), `updating`, `count`. Roles: `label`, `label2`, `path`, `isFolder`,
+`mediaType`, `art` (map of type to URL), `title`, `showTitle`, `plot`,
+`year`, `rating`, `duration`, `playCount`, `resumePercent`, `season`,
+`episode`. Methods: `info(row, "ListItem.Genre")` for any other label,
+`get(row)`, `indexOf(path)`, `activate(row)`, `play(row)`, `showInfo(row)`,
+`contextMenu(row)`. Updates arrive as inserts, removes, moves and changes,
+so views keep their current item.
+
+Writing native QML for this host:
+
+* Animations run on Kodi's frame clock. `Timer` does not: wait with a
+  `PauseAnimation` or `NumberAnimation` instead.
+* `ListView`'s highlight animations stop on a wall-clock timer about a
+  second after they arrive, and the scene keeps drawing until then; set
+  `highlightFollowsCurrentItem: false` and move focus decoration yourself.
+* Keep `InfoBool` and `InfoLabel` at the window's or a section's level,
+  not in delegates; the model's roles and `info()` serve items.
+* Shaders are `ShaderEffect`s with `.qsb` files baked at build time (see
+  `native/CMakeLists.txt`); no OpenGL calls or GLSL sources.
+
 ## Player and fixtures
 
 `qtui-player --skin <dir> --window Home --fixture f.json --out home.png`
-renders a converted window with a fixture backend in place of Kodi. The
-fixture gives values for info conditions and labels, control and container
-states, and items; anything missing is false or empty.
+renders a window with a fixture backend in place of Kodi. The fixture gives
+values for info conditions and labels, control and container states, items
+and lists; anything missing is false or empty. A script plays input and
+writes frames (player/README.md).
