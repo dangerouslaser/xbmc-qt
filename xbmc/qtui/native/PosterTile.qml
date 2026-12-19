@@ -4,7 +4,9 @@ import Kodi
 // A poster, with its resume point along the bottom; its kind and title on a
 // plain card when it has none. A show or season carries how many of its
 // episodes are left, or a check once all are watched, and how far through
-// it is along the bottom; a film its check once watched.
+// it is along the bottom; a film its check once watched. A set shows the
+// edges of two more posters behind its own, and carries its films as a show
+// its episodes.
 Item {
     id: tile
 
@@ -35,6 +37,8 @@ Item {
     // (a show's "All seasons", or its poster for a season), under its label.
     property var mosaic: []
     readonly property bool tiled: mosaic.length > 0 && image === ""
+    // A line under the poster.
+    property string caption
     readonly property bool hasEpisodes: totalEpisodes > 0
     readonly property bool watched: hasEpisodes ? watchedEpisodes >= totalEpisodes
                                                 : playCount > 0 && resumePercent <= 0
@@ -66,6 +70,21 @@ Item {
 
             fallbackIcon: tile.admits() && !tile.tiled ? Style.typeIcon(tile.mediaType, tile.art) : ""
             fallbackTitle: tile.admits() && !tile.tiled ? Style.plainLabel(tile.label) : ""
+
+            Repeater {
+                model: tile.mediaType === "set" ? 2 : 0
+                Rectangle {
+                    required property int index
+                    // the furthest first
+                    readonly property real step: 9 * (2 - index)
+                    x: step
+                    y: -step
+                    z: -1
+                    width: parent.width
+                    height: parent.height
+                    color: index === 0 ? "#5e6a6e" : "#9aa6aa"
+                }
+            }
 
             Loader {
                 // inside the focus frame
@@ -152,6 +171,17 @@ Item {
 
             Behavior on lit { enabled: !tile.row || !tile.row.repeating; NumberAnimation { duration: Style.quick } }
             Behavior on scale { SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.002 } }
+        }
+
+        Text {
+            y: parent.height + 12
+            width: parent.width
+            visible: tile.caption !== ""
+            text: tile.caption
+            horizontalAlignment: Text.AlignHCenter
+            font.family: Style.font
+            font.pixelSize: 22
+            color: tile.lit ? Style.text : Style.dimText
         }
     }
 }

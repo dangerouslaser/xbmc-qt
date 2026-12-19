@@ -91,6 +91,14 @@ FocusScope {
 
     readonly property bool showcase: ["movies", "sets", "tvshows", "seasons"].includes(media.content)
     readonly property bool episodes: media.content === "episodes"
+    // A set's films (videodb://movies/sets/<id>/), under the set's hero.
+    readonly property string setId: {
+        const id = /^videodb:\/\/movies\/sets\/(\d+)\//.exec(media.path)
+        return media.content === "movies" && id ? id[1] : ""
+    }
+    readonly property bool inSet: setId !== ""
+    // Each film's year under it.
+    readonly property bool captioned: inSet && !dense
 
     // The native views of films, sets, shows and seasons, each for the
     // skin's views of its kind: Kodi keeps the one chosen for the content,
@@ -142,7 +150,7 @@ FocusScope {
     readonly property real gap: episodes ? 0 : dense ? 20 : Style.gap
     readonly property real episodesTop: 176
     readonly property real wallTop: episodes ? episodesTop : dense ? 156 : 452
-    readonly property real rowHeight: tileSize.height + (episodes ? 16 : dense ? 24 : 30)
+    readonly property real rowHeight: tileSize.height + (episodes ? 16 : dense ? 24 : 30) + (captioned ? 34 : 0)
     readonly property int pageRows: Math.max(1, (heroless ? Math.floor : Math.round)((height - wallTop) / rowHeight))
 
     // Where focus moved to, for the hero: x -1 left, 1 right; y -1 up, 1 down.
@@ -243,7 +251,9 @@ FocusScope {
             tvShowTitle: it.tvShowTitle, season: it.season, episode: it.episode,
             art: season && !it.art.clearlogo && media.art["tvshow.clearlogo"]
                  ? Object.assign({ clearlogo: media.art["tvshow.clearlogo"] }, it.art) : it.art,
-            year: it.year, rating: it.rating, duration: it.duration, genre: it.genre, mpaa: it.mpaa,
+            // a set's is its newest film's
+            year: it.mediaType === "set" ? 0 : it.year,
+            rating: it.rating, duration: it.duration, genre: it.genre, mpaa: it.mpaa,
             plot: it.plot || (season ? media.properties.showplot || "" : ""),
             resumePercent: it.resumePercent, badges: showcase ? badges(it) : [],
             lead: lead(it), watched: watchedLine(it)
@@ -257,7 +267,12 @@ FocusScope {
                    .filter(part => part).join("  ·  ")
         if (it.mediaType === "season")
             return Style.plainLabel(it.label) + (it.totalEpisodes > 0 ? "  ·  " + it.totalEpisodes + " episodes" : "")
+        if (it.mediaType === "set")
+            return films(it.totalEpisodes)
         return ""
+    }
+    function films(count) {
+        return count > 0 ? count + (count === 1 ? " film" : " films") : ""
     }
 
     // How far through a show or season is: { share 0..1, text }; null for
@@ -270,11 +285,51 @@ FocusScope {
         return { share: it.watchedEpisodes / it.totalEpisodes,
                  text: it.watchedEpisodes + " of " + it.totalEpisodes + " watched" }
     }
+    // Inside a set, the hero shows the set, as its tile did: the overview
+    // is the set's tile's, as the films' list does not carry it.
+    property var openedSet: null
+    property var setState: ({ films: 0, watched: 0, from: 0, to: 0 })
+    function collectSet() {
+        if (!inSet)
+            return
+        const state = { films: 0, watched: 0, from: 0, to: 0 }
+        for (let i = 0; i < media.count; ++i) {
+            const row = media.get(i)
+            if (row.mediaType !== "movie")
+                continue
+            ++state.films
+            if (row.playCount > 0)
+                ++state.watched
+            if (row.year > 0) {
+                state.from = state.from > 0 ? Math.min(state.from, row.year) : row.year
+                state.to = Math.max(state.to, row.year)
+            }
+        }
+        setState = state
+    }
+    readonly property var setHero: {
+        if (!inSet)
+            return null
+        const opened = openedSet && openedSet.id === setId ? openedSet : null
+        const state = setState
+        const years = state.from > 0 ? (state.from === state.to ? String(state.from) : state.from + "–" + state.to) : ""
+        const name = Style.plainLabel(media.label)
+        return {
+            key: "db:set:" + setId, kind: "poster", mediaType: "set", label: name, title: name,
+            art: { clearlogo: media.art["set.clearlogo"] || (opened ? opened.clearlogo : ""),
+                   fanart: media.art["set.fanart"] || (focusedItem ? focusedItem.art.fanart || "" : "") },
+            plot: opened ? opened.plot : "",
+            lead: [films(state.films), years].filter(part => part).join("  ·  "),
+            watched: watchedLine({ totalEpisodes: state.films, watchedEpisodes: state.watched }),
+            year: 0, rating: 0, duration: 0, resumePercent: 0, badges: []
+        }
+    }
+    readonly property var heroSource: inSet ? setHero : focusedItem
     property var heroItem: null
-    onFocusedItemChanged: if (!fast) heroItem = focusedItem
+    onHeroSourceChanged: if (!fast) heroItem = heroSource
     onFastChanged: {
         if (!fast) {
-            heroItem = focusedItem
+            heroItem = heroSource
             railLinger.restart()
         }
     }
@@ -487,8 +542,10 @@ FocusScope {
     function rowsChanged() {
         Qt.callLater(countEpisodes)
         Qt.callLater(collectSeasons)
+        Qt.callLater(collectSet)
     }
     onEpisodesChanged: rowsChanged()
+    onInSetChanged: rowsChanged()
     Connections {
         target: media
         function onModelReset() { nav.rowsChanged() }
@@ -692,6 +749,7 @@ FocusScope {
             resumePercent: child.resumePercent || 0, mediaType: child.mediaType || "",
             playCount: child.playCount || 0, totalEpisodes: child.totalEpisodes || 0,
             watchedEpisodes: child.watchedEpisodes || 0, image: child.image || "", mosaic: child.mosaic || [],
+            caption: child.caption || "",
             title: child.title || "", tvShowTitle: child.tvShowTitle || "",
             season: child.season === undefined ? -1 : child.season,
             episode: child.episode === undefined ? -1 : child.episode,
@@ -703,6 +761,9 @@ FocusScope {
 
     function leave(navigation) {
         leaving = navigation
+        const it = media.current
+        if (navigation === MediaWindow.Down && it.mediaType === "set")
+            openedSet = { id: String(it.dbId), plot: it.plot || "", clearlogo: it.art.clearlogo || "" }
         const tiles = tilesOnScreen()
         seasonPanel.leaving = episodes
         drill.begin(navigation, tiles)
@@ -864,6 +925,7 @@ FocusScope {
                         totalEpisodes: shadowTile.modelData.totalEpisodes
                         watchedEpisodes: shadowTile.modelData.watchedEpisodes
                         mosaic: shadowTile.modelData.mosaic
+                        caption: shadowTile.modelData.caption
                         lit: shadowTile.modelData.lit
                         width: shadowTile.width
                         height: shadowTile.height
@@ -1143,6 +1205,7 @@ FocusScope {
 
                 required property string key
                 required property int season
+                required property int year
 
                 // Images start a few a frame, the focused row's first, then
                 // the nearest; one shown when the wall starts moving fast is
@@ -1157,6 +1220,7 @@ FocusScope {
                 admitted: false
                 mosaic: mediaType !== "season" ? [] : season >= 0 ? nav.showPoster
                         : nav.seasonPosters.length > 0 ? nav.seasonPosters : nav.showPoster
+                caption: nav.captioned && year > 0 ? String(year) : ""
                 onWantedChanged: wanted ? images.request(tile) : images.release(tile)
                 onImageChanged: if (wanted) images.request(tile)
                 Component.onCompleted: if (wanted) images.request(tile)
@@ -1367,8 +1431,8 @@ FocusScope {
                 return
             }
             const it = media.current
-            if (!nav.showcase || !["tvshow", "season"].includes(it.mediaType)
-                || ![MediaWindow.Down, MediaWindow.Up].includes(navigation))
+            if (!nav.showcase || ![MediaWindow.Down, MediaWindow.Up].includes(navigation)
+                || !["tvshow", "season", "set"].includes(it.mediaType) && !(nav.inSet && navigation === MediaWindow.Up))
                 return
             const tile = tiles.find(tile => tile.key === it.key)
             if (!tile || !nav.shownImage(tile))
