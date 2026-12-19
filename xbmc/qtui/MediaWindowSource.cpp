@@ -38,6 +38,7 @@
 #include <array>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 using namespace KODI::QTUI;
 
@@ -53,6 +54,9 @@ struct SView
   int first{0}; //!< the view's row of items[0]: 1 after a parent folder item
   bool leaveParent{false}; //!< the view's selection is the parent folder item
   bool cancel{false}; //!< the fetch running is to be cancelled
+  //! Another directory was given in this frame: it is sent in the next, away from the window's
+  //! work on it
+  bool hold{false};
   MediaWindowState state;
   uint32_t changes{1};
   uint32_t binds{0}; //!< changes with items
@@ -281,6 +285,7 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
     {
       entry.state.navigation = NavigationOf(from, to);
       ++entry.state.navigationSequence;
+      entry.hold = true;
     }
     ReadDirectory(entry, *items, windowId);
     ReadLetters(entry);
@@ -372,6 +377,11 @@ bool CMediaWindowSource::Take(MediaWindowState& state,
   SView* entry = FindView(m_windowId);
   if (!entry || entry->changes == m_changes)
     return false;
+  if (std::exchange(entry->hold, false))
+  {
+    NotifyStateChanged(STATE_MEDIA_WINDOW);
+    return false;
+  }
   if (entry->leaveParent)
   {
     entry->leaveParent = false;
