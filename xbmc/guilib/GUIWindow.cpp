@@ -339,13 +339,14 @@ void CGUIWindow::DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyregi
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
   CServiceBroker::GetWinSystem()->GetGfxContext().AddGUITransform();
 #ifdef HAVE_QTUI
-  const bool skipLoad = std::exchange(
-      CGUITexture::s_qtSkipLoad,
-      CServiceBroker::GetGUI()->GetWindowManager().IsDrawnByQtUi(*this));
+  const bool qtDrawn = CServiceBroker::GetGUI()->GetWindowManager().IsDrawnByQtUi(*this);
+  const bool skipLoad = std::exchange(CGUITexture::s_qtSkipLoad, qtDrawn);
+  const bool drawn = std::exchange(CGUIControl::s_qtDrawn, qtDrawn);
 #endif
   CGUIControlGroup::DoProcess(currentTime, dirtyregions);
 #ifdef HAVE_QTUI
   CGUITexture::s_qtSkipLoad = skipLoad;
+  CGUIControl::s_qtDrawn = drawn;
 #endif
   CServiceBroker::GetWinSystem()->GetGfxContext().RemoveTransform();
 

@@ -27,6 +27,17 @@
 using namespace KODI;
 using namespace GUILIB;
 
+#ifdef HAVE_QTUI
+namespace
+{
+bool IsDrawnBelowQtScene(CGUIControl::GUICONTROLTYPES type)
+{
+  return type == CGUIControl::GUICONTROL_VIDEO || type == CGUIControl::GUICONTROL_VISUALISATION ||
+         type == CGUIControl::GUICONTROL_GAME || type == CGUIControl::GUICONTROL_RENDERADDON;
+}
+} // namespace
+#endif
+
 CGUIControl::CGUIControl()
 {
   m_hasProcessed = false;
@@ -172,6 +183,12 @@ void CGUIControl::DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyreg
 
   changed |= (m_controlDirtyState & DIRTY_STATE_CONTROL) != 0;
 
+#ifdef HAVE_QTUI
+  // the scene reports its own changes
+  if (s_qtDrawn && !IsDrawnBelowQtScene(ControlType))
+    changed = false;
+#endif
+
   if (changed)
   {
     dirtyregions.emplace_back(dirtyRegion);
@@ -192,9 +209,7 @@ void CGUIControl::Process(unsigned int currentTime, CDirtyRegionList &dirtyregio
 void CGUIControl::DoRender()
 {
 #ifdef HAVE_QTUI
-  if (s_qtPresented && !IsGroup() && ControlType != GUICONTROL_VIDEO &&
-      ControlType != GUICONTROL_VISUALISATION && ControlType != GUICONTROL_GAME &&
-      ControlType != GUICONTROL_RENDERADDON)
+  if (s_qtPresented && !IsGroup() && !IsDrawnBelowQtScene(ControlType))
     return;
 #endif
 

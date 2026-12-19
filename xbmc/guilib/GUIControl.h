@@ -97,6 +97,9 @@ public:
   //! Set while a window drawn by the Qt Quick UI renders: of its controls, only those Kodi draws
   //! below the scene render (video, visualisation, game, add-on rendering); groups still traverse.
   static inline bool s_qtPresented{false};
+  //! Set while guilib processes a window the Qt Quick UI draws: of its controls, only those Kodi
+  //! draws below the scene mark dirty regions.
+  static inline bool s_qtDrawn{false};
 #endif
   // Called after the actual rendering is completed to trigger additional
   // non GUI rendering operations
