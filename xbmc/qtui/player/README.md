@@ -53,12 +53,21 @@ by 16.67 ms; nothing happens between commands.
 | `stop` | stop recording |
 | `close`, `waitbusy` | set `open` false; run frames while the root is busy, and print for how long |
 | `open`, `destroy` | `OpenWindow` again; `DestroyWindow` |
-| `measure <label>`, `end` | print, for the frames between them, the time `Frame` took: median, p95, max and mean of the drawn frames, and the mean of the idle ones |
+| `measure <label>`, `end` | print, for the frames between them, the time each drawn frame took: median, p95, max and mean of the CPU time (until `Frame` returns) and of the time with GPU (below), how many took longer than 16.7 ms with GPU, and the mean CPU time of the idle ones |
+| `memory <label>` | print the GPU memory the process holds, as the DRM driver reports it (`drm-total-*` of `/proc/self/fdinfo`) |
 | `print <text>` | print the text |
 
-`Frame` returns once the scene has been submitted; the driver makes it wait
-only when the GPU falls behind, so the mean of drawn frames over a long run
-covers GPU time and the median mostly does not.
+While measuring, after each drawn frame the player reads a pixel of the
+scene's texture back, which waits until the GPU has finished the frame: the
+time with GPU covers the frame's CPU and GPU work, one after the other.
+Frames do not overlap then, as they can in Kodi, where the next frame's CPU
+work may run while the GPU draws. A frame drawn while waiting for an image
+counts as a frame of its own (it uploads the image), and each drawn frame
+over 16.7 ms is printed to stderr as it happens. `measure` first waits for
+the GPU to finish what it was given before.
+
+With `--log`, every image decoded is logged too: time, size of the file and
+size decoded.
 
 `testskin/` is a small hand-written skin that uses every `Kodi` type:
 

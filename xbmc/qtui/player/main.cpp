@@ -28,6 +28,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtGui/QImage>
 #include <fcntl.h>
 #include <gbm.h>
@@ -230,28 +231,62 @@ public:
     if (advance)
       m_now += FRAME_MS;
     m_backend.SetClock(m_now);
-    const auto t0 = std::chrono::steady_clock::now();
-    bool drew = m_host.Frame(static_cast<int64_t>(m_now));
-    const auto t1 = std::chrono::steady_clock::now();
+    bool drew = TimedFrame(false);
     while (m_host.IsLoading())
     {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      drew |= m_host.Frame(static_cast<int64_t>(m_now));
+      drew |= TimedFrame(true);
     }
     ++m_frames;
     m_draws += drew;
     if (onFrame)
       onFrame();
-    if (m_measuring)
-    {
-      const double cpu = std::chrono::duration<double, std::milli>(t1 - t0).count();
-      (drew ? m_cpu : m_idle).push_back(cpu);
-    }
+    if (m_measuring && !drew)
+      m_idle.push_back(m_lastCpu);
     return drew;
   }
 
   //! Called after every frame, for recording.
   std::function<void()> onFrame;
+
+private:
+  /*!
+   * One Frame(). While measuring, a drawn frame is timed twice: until Frame() returns
+   * (CPU), and until a pixel of the scene can be read back, which waits for the GPU to
+   * finish it (with GPU). \p loaded marks a frame drawn because an image arrived.
+   */
+  bool TimedFrame(bool loaded)
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool drew = m_host.Frame(static_cast<int64_t>(m_now));
+    const auto t1 = std::chrono::steady_clock::now();
+    m_lastCpu = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    if (!drew || !m_measuring)
+      return drew;
+    WaitForGpu();
+    const double gpu =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    m_cpu.push_back(m_lastCpu);
+    m_gpu.push_back(gpu);
+    if (gpu > FRAME_MS)
+      std::fprintf(stderr, "measure %s: frame %d%s: CPU %.2f, with GPU %.2f ms\n",
+                   m_label.c_str(), m_frames, loaded ? " (image arrived)" : "", m_lastCpu, gpu);
+    return drew;
+  }
+
+  void WaitForGpu()
+  {
+    if (!m_fbo)
+      glGenFramebuffers(1, &m_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           m_host.GetTexture(), 0);
+    unsigned char pixel[4];
+    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+
+public:
 
   //! Frames until nothing is drawn or animated for \p idleFrames. \return frames run
   int Settle(int idleFrames, double maxMs = 30000)
@@ -277,9 +312,12 @@ public:
   void BeginMeasure(const std::string& label)
   {
     EndMeasure();
+    // Unmeasured frames are not waited for, and the GPU may still be drawing them.
+    WaitForGpu();
     m_label = label;
     m_measuring = true;
     m_cpu.clear();
+    m_gpu.clear();
     m_idle.clear();
   }
 
@@ -300,12 +338,21 @@ public:
         sum += x;
       return v.empty() ? 0.0 : sum / v.size();
     };
-    // The driver makes a frame wait once the GPU falls behind, so the mean of drawn
-    // frames covers GPU time too, which the median does not.
-    std::printf("measure %s: %zu frames, %zu drawn; drawn frame median %.2f p95 %.2f max %.2f "
-                "mean %.2f ms; idle frame mean %.4f ms\n",
-                m_label.c_str(), m_cpu.size() + m_idle.size(), m_cpu.size(), at(m_cpu, 0.5),
-                at(m_cpu, 0.95), at(m_cpu, 1.0), mean(m_cpu), mean(m_idle));
+    // Frames are timed one at a time: while measuring, the CPU work of a frame never
+    // overlaps the GPU work of the one before, as it can in Kodi.
+    const double cpuMean = mean(m_cpu);
+    const double cpuMedian = at(m_cpu, 0.5);
+    const double cpuP95 = at(m_cpu, 0.95);
+    const double cpuMax = at(m_cpu, 1.0);
+    const size_t over =
+        std::count_if(m_gpu.begin(), m_gpu.end(), [](double ms) { return ms > FRAME_MS; });
+    std::printf("measure %s: %zu frames, %zu drawn; drawn frame CPU median %.2f p95 %.2f max %.2f "
+                "mean %.2f ms; with GPU median %.2f p95 %.2f max %.2f mean %.2f ms, %zu over "
+                "%.1f ms; idle frame mean %.4f ms\n",
+                m_label.c_str(), m_cpu.size() + m_idle.size(), m_cpu.size(), cpuMedian, cpuP95,
+                cpuMax, cpuMean, at(m_gpu, 0.5), at(m_gpu, 0.95), at(m_gpu, 1.0), mean(m_gpu),
+                over, FRAME_MS, mean(m_idle));
+    std::fflush(stdout);
   }
 
   double Now() const { return m_now; }
@@ -321,7 +368,10 @@ private:
   bool m_measuring{false};
   std::string m_label;
   std::vector<double> m_cpu;
+  std::vector<double> m_gpu;
   std::vector<double> m_idle;
+  double m_lastCpu{0};
+  GLuint m_fbo{0};
 };
 
 bool KeyByName(const std::string& name, KODI::QTUI::NavKey& key, int& id)
@@ -355,6 +405,39 @@ bool KeyByName(const std::string& name, KODI::QTUI::NavKey& key, int& id)
     }
   }
   return false;
+}
+
+// The GPU memory this process holds, as the DRM driver reports it per open device.
+void PrintGpuMemory(const std::string& label)
+{
+  const QDir fds(QStringLiteral("/proc/self/fd"));
+  std::vector<QByteArray> clients;
+  for (const QString& fd : fds.entryList(QDir::Files | QDir::System))
+  {
+    if (!QFile::symLinkTarget(fds.filePath(fd)).startsWith(QStringLiteral("/dev/dri/")))
+      continue;
+    QFile info(QStringLiteral("/proc/self/fdinfo/") + fd);
+    if (!info.open(QIODevice::ReadOnly))
+      continue;
+    std::string memory;
+    bool seen = false;
+    for (const QByteArray& line : info.readAll().split('\n'))
+    {
+      // Descriptors of one client report the same memory.
+      if (line.startsWith("drm-client-id"))
+      {
+        seen = std::find(clients.begin(), clients.end(), line) != clients.end();
+        clients.push_back(line);
+      }
+      else if (line.startsWith("drm-memory-") || line.startsWith("drm-total-") ||
+          line.startsWith("drm-resident-"))
+        memory += " " + line.simplified().toStdString();
+    }
+    if (!memory.empty() && !seen)
+      std::printf("memory %s: fd %s%s\n", label.c_str(), fd.toStdString().c_str(),
+                  memory.c_str());
+  }
+  std::fflush(stdout);
 }
 
 std::string Dir(const std::string& path)
@@ -474,6 +557,8 @@ bool RunScript(const SOptions& o,
       clock.BeginMeasure(arg + (rest.empty() ? "" : " " + rest));
     else if (command == "end")
       clock.EndMeasure();
+    else if (command == "memory")
+      PrintGpuMemory(arg + (rest.empty() ? "" : " " + rest));
     else if (command == "print")
       std::printf("%s%s%s\n", arg.c_str(), rest.empty() ? "" : " ", rest.c_str());
     else

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <climits>
 #include <cstring>
 
@@ -619,6 +620,7 @@ bool CFixtureBackend::LoadImage(const std::string& url, int maxWidth, int maxHei
       path = m_media + "/" + path;
   }
 
+  const auto start = std::chrono::steady_clock::now();
   QImageReader reader(QString::fromStdString(path));
   reader.setAutoTransform(true);
   const QSize size = reader.size();
@@ -638,6 +640,12 @@ bool CFixtureBackend::LoadImage(const std::string& url, int maxWidth, int maxHei
   for (int y = 0; y < image.height; ++y)
     std::memcpy(image.bgra.data() + static_cast<size_t>(y) * image.width * 4,
                 decoded.constScanLine(y), static_cast<size_t>(image.width) * 4);
+  char line[64];
+  std::snprintf(line, sizeof(line), "decode %.1f ms %dx%d to %dx%d ",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                    .count(),
+                size.width(), size.height(), image.width, image.height);
+  Log(line + url);
   return true;
 }
 
