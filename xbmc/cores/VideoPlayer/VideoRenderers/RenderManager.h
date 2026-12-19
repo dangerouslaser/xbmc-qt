@@ -259,6 +259,9 @@ protected:
 #ifdef HAVE_DVBRIDGE
   // The window's presenter thread chooses and presents the frames (m_presentlock).
   bool m_presenterEngaged{false};
+  // A frame was queued since the last flush: until then the presenter is not offered (an
+  // ended video's last flush would engage it until the video closes).
+  bool m_presenterOffer{true};
   void ReleasePresenter();
 #endif
   // FrameMove()'s part: the frame to show next and the release of those shown before.

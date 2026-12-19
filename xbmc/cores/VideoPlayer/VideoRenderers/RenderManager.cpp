@@ -568,6 +568,9 @@ bool CRenderManager::Flush(bool wait, bool saveBuffers)
 
     if (m_pRenderer)
     {
+#ifdef HAVE_DVBRIDGE
+      m_presenterOffer = false;
+#endif
       m_overlays.Flush();
       m_debugRenderer.Flush();
 
@@ -759,9 +762,11 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
   bool presented = false;
   bool presenter = false;
 #ifdef HAVE_DVBRIDGE
+  bool offer = false;
   {
     std::unique_lock lock(m_presentlock);
     presenter = m_presenterEngaged;
+    offer = m_presenterOffer;
   }
 #endif
   if (!gui || m_pRenderer->IsGuiLayer())
@@ -788,7 +793,7 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
         PresentSingle(clear, flags, alpha);
     }
 #ifdef HAVE_DVBRIDGE
-    if (window && !presenter)
+    if (window && !presenter && offer)
       window->OfferDVPresenterSource(this);
 #endif
 
@@ -1085,6 +1090,7 @@ bool CRenderManager::AddVideoPicture(const VideoPicture& picture, volatile std::
   m.presentmethod = presentmethod;
   m.pts = picture.pts;
 #ifdef HAVE_DVBRIDGE
+  m_presenterOffer = true;
   if (CDVPrivateDrain::Enabled())
   {
     if (m_nativeDVRate && picture.videoBuffer && picture.pts != DVD_NOPTS_VALUE)
