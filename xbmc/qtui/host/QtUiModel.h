@@ -61,7 +61,7 @@ public:
   Q_INVOKABLE QVariantMap get(int row) const;
   //! \return the first row with that path, or -1
   Q_INVOKABLE int indexOf(const QString& path) const;
-  //! The row's key; empty for a row out of range.
+  //! The row's key role; empty for a row out of range.
   Q_INVOKABLE QString keyAt(int row) const;
   //! The row's item with every field (a MediaItem), kept up to date while it is referenced.
   Q_INVOKABLE QObject* itemAt(int row);

@@ -413,7 +413,7 @@ int CItemListModel::indexOf(const QString& path) const
 
 QString CItemListModel::keyAt(int row) const
 {
-  return row >= 0 && row < count() ? QString::fromStdString(m_keys[row]) : QString();
+  return row >= 0 && row < count() ? QString::fromStdString(m_rows[row].key) : QString();
 }
 
 CDirectoryModel::CDirectoryModel(QObject* parent) : CItemListModel(parent)
