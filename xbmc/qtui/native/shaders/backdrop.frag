@@ -68,7 +68,7 @@ void main()
   // Darker behind the hero's text, under the clock and towards the bottom,
   // so that text stays readable over bright fanart.
   float text = (1.0 - smoothstep(0.38, 0.72, uv.x)) * (1.0 - smoothstep(0.5, 0.64, uv.y));
-  float clock = (1.0 - smoothstep(0.06, 0.24, uv.y)) * smoothstep(0.62, 0.86, uv.x);
+  float clock = (1.0 - smoothstep(0.1, 0.3, uv.y)) * smoothstep(0.62, 0.86, uv.x);
   float bottom = smoothstep(0.6, 1.0, uv.y);
   colour.rgb *= 1.0 - clamp(0.55 * text + 0.7 * clock + 0.35 * bottom, 0.0, 0.85);
 
