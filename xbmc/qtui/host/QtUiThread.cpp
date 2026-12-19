@@ -124,7 +124,7 @@ void CQtUiThread::Call(const std::function<void()>& work)
   m_inCall = false;
 }
 
-void CQtUiThread::Serve(const std::function<void()>& work)
+void CQtUiThread::Serve(const std::function<void()>& work, const char* name)
 {
   if (OnDriver())
   {
@@ -133,10 +133,19 @@ void CQtUiThread::Serve(const std::function<void()>& work)
   }
   std::unique_lock lock(m_mutex);
   if (!m_inCall)
+  {
     ++m_unscheduled;
+    ++m_unscheduledByName[name ? name : "?"];
+  }
   m_served = &work;
   Notify();
   Wait(lock, [this] { return m_served == nullptr; });
+}
+
+std::map<std::string, uint64_t> CQtUiThread::UnscheduledByName() const
+{
+  std::lock_guard lock(m_mutex);
+  return m_unscheduledByName;
 }
 
 void CQtUiThread::SetIdle(std::function<void()> idle, std::function<void()> wake)

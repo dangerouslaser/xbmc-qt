@@ -12,7 +12,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace KODI::QTUI
@@ -43,9 +45,9 @@ public:
 
   /*!
    * \brief Run \p work on the driver; from another thread, wait for it. Outside the driver's
-   * Call() this waits for its next one; such calls are counted (Unscheduled()).
+   * Call() this waits for its next one; such calls are counted (Unscheduled()), by \p name.
    */
-  void Serve(const std::function<void()>& work);
+  void Serve(const std::function<void()>& work, const char* name = nullptr);
 
   /*!
    * \brief Qt thread: what it does while no call is pending, run again after each call and
@@ -59,6 +61,7 @@ public:
   bool CallPending() const { return m_pending.load(std::memory_order_acquire); }
 
   uint64_t Unscheduled() const { return m_unscheduled.load(); }
+  std::map<std::string, uint64_t> UnscheduledByName() const;
 
 private:
   void Run();
@@ -79,6 +82,7 @@ private:
   std::function<void()> m_idle;
   std::function<void()> m_wake;
   std::atomic<uint64_t> m_unscheduled{0};
+  std::map<std::string, uint64_t> m_unscheduledByName;
   std::thread m_thread;
 };
 

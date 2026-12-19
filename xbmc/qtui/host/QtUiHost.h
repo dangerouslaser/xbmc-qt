@@ -11,6 +11,7 @@
 #include "QtUiBuffer.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -114,6 +115,7 @@ struct PresentInfo
   //! The scene asked the application for something while the driver was not in a host
   //! method; each such call waited for the next one.
   uint64_t unscheduled{0};
+  std::map<std::string, uint64_t> unscheduledByName; //!< by IBackend method
 };
 
 /*!

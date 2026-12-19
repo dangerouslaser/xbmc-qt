@@ -1201,6 +1201,8 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   info.shown = m_impl->shown;
   info.dropped = m_impl->dropped;
   info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
+  if (m_thread)
+    info.unscheduledByName = m_thread->UnscheduledByName();
   return info;
 }
 
