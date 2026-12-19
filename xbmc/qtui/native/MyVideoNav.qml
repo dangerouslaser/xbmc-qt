@@ -1190,7 +1190,8 @@ FocusScope {
                 property real flipY: 0
                 readonly property bool flipping: flipAt === nav.flipGeneration
 
-                item: media.itemAt(index)
+                // a re-sort can give this row another item at the same index
+                item: { key; return media.itemAt(index) }
                 nextUp: index === nav.episodeState.next
                 seasonShown: nav.episodeState.seasons > 1
                 showShown: nav.episodeState.shows > 1
