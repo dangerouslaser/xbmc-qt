@@ -29,6 +29,16 @@ int CNativeBackend::OpenList(int, const ListSpec& spec)
   return m_next++;
 }
 
+int CNativeBackend::OpenWindowItems(int, int controlId)
+{
+  const std::string path = "window://" + std::to_string(controlId);
+  if (!lists.contains(path))
+    return -1;
+  ++opened;
+  m_handles[m_next] = path;
+  return m_next++;
+}
+
 void CNativeBackend::CloseList(int handle)
 {
   closed += m_handles.erase(handle);
@@ -680,6 +690,110 @@ void Run(SProbe& probe)
   host.DestroyWindow(10000);
   backend.lists.erase(inProgress);
   backend.lists.erase(recent);
+  probe.settle();
+  host.SetDevicePixelRatio(1.0);
+}
+
+
+void RunDialogs(SProbe& probe)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  const auto check = probe.check;
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP the native dialogs (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  host.SetSkinDir(skin);
+  host.SetDevicePixelRatio(2.0);
+  // Pixels in a scene rectangle (1920x1080 units) that pass \p test.
+  auto count = [&probe](int x0, int y0, int x1, int y1, const std::function<bool(const SRgba&)>& test)
+  {
+    int n = 0;
+    for (const SRgba& p : probe.region(2 * x0, 2 * y0, 2 * (x1 - x0), 2 * (y1 - y0)))
+      n += test(p) ? 1 : 0;
+    return n;
+  };
+  auto white = [](const SRgba& p) { return p.r > 200 && p.g > 200 && p.b > 200; };
+  auto label = [](const std::string& text, bool focused = false)
+  {
+    return ControlState{.exists = true, .visible = true, .focused = focused, .type = "button",
+                        .label = text};
+  };
+
+  // CGUIDialogOK: heading 1, text 9, OK 11
+  probe.setControl(1, label("Heading of the dialog"));
+  probe.setControl(9, label("The text Kodi gave the dialog, on a line of its own."));
+  probe.setControl(11, label("OK", true));
+  check(host.IsNativeWindow("DialogConfirm") && host.OpenWindow(12002, "DialogConfirm"),
+        "the native OK dialog opens", host.GetError());
+  probe.settle();
+  const int withText = count(460, 250, 1460, 830, white);
+  probe.setControl(9, label(""));
+  probe.settle();
+  const int withoutText = count(460, 250, 1460, 830, white);
+  probe.setControl(1, label(""));
+  probe.settle();
+  const int withoutHeading = count(460, 250, 1460, 830, white);
+  check(withText > withoutText && withoutText > withoutHeading && withoutHeading > 0,
+        "the box dialog shows the heading and text Kodi gives its controls",
+        std::to_string(withText) + " " + std::to_string(withoutText) + " " +
+            std::to_string(withoutHeading) + " white pixels");
+  check(host.SendAction(NavKey::Select, 7, "select") && !backend.clicks.empty() &&
+            backend.clicks.back() == std::make_pair(12002, 11),
+        "its button's click reaches Kodi", "");
+  host.CloseWindow(12002);
+  probe.advance(400);
+  host.DestroyWindow(12002);
+  for (const int id : {1, 9, 11})
+    probe.setControl(id, {});
+
+  // CGUIDialogSelect: heading 1, list 3, cancel 7, which Kodi focuses here
+  CNativeBackend::List& rows = backend.lists["window://3"];
+  for (const char* name : {"First", "Second", "Third"})
+  {
+    ItemData item;
+    item.label = name;
+    item.path = name;
+    item.key = name;
+    rows.items.push_back(item);
+  }
+  rows.generation = 1;
+  probe.setControl(1, label("Choose"));
+  probe.setControl(7, label("Cancel", true));
+  check(host.IsNativeWindow("DialogSelect") && host.OpenWindow(12000, "DialogSelect"),
+        "the native select dialog opens", host.GetError());
+  probe.settle();
+  // the list's right edge, where a chosen row has its mark (Style.dialog elsewhere): the
+  // panel is 84 + 3 * 70 high, centred
+  auto marked = [&]
+  {
+    return count(1200, 480, 1250, 684, [](const SRgba& p)
+                 { return std::abs(p.r - 0x18) + std::abs(p.g - 0x22) + std::abs(p.b - 0x26) > 60; });
+  };
+  const int unmarked = marked();
+  rows.items[1].isSelected = true;
+  ++rows.generation;
+  probe.settle();
+  const int mark = marked();
+  check(unmarked == 0 && mark > 200, "a row Kodi has selected carries its mark",
+        std::to_string(unmarked) + " then " + std::to_string(mark) + " pixels");
+  const size_t acted = backend.actions.size();
+  check(host.SendAction(NavKey::Left, 1, "left") && host.SendAction(NavKey::Select, 7, "select") &&
+            backend.actions.size() == acted + 1 &&
+            backend.actions.back() == std::make_tuple(std::string("window://3"), 0, 7),
+        "a row chosen is selected in Kodi's list", "");
+  check(host.SendAction(NavKey::Right, 2, "right") && host.SendAction(NavKey::Select, 7, "select") &&
+            backend.clicks.back() == std::make_pair(12000, 7),
+        "and the cancel button's click reaches Kodi", "");
+  host.CloseWindow(12000);
+  probe.advance(400);
+  host.DestroyWindow(12000);
+  backend.lists.erase("window://3");
+  for (const int id : {1, 7})
+    probe.setControl(id, {});
   probe.settle();
   host.SetDevicePixelRatio(1.0);
 }

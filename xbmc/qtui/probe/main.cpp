@@ -178,6 +178,13 @@ public:
         return static_cast<int>(i / 4);
     return -1;
   }
+  //! The pixels of a rectangle, in no particular row order.
+  std::vector<Pixel> Region(int x, int y, int w, int h) const
+  {
+    std::vector<Pixel> data(static_cast<size_t>(w) * h);
+    Read(Latest(), x, y, w, h, data.data());
+    return data;
+  }
   int CoveredIn(int x, int y, int w, int h) const
   {
     std::vector<unsigned char> data(static_cast<size_t>(w) * h * 4);
@@ -422,6 +429,11 @@ public:
   uint32_t GetColor(const std::string& name) override
   {
     OnDriver();
+    // and the two of Estuary's that the native dialogs' text and marks use
+    if (name == "white")
+      return 0xffffffff;
+    if (name == "button_focus")
+      return 0xff12a0c7;
     return name == "probegreen" ? 0xff00ff00 : 0;
   }
 
@@ -528,6 +540,16 @@ public:
     return native.OpenList(windowId, spec);
   }
   void CloseList(int handle) override { OnDriver(); native.CloseList(handle); }
+  int OpenWindowItems(int windowId, int controlId) override
+  {
+    OnDriver();
+    return native.OpenWindowItems(windowId, controlId);
+  }
+  void ClickControl(int windowId, int controlId) override
+  {
+    OnDriver();
+    native.ClickControl(windowId, controlId);
+  }
   void SubscribeState(uint32_t domains) override { OnDriver(); native.state.Subscribe(domains); }
   StateValue WatchState(const StateKey& key) override
   {
@@ -2193,6 +2215,12 @@ int main(int argc, char** argv)
         const Pixel p = reader.At(x, y);
         return NATIVE_PROBE::SRgba{p.r, p.g, p.b, p.a};
       },
+      .region = [&reader](int x, int y, int w, int h) {
+        std::vector<NATIVE_PROBE::SRgba> out;
+        for (const Pixel& p : reader.Region(x, y, w, h))
+          out.push_back({p.r, p.g, p.b, p.a});
+        return out;
+      },
       .settle = [&host, &now] { return Settle(host, now); },
       .countDraws = [&host, &now](int frames) { return CountDraws(host, now, frames); },
       .advance = [&host, &now](int64_t ms) {
@@ -2204,6 +2232,9 @@ int main(int argc, char** argv)
       .setBool = [&backend](const std::string& condition, bool value) {
         backend.bools[condition] = value;
       },
+      .setControl = [&backend](int id, const ControlState& control) {
+        backend.controls[id] = control;
+      },
       .now = [&now] { return static_cast<int64_t>(now); },
       .backendCalls = [&backend] { return backend.getCalls; },
       .polls = [&backend](const std::string& name) { return backend.Polls(name); },
@@ -2213,6 +2244,7 @@ int main(int argc, char** argv)
   NATIVE_PROBE::Run(probe);
   NATIVE_PROBE::RunState(probe);
   NATIVE_PROBE::RunItems(probe);
+  NATIVE_PROBE::RunDialogs(probe);
 
   if (Snapshots())
   {

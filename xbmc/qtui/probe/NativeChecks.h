@@ -50,6 +50,7 @@ public:
   std::vector<std::pair<std::string, std::string>> settings; //!< written: id, value
   int opened{0};
   int closed{0};
+  std::vector<std::pair<int, int>> clicks; //!< window, control
   //! Media windows by window id; their rows are lists["media://<window id>"]
   std::map<int, KODI::QTUI::MediaWindowState> mediaWindows;
   std::vector<std::pair<int, int>> mediaSelects; //!< window id, row
@@ -61,6 +62,9 @@ public:
   KODI::QTUI::CStateStore state;
 
   int OpenList(int windowId, const KODI::QTUI::ListSpec& spec);
+  //! A window's items are lists["window://<control>"].
+  int OpenWindowItems(int windowId, int controlId);
+  void ClickControl(int windowId, int controlId) { clicks.emplace_back(windowId, controlId); }
   void CloseList(int handle);
   bool TakeStateChanges(KODI::QTUI::StateBatch& batch);
   //! The handle of the open list of \p path; -1 if none.
@@ -103,12 +107,15 @@ struct SProbe
   CNativeBackend& backend;
   std::function<void(bool ok, const char* what, const std::string& detail)> check;
   std::function<SRgba(int x, int y)> pixel;     //!< at a point of the scene, in output pixels
+  //! The pixels of a rectangle of output pixels, in no particular order
+  std::function<std::vector<SRgba>(int x, int y, int w, int h)> region;
   std::function<int()> settle;                  //!< frames until idle; \return frames drawn
   std::function<int(int frames)> countDraws;
   std::function<void(int64_t ms)> advance;      //!< frames for ms of the host's clock
   std::function<std::pair<int, int>(const std::string& url)> imageRequest;
   std::function<bool()> loadedOnMainThread;
   std::function<void(const std::string& condition, bool value)> setBool;
+  std::function<void(int id, const KODI::QTUI::ControlState& control)> setControl;
   std::function<int64_t()> now; //!< the host's clock
   std::function<int64_t()> backendCalls; //!< conditions and labels asked for so far
   //! times a condition or "$INFO[name]" label was asked for
@@ -123,5 +130,7 @@ void Run(SProbe& probe);
 void RunState(SProbe& probe);
 //! Items: the list model's diff, rows changed in place, MediaItem, item actions, MediaWindow.
 void RunItems(SProbe& probe);
+//! The native dialogs Kodi's dialog classes drive: labels in, rows' selection, choices out.
+void RunDialogs(SProbe& probe);
 
 } // namespace NATIVE_PROBE
