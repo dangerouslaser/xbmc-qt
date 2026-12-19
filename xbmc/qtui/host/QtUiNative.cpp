@@ -14,13 +14,19 @@
 #include "QtUiState.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <deque>
+#include <list>
 #include <mutex>
+#include <unordered_map>
 
 #include <QtCore/QRunnable>
 #include <QtCore/QThreadPool>
 #include <QtCore/QUrl>
+#include <QtCore/QVariantMap>
+#include <QtGui/QColor>
 #include <QtGui/QImage>
 #include <QtQml/qqml.h>
 #include <QtQuick/QQuickWindow>
@@ -38,6 +44,126 @@ IBackend* Backend()
 {
   SHostContext* context = HostContext();
   return context ? context->backend : nullptr;
+}
+
+// Image tones: a grid of cells over each decoded image, so that QML can
+// fit what it draws over an image to what is under it.
+
+constexpr int TONE_GRID = 16;
+constexpr int TONE_BINS = 64;
+constexpr size_t TONES_KEPT = 512;
+
+struct SToneCell
+{
+  // Mean linear colour, weighted by alpha, and the alpha's sum.
+  float r{0}, g{0}, b{0}, weight{0};
+  // The relative luminance 95% of the cell's opaque pixels are at or under.
+  float peak{0};
+};
+
+using Tone = std::array<SToneCell, TONE_GRID * TONE_GRID>;
+
+std::mutex g_toneLock;
+std::list<std::pair<std::string, Tone>> g_tones; // most recent first
+std::unordered_map<std::string, std::list<std::pair<std::string, Tone>>::iterator> g_toneIndex;
+
+float Linear(float v)
+{
+  return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+float Encoded(float v)
+{
+  v = std::clamp(v, 0.0f, 1.0f);
+  return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+}
+
+Tone MeasureTone(const Image& image)
+{
+  static const std::array<float, 256> linear = []
+  {
+    std::array<float, 256> table;
+    for (int i = 0; i < 256; ++i)
+      table[i] = Linear(i / 255.0f);
+    return table;
+  }();
+  // The bin of a linear luminance: binned as encoded, where steps are even to
+  // the eye.
+  constexpr int LUMINANCE_STEPS = 4096;
+  static const std::array<uint8_t, LUMINANCE_STEPS> binOf = []
+  {
+    std::array<uint8_t, LUMINANCE_STEPS> table;
+    for (int i = 0; i < LUMINANCE_STEPS; ++i)
+      table[i] = static_cast<uint8_t>(std::min(
+          TONE_BINS - 1, static_cast<int>(Encoded((i + 0.5f) / LUMINANCE_STEPS) * TONE_BINS)));
+    return table;
+  }();
+
+  // About 128 samples along the short side, 8 or more across a cell: decoding
+  // workers share the CPU, and on an APU its power and memory, with the GPU.
+  const int step = std::max(1, std::min(image.width, image.height) / 128);
+  Tone tone;
+  std::vector<uint32_t> bins(tone.size() * TONE_BINS, 0);
+  std::vector<uint32_t> opaque(tone.size(), 0);
+  for (int y = 0; y < image.height; y += step)
+  {
+    const int row = y * TONE_GRID / image.height;
+    const uint8_t* line = image.bgra.data() + static_cast<size_t>(y) * image.width * 4;
+    for (int x = 0; x < image.width; x += step)
+    {
+      const uint8_t* px = line + x * 4;
+      const int index = row * TONE_GRID + x * TONE_GRID / image.width;
+      SToneCell& cell = tone[index];
+      const float a = px[3] / 255.0f;
+      const float r = linear[px[2]], g = linear[px[1]], b = linear[px[0]];
+      cell.r += r * a;
+      cell.g += g * a;
+      cell.b += b * a;
+      cell.weight += a;
+      if (px[3] < 128)
+        continue;
+      const float l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+      const int bin = binOf[std::min(LUMINANCE_STEPS - 1, static_cast<int>(l * LUMINANCE_STEPS))];
+      ++bins[index * TONE_BINS + bin];
+      ++opaque[index];
+    }
+  }
+  for (size_t i = 0; i < tone.size(); ++i)
+  {
+    SToneCell& cell = tone[i];
+    if (cell.weight > 0)
+    {
+      cell.r /= cell.weight;
+      cell.g /= cell.weight;
+      cell.b /= cell.weight;
+    }
+    uint32_t seen = 0;
+    for (int bin = 0; bin < TONE_BINS; ++bin)
+    {
+      seen += bins[i * TONE_BINS + bin];
+      if (seen * 20 >= opaque[i] * 19)
+      {
+        cell.peak = Linear(static_cast<float>(bin + 1) / TONE_BINS);
+        break;
+      }
+    }
+  }
+  return tone;
+}
+
+void RecordTone(const std::string& url, const Image& image)
+{
+  Tone tone = MeasureTone(image);
+  std::lock_guard lock(g_toneLock);
+  if (auto it = g_toneIndex.find(url); it != g_toneIndex.end())
+    g_tones.erase(it->second);
+  g_tones.emplace_front(url, tone);
+  g_toneIndex[url] = g_tones.begin();
+  if (g_tones.size() > TONES_KEPT)
+  {
+    g_toneIndex.erase(g_tones.back().first);
+    g_tones.pop_back();
+  }
 }
 
 class CImageJob : public QObject, public QRunnable
@@ -60,6 +186,7 @@ public:
         image.width > 0 && image.height > 0 &&
         image.bgra.size() >= static_cast<size_t>(image.width) * image.height * 4)
     {
+      RecordTone(m_url, image);
       const QImage straight(image.bgra.data(), image.width, image.height, image.width * 4,
                             QImage::Format_ARGB32);
       result = straight.convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -289,6 +416,52 @@ QString CKodiNative::image(const QString& url)
   if (url.isEmpty())
     return {};
   return QStringLiteral("image://kodi/") + QString::fromLatin1(QUrl::toPercentEncoding(url));
+}
+
+QVariant CKodiNative::imageTone(const QString& url, const QRectF& region) const
+{
+  std::lock_guard lock(g_toneLock);
+  const auto it = g_toneIndex.find(url.toStdString());
+  if (it == g_toneIndex.end())
+    return {};
+  const Tone& tone = it->second->second;
+
+  // Every cell the region touches.
+  const auto span = [](double from, double size)
+  {
+    const int first = std::clamp(static_cast<int>(std::floor(from * TONE_GRID)), 0, TONE_GRID - 1);
+    const int last = std::clamp(static_cast<int>(std::ceil((from + size) * TONE_GRID)) - 1, first,
+                                TONE_GRID - 1);
+    return std::pair(first, last);
+  };
+  const auto [left, right] = span(region.x(), region.width());
+  const auto [top, bottom] = span(region.y(), region.height());
+  double r = 0, g = 0, b = 0, weight = 0, peak = 0;
+  for (int row = top; row <= bottom; ++row)
+  {
+    for (int column = left; column <= right; ++column)
+    {
+      const SToneCell& cell = tone[row * TONE_GRID + column];
+      r += cell.r * cell.weight;
+      g += cell.g * cell.weight;
+      b += cell.b * cell.weight;
+      weight += cell.weight;
+      peak = std::max(peak, static_cast<double>(cell.peak));
+    }
+  }
+  if (weight > 0)
+  {
+    r /= weight;
+    g /= weight;
+    b /= weight;
+  }
+  QVariantMap result;
+  result[QStringLiteral("color")] =
+      QColor::fromRgbF(Encoded(static_cast<float>(r)), Encoded(static_cast<float>(g)),
+                       Encoded(static_cast<float>(b)));
+  result[QStringLiteral("luminance")] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  result[QStringLiteral("peak")] = peak;
+  return result;
 }
 
 #define QTUI_STATE_OBJECT(name, Getter) \

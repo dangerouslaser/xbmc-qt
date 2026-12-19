@@ -247,6 +247,12 @@ Singleton `Kodi`, in addition to `color()`:
   `special://`, skin media). Decoding is on worker threads, at
   `sourceSize`. Decoded images are handed to Qt a frame's upload budget at
   a time, oldest first, each as a texture of its own (no atlas).
+* `imageTone(url, region)`: what the image looks like in `region` (a rect in
+  its coordinates, 0..1), measured on a 16 by 16 grid when it was decoded,
+  for fitting what is drawn over it: `color` (the mean), `luminance` (mean
+  relative luminance), `peak` (the relative luminance 95% of each touched
+  cell is at or under, the highest of those). `null` until the image has
+  been decoded, so bind it to `Image.status`.
 
 `DirectoryModel` is a list model over what `<content>` gives guilib
 containers: `path`, `limit`, `sortBy`, `sortOrder`, `target`, `browse`,

@@ -11,7 +11,9 @@
 #include "QtUiTypes.h"
 
 #include <QtCore/QObject>
+#include <QtCore/QRectF>
 #include <QtCore/QString>
+#include <QtCore/QVariant>
 #include <QtQuick/QQuickImageProvider>
 
 class QThreadPool;
@@ -112,6 +114,10 @@ public:
   Q_INVOKABLE bool evaluate(const QString& condition);
   //! The source for Image of an image as LoadImage() takes it; empty for an empty url.
   Q_INVOKABLE QString image(const QString& url);
+  //! The tone of a region of an image (url as image() takes it, region in the image's
+  //! coordinates 0..1), measured when it was decoded: { color, luminance, peak }; null
+  //! before that.
+  Q_INVOKABLE QVariant imageTone(const QString& url, const QRectF& region) const;
 
   QObject* windows() const;
   QObject* skin() const;
