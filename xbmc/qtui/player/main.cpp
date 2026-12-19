@@ -262,6 +262,7 @@ QImage ReadBack(CScene& scene, int width, int height, uint32_t background)
 }
 
 constexpr double FRAME_MS = 1000.0 / 60.0;
+constexpr double CPU_BUDGET_MS = 8.0;
 // The longest the player waits for a scene to settle.
 constexpr double MAX_MS = 30000.0;
 
@@ -311,6 +312,10 @@ private:
     const bool drew = m_host.Frame(static_cast<int64_t>(m_now));
     const auto t1 = std::chrono::steady_clock::now();
     m_lastCpu = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    // Kodi's budget for the Qt side of a frame, drawn or not.
+    if (m_measuring && m_lastCpu > CPU_BUDGET_MS)
+      std::fprintf(stderr, "measure %s: frame %d: CPU %.2f ms, over %.0f ms%s\n", m_label.c_str(),
+                   m_frames, m_lastCpu, CPU_BUDGET_MS, drew ? "" : " (not drawn)");
     if (!drew || !m_measuring)
       return drew;
     WaitForGpu();

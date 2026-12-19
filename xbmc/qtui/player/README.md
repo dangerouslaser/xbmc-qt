@@ -69,8 +69,9 @@ time with GPU covers the frame's CPU and GPU work, one after the other.
 Frames do not overlap then, as they can in Kodi, where the next frame's CPU
 work may run while the GPU draws. A frame drawn while waiting for an image
 counts as a frame of its own (it uploads the image), and each drawn frame
-over 16.7 ms is printed to stderr as it happens. `measure` first waits for
-the GPU to finish what it was given before.
+over 16.7 ms is printed to stderr as it happens, as is each frame, drawn
+or not, whose CPU work took over 8 ms. `measure` first waits for the GPU
+to finish what it was given before.
 
 With `--log`, every image decoded is logged too: time, size of the file and
 size decoded.
