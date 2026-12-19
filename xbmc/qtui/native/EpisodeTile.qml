@@ -34,7 +34,7 @@ Item {
             id: artwork
             width: tile.width
             height: tile.row ? tile.row.tileSize.height : 216
-            source: tile.art.thumb || tile.art.landscape || tile.art.fanart || ""
+            source: tile.row && !tile.row.live ? "" : tile.art.thumb || tile.art.landscape || tile.art.fanart || ""
             fallbackIcon: Style.typeIcon("episode")
             lit: tile.lit ? 1 : 0
             progress: tile.resumePercent > 0 ? tile.resumePercent / 100 : -1

@@ -13,6 +13,9 @@ FocusScope {
     property bool busy
     // Open and close transition, 0..1.
     property real reveal: 0
+    // Hidden, not destroyed, when the window closes; while hidden its lists
+    // rest and its images are released.
+    property bool keepAlive: true
 
     // The section shown; follows the menu once it rests.
     property string sectionId
@@ -128,7 +131,7 @@ FocusScope {
     Backdrop {
         id: backdrop
         anchors.fill: parent
-        fanart: home.section ? home.section.fanart : ""
+        fanart: home.visible && home.section ? home.section.fanart : ""
         opacity: 0.35 + 0.65 * home.reveal
         // The hero's text, from the left edge; the clock with its date at
         // its widest; the focused row's header.
@@ -144,7 +147,7 @@ FocusScope {
         width: Math.min(940, home.width - x - 540)
         height: Style.rowsTop - 52
         opacity: home.reveal
-        item: home.section ? home.section.heroItem : null
+        item: home.visible && home.section ? home.section.heroItem : null
         direction: home.heroDirection
         repeating: home.section !== null && home.section.repeating
     }
@@ -236,6 +239,7 @@ FocusScope {
                     sectionId: modelData.id
                     current: home.sectionId === sectionId
                     preparing: home.preparing === sectionId
+                    live: home.visible
                 }
             }
         }

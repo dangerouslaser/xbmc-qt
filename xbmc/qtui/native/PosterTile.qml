@@ -22,7 +22,7 @@ Item {
     property bool lit: ListView.isCurrentItem && row !== null && row.lit
     readonly property string image: art.poster || art.thumb || ""
     // Whether its image may be loaded: without, the card shows its fill.
-    property bool admitted: true
+    property bool admitted: row ? row.live : true
     // The image it was admitted for, if admitted by ImageAdmission: a row
     // that takes the tile over waits for its own.
     property var admittedFor

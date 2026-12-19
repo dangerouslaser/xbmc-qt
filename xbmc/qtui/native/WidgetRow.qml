@@ -9,6 +9,8 @@ FocusScope {
     // An entry of HomeData's rows
     property var spec
     property DirectoryModel items
+    // Its tiles load their images.
+    property bool live: true
     // Entrance, 0..1, played when the section is shown.
     property real enter: 1
     readonly property alias list: list

@@ -30,7 +30,7 @@ Item {
             id: artwork
             width: tile.width
             height: width
-            source: tile.art.thumb || tile.art.icon || tile.art.poster || ""
+            source: tile.row && !tile.row.live ? "" : tile.art.thumb || tile.art.icon || tile.art.poster || ""
             fallbackIcon: Style.typeIcon("", tile.art)
             lit: tile.lit ? 1 : 0
             scale: tile.lit ? 1.06 : 1
