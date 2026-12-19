@@ -1638,6 +1638,32 @@ Item {
     }
     Timer { running: root.ask; interval: 50; onTriggered: root.held.loadDetails() }
     Timer { running: root.leave; interval: 50; onTriggered: root.gone = true }
+
+    // A condition made and a label asked for between calls, and what each said then.
+    property bool make: false
+    property bool made: false
+    property bool label: false
+    property bool asking: false
+    property var madeValue
+    property string askedPlot: "unset"
+    readonly property string plot: root.asking && dir.infoRevision >= 0 ? dir.infoLater(0, "ListItem.Plot") : ""
+    Instantiator {
+        id: made
+        active: root.made
+        model: 1
+        delegate: InfoBool { expression: "Probe.Later"; provisional: true }
+    }
+    Timer {
+        running: root.make; interval: 50
+        onTriggered: { root.made = true; root.madeValue = made.object ? made.object.value : null }
+    }
+    Timer {
+        running: root.label; interval: 50
+        onTriggered: { root.asking = true; root.askedPlot = root.plot }
+    }
+    property bool report: false
+    onReportChanged: Kodi.execute("report " + root.madeValue + " " + (made.object ? made.object.value : null)
+                                  + " [" + root.askedPlot + "] [" + root.plot + "]")
 }
 )";
 
@@ -2005,6 +2031,24 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "waiting for it",
         std::to_string(askedEarly) + " requested before it, " + std::to_string(asked) +
             " after; " + std::to_string(askWaits) + " calls waited");
+  backend.bools["Probe.Later"] = false;
+  laterList.labels["0:ListItem.Plot"] = "A plot";
+  const auto [registeredEarly, registered, makeWaits] =
+      between("make", [&] { return static_cast<int>(backend.boolWindows.count("Probe.Later")); });
+  const auto [labelEarly, labelAt, labelWaits] = between("label", [] { return 0; });
+  host.SetRootProperty("report", true);
+  const std::string report =
+      backend.native.builtins.empty() ? std::string() : backend.native.builtins.back().second;
+  Check(registeredEarly == 0 && registered == 1 && makeWaits == 0 &&
+            report.starts_with("report true false "),
+        "a condition made between calls has its provisional value at once and Kodi's after the "
+        "driver's next call, the Qt thread not waiting for it",
+        std::to_string(makeWaits) + " calls waited; " + report);
+  Check(labelWaits == 0 && report.ends_with(" [] [A plot]"),
+        "a label asked for later between calls is empty at once and Kodi's after the driver's "
+        "next call, the Qt thread not waiting for it",
+        std::to_string(labelWaits) + " calls waited; " + report);
+
   const auto [closedEarly, closed, closeWaits] =
       between("leave", [&] { return backend.native.closed; });
   Check(closedEarly == 0 && closed == 1 && closeWaits == 0,
