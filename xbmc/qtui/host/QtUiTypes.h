@@ -27,8 +27,8 @@ namespace KODI::QTUI
 
 //! Registers the QML module Kodi.
 void RegisterQmlTypes();
-//! Forget what the singleton Kodi cached for the previous skin.
-void ResetQmlSingleton();
+//! Forget what the singleton Kodi cached for the previous skin; take the strings from \p backend.
+void ResetQmlSingleton(IBackend* backend);
 
 /*!
  * \brief Base of the types that follow application state.
@@ -421,14 +421,12 @@ public:
   //! Family of a font file of the skin's fonts directory.
   Q_INVOKABLE QString fontFamily(const QString& fileName);
 
-  void Reset()
-  {
-    m_colors.clear();
-    m_strings.clear();
-  }
+  void Reset(IBackend* backend);
 
 protected:
   QHash<int, QString> m_strings;
+  //! m_strings has every string: one it lacks is empty.
+  bool m_allStrings{false};
 
 private:
   QHash<QString, QColor> m_colors;

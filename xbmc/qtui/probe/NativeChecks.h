@@ -77,6 +77,7 @@ public:
   int RequestItemDetails(const std::string& mediaType, int dbId);
   bool ExecuteBuiltin(int windowId, const std::string& builtin);
   std::string Localize(int id);
+  std::vector<std::pair<int, std::string>> GetStrings();
   std::string ExpandCondition(const std::string& condition);
   bool SetSetting(const std::string& id, const std::string& value);
   int OpenMediaWindow(int windowId);

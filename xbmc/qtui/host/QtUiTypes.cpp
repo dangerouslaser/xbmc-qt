@@ -67,10 +67,24 @@ void KODI::QTUI::RegisterQmlTypes()
   qmlRegisterSingletonInstance(uri, 1, 0, "Kodi", g_singleton);
 }
 
-void KODI::QTUI::ResetQmlSingleton()
+void KODI::QTUI::ResetQmlSingleton(IBackend* backend)
 {
   if (g_singleton)
-    g_singleton->Reset();
+    g_singleton->Reset(backend);
+}
+
+void CKodiSingleton::Reset(IBackend* backend)
+{
+  m_colors.clear();
+  m_strings.clear();
+  m_allStrings = false;
+  if (!backend)
+    return;
+  // All at once, here at a rendezvous: asked one by one, a string first used between two would
+  // wait for the next.
+  for (const auto& [id, text] : backend->GetStrings())
+    m_strings.insert(id, QString::fromStdString(text));
+  m_allStrings = !m_strings.isEmpty();
 }
 
 CBackendObject::~CBackendObject()

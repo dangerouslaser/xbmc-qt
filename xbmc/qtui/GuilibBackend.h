@@ -98,6 +98,7 @@ public:
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
   std::string Localize(int id) override;
+  std::vector<std::pair<int, std::string>> GetStrings() override;
 
   void SubscribeState(uint32_t domains) override;
   StateValue WatchState(const StateKey& key) override;

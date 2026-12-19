@@ -597,6 +597,11 @@ public:
     return native.ExecuteBuiltin(windowId, builtin);
   }
   std::string Localize(int id) override { OnDriver(); return native.Localize(id); }
+  std::vector<std::pair<int, std::string>> GetStrings() override
+  {
+    OnDriver();
+    return native.GetStrings();
+  }
   std::string ExpandCondition(const std::string& condition) override
   {
     OnDriver();

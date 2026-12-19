@@ -172,6 +172,10 @@ public:
   {
     return Serve(__func__, [&] { return m_backend.Localize(id); });
   }
+  std::vector<std::pair<int, std::string>> GetStrings() override
+  {
+    return Serve(__func__, [&] { return m_backend.GetStrings(); });
+  }
   void SubscribeState(uint32_t domains) override
   {
     Serve(__func__, [&] { m_backend.SubscribeState(domains); });

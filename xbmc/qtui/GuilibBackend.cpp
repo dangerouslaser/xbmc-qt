@@ -52,6 +52,8 @@
 #include "input/actions/ActionTranslator.h"
 #include "jobs/JobManager.h"
 #include "media/MediaType.h"
+#include "resources/LocalizeStrings.h"
+#include "resources/ResourcesComponent.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "settings/lib/Setting.h"
@@ -1235,6 +1237,23 @@ std::string CGuilibBackend::Localize(int id)
 {
   // skin strings are the skin add-on's
   return CGUIUtils::GetLocalizedString(static_cast<uint32_t>(id));
+}
+
+std::vector<std::pair<int, std::string>> CGuilibBackend::GetStrings()
+{
+  // as CGUIUtils::GetLocalizedString() answers: the skin's range from the skin's own strings
+  const auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  std::vector<std::pair<int, std::string>> all;
+  for (auto& [code, string] : strings.GetAll())
+    if (!ADDON::IsSkinStringId(code))
+      all.emplace_back(static_cast<int>(code), std::move(string));
+  const auto gui = CServiceBroker::GetGUI();
+  const auto skin = gui ? gui->GetSkinInfo() : nullptr;
+  if (skin)
+    for (auto& [code, string] : strings.GetAllAddonStrings(skin->ID()))
+      if (ADDON::IsSkinStringId(code))
+        all.emplace_back(static_cast<int>(code), std::move(string));
+  return all;
 }
 
 void CGuilibBackend::SubscribeState(uint32_t domains)

@@ -728,6 +728,9 @@ public:
   //! Set a setting of the application from its value as text, as StateValue carries it.
   virtual bool SetSetting(const std::string& id, const std::string& value) = 0;
   virtual std::string Localize(int id) = 0;
+  //! Every string Localize() answers, with its id; they change only with the language, and the
+  //! application reloads the skin for a new one.
+  virtual std::vector<std::pair<int, std::string>> GetStrings() = 0;
 
   // State model. The backend reads the application's state only where it changed, and
   // only for domains that are always followed or subscribed, and for watched keys.
@@ -795,6 +798,8 @@ public:
   std::string ExpandCondition(const std::string& condition) override { return condition; }
   bool SetSetting(const std::string& id, const std::string& value) override { return false; }
   std::string Localize(int id) override { return {}; }
+  //! None: the scene asks Localize() for each string.
+  std::vector<std::pair<int, std::string>> GetStrings() override { return {}; }
   void SubscribeState(uint32_t domains) override {}
   StateValue WatchState(const StateKey& key) override
   {

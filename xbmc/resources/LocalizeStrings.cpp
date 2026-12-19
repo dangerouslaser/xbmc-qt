@@ -191,6 +191,16 @@ const std::string& CLocalizeStrings::Get(uint32_t dwCode) const
   return i == m_strings.end() ? StringUtils::Empty : i->second.strTranslated;
 }
 
+std::vector<std::pair<uint32_t, std::string>> CLocalizeStrings::GetAll() const
+{
+  std::shared_lock<CSharedSection> lock(m_stringsMutex);
+  std::vector<std::pair<uint32_t, std::string>> all;
+  all.reserve(m_strings.size());
+  for (const auto& [code, string] : m_strings)
+    all.emplace_back(code, string.strTranslated);
+  return all;
+}
+
 void CLocalizeStrings::Clear()
 {
   std::unique_lock<CSharedSection> lock(m_stringsMutex);
@@ -220,6 +230,20 @@ const std::string& CLocalizeStrings::GetAddonString(const std::string& addonId, 
 
   const auto j = i->second.find(code);
   return j == i->second.end() ? StringUtils::Empty : j->second.strTranslated;
+}
+
+std::vector<std::pair<uint32_t, std::string>> CLocalizeStrings::GetAllAddonStrings(
+    const std::string& addonId) const
+{
+  std::shared_lock<CSharedSection> lock(m_addonStringsMutex);
+  std::vector<std::pair<uint32_t, std::string>> all;
+  const auto i = m_addonStrings.find(addonId);
+  if (i == m_addonStrings.end())
+    return all;
+  all.reserve(i->second.size());
+  for (const auto& [code, string] : i->second)
+    all.emplace_back(code, string.strTranslated);
+  return all;
 }
 
 void CLocalizeStrings::ClearAddonStrings(const std::string& addonId)

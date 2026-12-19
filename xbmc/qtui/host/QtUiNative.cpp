@@ -527,6 +527,8 @@ QString CKodiNative::localize(int id)
   auto it = m_strings.constFind(id);
   if (it != m_strings.constEnd())
     return *it;
+  if (m_allStrings)
+    return {};
   IBackend* backend = Backend();
   if (!backend)
     return {};

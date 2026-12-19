@@ -191,6 +191,11 @@ std::string CNativeBackend::Localize(int id)
   return id == 42 ? "forty-two" : std::string();
 }
 
+std::vector<std::pair<int, std::string>> CNativeBackend::GetStrings()
+{
+  return {{42, "forty-two"}};
+}
+
 std::string CNativeBackend::ExpandCondition(const std::string& condition)
 {
   std::string expanded = condition;
@@ -312,7 +317,7 @@ FocusScope {
     }
     Indicator { slot: 5; ok: list.count === 2 && list.currentIndex === 1 && root.resets === 0 }
     Indicator { slot: 6; ok: root.toggles === 1 }
-    Indicator { slot: 7; ok: Kodi.localize(42) === "forty-two" && root.executed }
+    Indicator { slot: 7; ok: Kodi.localize(42) === "forty-two" && Kodi.localize(43) === "" && root.executed }
     Indicator { slot: 8; ok: image.status === Image.Ready }
 
     Image {
@@ -493,8 +498,11 @@ void Run(SProbe& probe)
   host.SendAction(NavKey::Home, 159, "firstpage");
   probe.settle();
   check(backend.builtins.size() == 1 && backend.builtins[0].first == 500 &&
-            backend.builtins[0].second == "ActivateWindow(Videos)" && Green(indicator(7)),
-        "Kodi.execute() and Kodi.localize() go to the backend for the input window", "");
+            backend.builtins[0].second == "ActivateWindow(Videos)" && Green(indicator(7)) &&
+            backend.localized.empty(),
+        "Kodi.execute() goes to the backend for the input window, Kodi.localize() answers from "
+        "the strings taken with the skin",
+        std::to_string(backend.localized.size()) + " strings asked one by one");
 
   check(probe.countDraws(100) == 0 && !host.IsAnimating(), "an idle native window draws nothing",
         "");

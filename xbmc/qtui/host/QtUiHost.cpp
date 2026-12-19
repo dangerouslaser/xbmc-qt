@@ -633,7 +633,7 @@ void CQtUiHost::SetSkinDir(const std::string& dir)
   d.windowKinds.clear();
   qDeleteAll(d.components);
   d.components.clear();
-  ResetQmlSingleton();
+  ResetQmlSingleton(d.shared.skinDir.isEmpty() ? nullptr : d.shared.backend);
   if (!d.engine)
     return;
 
