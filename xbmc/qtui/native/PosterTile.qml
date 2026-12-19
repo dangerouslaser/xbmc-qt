@@ -4,9 +4,8 @@ import Kodi
 // A poster, with its resume point along the bottom; its kind and title on a
 // plain card when it has none. A show or season carries how many of its
 // episodes are left, or a check once all are watched, and how far through
-// it is along the bottom; a film its check once watched. A set shows the
-// edges of two more posters behind its own, and carries its films as a show
-// its episodes.
+// it is along the bottom; a film its check once watched. A set carries how
+// many films it holds, watched or not, and how far through them it is.
 Item {
     id: tile
 
@@ -71,21 +70,6 @@ Item {
             fallbackIcon: tile.admits() && !tile.tiled ? Style.typeIcon(tile.mediaType, tile.art) : ""
             fallbackTitle: tile.admits() && !tile.tiled ? Style.plainLabel(tile.label) : ""
 
-            Repeater {
-                model: tile.mediaType === "set" ? 2 : 0
-                Rectangle {
-                    required property int index
-                    // the furthest first
-                    readonly property real step: 9 * (2 - index)
-                    x: step
-                    y: -step
-                    z: -1
-                    width: parent.width
-                    height: parent.height
-                    color: index === 0 ? "#5e6a6e" : "#9aa6aa"
-                }
-            }
-
             Loader {
                 // inside the focus frame
                 anchors.fill: parent
@@ -144,7 +128,8 @@ Item {
             // its accent
             Rectangle {
                 anchors.right: parent.right
-                width: tile.watched ? 38 : Math.max(38, episodesLeft.implicitWidth + 18)
+                readonly property bool check: tile.watched && tile.mediaType !== "set"
+                width: check ? 38 : Math.max(38, episodesLeft.implicitWidth + 18)
                 height: 38
                 visible: tile.watched || tile.hasEpisodes
                 color: tile.watched ? "#c0101418" : Style.accent
@@ -153,15 +138,16 @@ Item {
                     anchors.centerIn: parent
                     width: 26
                     height: 26
-                    visible: tile.watched
+                    visible: parent.check
                     sourceSize: Qt.size(26, 26)
                     source: visible ? Kodi.image("OverlayWatched.png") : ""
                 }
                 Text {
                     id: episodesLeft
                     anchors.centerIn: parent
-                    visible: !tile.watched
-                    text: tile.totalEpisodes - tile.watchedEpisodes
+                    visible: !parent.check
+                    text: tile.mediaType === "set" ? tile.totalEpisodes
+                                                   : tile.totalEpisodes - tile.watchedEpisodes
                     font.family: Style.boldFont
                     font.bold: true
                     font.pixelSize: 22
