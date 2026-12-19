@@ -426,8 +426,11 @@ void CGUIDialogVideoInfo::SetMovie(const CFileItem *item)
                           VideoDbDetailsAll);
     m_castList->Sort(SortBy::SORT_TITLE, SortOrder::DESCENDING);
     CVideoThumbLoader loader;
+    // one database connection for all of them rather than two for each
+    loader.OnLoaderStart();
     for (auto& item : *m_castList)
       loader.LoadItem(item.get());
+    loader.OnLoaderFinish();
   }
   else
   { // movie/show/season/episode
