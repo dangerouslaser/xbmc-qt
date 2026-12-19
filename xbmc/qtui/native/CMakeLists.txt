@@ -2,7 +2,7 @@
 # ${CMAKE_CURRENT_BINARY_DIR}/shaders. They are deployed with the QML files
 # of this directory, to <skin dir>/native/shaders/. The GLSL versions are
 # those of ShaderEffect's default vertex shader, which they are linked with.
-set(QTUI_NATIVE_SHADERS artwork.frag backdrop.frag frost.frag glow.frag)
+set(QTUI_NATIVE_SHADERS artwork.frag backdrop.frag frost.frag glow.frag logo.frag)
 set(QTUI_NATIVE_QSB_FILES)
 foreach(shader ${QTUI_NATIVE_SHADERS})
   set(out ${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.qsb)

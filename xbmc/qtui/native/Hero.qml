@@ -186,8 +186,22 @@ Item {
                     verticalAlignment: Image.AlignBottom
                     sourceSize: Qt.size(width, height)
                     source: page.hasLogo ? Kodi.image(page.item.art.clearlogo) : ""
-                    opacity: status === Image.Ready ? 1 : 0
+                    // Drawn by the effect below, which reads its smallest mipmap.
+                    visible: false
+                    mipmap: true
+                }
+
+                ShaderEffect {
+                    y: logo.height - height
+                    width: logo.paintedWidth
+                    height: logo.paintedHeight
+                    visible: logo.status === Image.Ready
+                    opacity: visible ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Style.quick } }
+
+                    property var source: logo
+
+                    fragmentShader: "shaders/logo.frag.qsb"
                 }
 
                 Text {
