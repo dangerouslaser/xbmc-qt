@@ -14,8 +14,10 @@
 #include "QtUiNative.h"
 #include "QtUiPlatform.h"
 #include "QtUiRenderer.h"
+#include "QtUiServedBackend.h"
 #include "QtUiState.h"
 #include "QtUiTexture.h"
+#include "QtUiThread.h"
 #include "QtUiTypes.h"
 
 #include <chrono>
@@ -23,13 +25,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <type_traits>
+#include <utility>
 
+#include <QtCore/QAbstractEventDispatcher>
 #include <QtCore/QAnimationDriver>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
 #include <QtCore/QtPlugin>
+#include <QtCore/private/qhooks_p.h>
 #include <QtGui/QFocusEvent>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
@@ -41,6 +47,7 @@
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickRenderControl>
 #include <QtQuick/QQuickWindow>
+#include <QtQuick/private/qquickpixmap_p.h>
 
 Q_IMPORT_PLUGIN(KodiQtUiPlatformPlugin)
 
@@ -118,6 +125,28 @@ enum class WindowKind
   Converted,
   Native,
 };
+
+// Buffers a threaded OpenGL ES host draws into: one shown, one published, one drawn.
+constexpr int THREADED_BUFFERS = 3;
+
+QObject* g_created{nullptr};
+
+/*!
+ * \brief Make Qt's pixmap cache, before any image is loaded, and return it. It is a
+ * function-local static, made by its first use and destroyed by the exit handlers of the
+ * process's first thread: a threaded host stops its expiry timer before Qt's thread ends.
+ */
+QObject* MakePixmapCache()
+{
+  const quintptr hook = qtHookData[QHooks::AddQObject];
+  qtHookData[QHooks::AddQObject] = reinterpret_cast<quintptr>(+[](QObject* object) {
+    if (!g_created)
+      g_created = object;
+  });
+  QQuickPixmap::purgeCache();
+  qtHookData[QHooks::AddQObject] = hook;
+  return std::exchange(g_created, nullptr);
+}
 
 //! QTUI_FRAME_SPLIT: the phases of every drawn frame, to stderr.
 bool SplitEnabled()
@@ -234,7 +263,27 @@ struct CQtUiHost::Impl
   bool renderRequested{false};
   std::string error;
 
+  bool threaded{false};
+  CQtUiThread* thread{nullptr};
+  QObject* pixmapCache{nullptr};
+
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
+  void Stop();
+  //! Threaded and not on Qt's thread: methods have to run there.
+  bool Away() const { return thread && !thread->OnThread(); }
+  template<typename F>
+  auto OnQt(F&& work)
+  {
+    using Result = std::invoke_result_t<F>;
+    if constexpr (std::is_void_v<Result>)
+      thread->Call(work);
+    else
+    {
+      Result result{};
+      thread->Call([&] { result = work(); });
+      return result;
+    }
+  }
   void Advance(int64_t nowMs);
   void Update(int64_t nowMs, SFrameTimes& t);
   bool Draw(int64_t nowMs, SFrameTimes& t);
@@ -256,32 +305,79 @@ CQtUiHost::CQtUiHost() : m_impl(std::make_unique<Impl>())
 
 CQtUiHost::~CQtUiHost()
 {
-  if (!m_impl->renderControl)
+  if (!m_thread)
+  {
+    m_impl->Stop();
+    return;
+  }
+  // Everything of Qt's goes on its thread.
+  m_thread->Call([this] {
+    m_impl->Stop();
+    m_impl.reset();
+  });
+  m_thread.reset();
+}
+
+void CQtUiHost::Impl::Stop()
+{
+  if (!renderControl)
     return;
 
-  auto bound = m_impl->renderer->Bind();
-  m_impl->windows.clear();
-  m_impl->kept.clear();
-  m_impl->root.reset();
+  auto bound = renderer->Bind();
+  windows.clear();
+  kept.clear();
+  root.reset();
   // Textures go while the scene graph that made them still exists.
-  m_impl->shared.textures = nullptr;
-  m_impl->textures.reset();
-  m_impl->renderControl->invalidate();
-  qDeleteAll(m_impl->components);
-  m_impl->components.clear();
-  m_impl->engine.reset();
-  m_impl->shared.state = nullptr;
-  m_impl->state.reset();
+  shared.textures = nullptr;
+  textures.reset();
+  renderControl->invalidate();
+  qDeleteAll(components);
+  components.clear();
+  engine.reset();
+  shared.state = nullptr;
+  state.reset();
   SetHostContext(nullptr);
-  m_impl->window.reset();
-  m_impl->renderControl.reset();
-  m_impl->renderer->Release();
+  window.reset();
+  renderControl.reset();
+  renderer->Release();
+
+  if (pixmapCache)
+  {
+    // See MakePixmapCache().
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QQuickPixmap::purgeCache();
+    for (const auto& timer : QAbstractEventDispatcher::instance()->timersForObject(pixmapCache))
+      pixmapCache->killTimer(timer.timerId);
+  }
+}
+
+void CQtUiHost::SetThreaded(bool threaded)
+{
+  m_impl->threaded = threaded;
+}
+
+IBackend* CQtUiHost::StartThread(IBackend* backend)
+{
+  m_thread = std::make_unique<CQtUiThread>();
+  m_impl->thread = m_thread.get();
+  if (backend)
+    m_served = std::make_unique<CServedBackend>(*backend, *m_thread);
+  return m_served.get();
 }
 
 bool CQtUiHost::Initialize(
     void* eglDisplay, void* eglContext, int width, int height, IBackend* backend)
 {
-  return m_impl->Start(CreateGlRenderer(eglDisplay, eglContext), width, height, backend);
+  Impl& d = *m_impl;
+  if (d.threaded && !m_thread)
+  {
+    d.buffers = std::make_shared<CBufferPool>();
+    auto renderer =
+        CreateGlBufferRenderer(eglDisplay, eglContext, THREADED_BUFFERS, d.buffers, d.vulkanInfo);
+    IBackend* served = StartThread(backend);
+    return d.OnQt([&] { return d.Start(std::move(renderer), width, height, served); });
+  }
+  return d.Start(CreateGlRenderer(eglDisplay, eglContext), width, height, backend);
 }
 
 bool CQtUiHost::InitializeVulkan(const VulkanOptions& options,
@@ -291,6 +387,11 @@ bool CQtUiHost::InitializeVulkan(const VulkanOptions& options,
 {
 #ifdef QTUI_VULKAN
   Impl& d = *m_impl;
+  if (d.threaded && !m_thread)
+  {
+    IBackend* served = StartThread(backend);
+    return d.OnQt([&] { return InitializeVulkan(options, width, height, served); });
+  }
   d.buffers = std::make_shared<CBufferPool>();
   return d.Start(CreateVulkanRenderer(options, QSize(width, height), d.buffers, d.vulkanInfo),
                  width, height, backend);
@@ -322,6 +423,8 @@ bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend
   qputenv("QT_QPA_PLATFORM", PLATFORM_NAME);
   d.app = std::make_unique<QGuiApplication>(d.argc, d.argv);
   std::setlocale(LC_ALL, locale.c_str());
+  if (d.thread)
+    d.pixmapCache = MakePixmapCache();
 
   d.driver = std::make_unique<CAnimationDriver>();
   d.driver->install();
@@ -391,6 +494,8 @@ bool CQtUiHost::Impl::Load(QQmlComponent& component)
 
 bool CQtUiHost::LoadData(const std::string& qml, const std::string& url)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return LoadData(qml, url); });
   CEglCurrent host;
   QQmlComponent component(m_impl->engine.get());
   component.setData(QByteArray::fromStdString(qml), QUrl(QString::fromStdString(url)));
@@ -399,6 +504,8 @@ bool CQtUiHost::LoadData(const std::string& qml, const std::string& url)
 
 bool CQtUiHost::LoadFile(const std::string& path)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return LoadFile(path); });
   CEglCurrent host;
   QQmlComponent component(m_impl->engine.get(),
                           QUrl::fromLocalFile(QString::fromStdString(path)));
@@ -407,6 +514,8 @@ bool CQtUiHost::LoadFile(const std::string& path)
 
 void CQtUiHost::SetSkinDir(const std::string& dir)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SetSkinDir(dir); });
   Impl& d = *m_impl;
   d.shared.skinDir = QString::fromStdString(dir);
   d.kept.clear();
@@ -453,16 +562,22 @@ QString CQtUiHost::Impl::WindowFile(const QString& name, WindowKind kind) const
 
 bool CQtUiHost::HasWindow(const std::string& name) const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return HasWindow(name); });
   return m_impl->Kind(QString::fromStdString(name)) != WindowKind::None;
 }
 
 bool CQtUiHost::IsNativeWindow(const std::string& name) const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return IsNativeWindow(name); });
   return m_impl->Kind(QString::fromStdString(name)) == WindowKind::Native;
 }
 
 void CQtUiHost::SetNativeWindowsEnabled(bool enabled)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SetNativeWindowsEnabled(enabled); });
   Impl& d = *m_impl;
   if (d.nativeEnabled == enabled)
     return;
@@ -558,6 +673,8 @@ void CQtUiHost::Impl::ApplyOrder()
 
 bool CQtUiHost::Resize(int width, int height)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return Resize(width, height); });
   Impl& d = *m_impl;
   if (!d.renderControl || (width == d.width && height == d.height))
     return false;
@@ -575,6 +692,8 @@ bool CQtUiHost::Resize(int width, int height)
 
 bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNative)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return OpenWindow(windowId, name, allowNative); });
   Impl& d = *m_impl;
   d.error.clear();
   if (!d.engine)
@@ -662,6 +781,8 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
 
 void CQtUiHost::CloseWindow(int windowId)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return CloseWindow(windowId); });
   auto it = m_impl->windows.find(windowId);
   if (it != m_impl->windows.end())
     it->second.root->setProperty("open", false);
@@ -669,6 +790,8 @@ void CQtUiHost::CloseWindow(int windowId)
 
 void CQtUiHost::DestroyWindow(int windowId)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return DestroyWindow(windowId); });
   Impl& d = *m_impl;
   auto it = d.windows.find(windowId);
   if (it == d.windows.end())
@@ -686,6 +809,8 @@ void CQtUiHost::DestroyWindow(int windowId)
 
 void CQtUiHost::DestroyAllWindows()
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return DestroyAllWindows(); });
   m_impl->windows.clear();
   m_impl->kept.clear();
   m_impl->sceneChanged = true;
@@ -693,17 +818,23 @@ void CQtUiHost::DestroyAllWindows()
 
 void CQtUiHost::SetWindowOrder(const std::vector<int>& windowIds)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SetWindowOrder(windowIds); });
   m_impl->order = windowIds;
   m_impl->ApplyOrder();
 }
 
 bool CQtUiHost::SetRootProperty(const std::string& name, bool value)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SetRootProperty(name, value); });
   return m_impl->root && m_impl->root->setProperty(name.c_str(), value);
 }
 
 bool CQtUiHost::Frame(int64_t nowMs)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return Frame(nowMs); });
   Impl& d = *m_impl;
 
   SFrameTimes t;
@@ -807,17 +938,23 @@ bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
 
 bool CQtUiHost::IsAnimating() const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return IsAnimating(); });
   return (m_impl->driver && m_impl->driver->isRunning()) ||
          m_impl->incubation.incubatingObjectCount() > 0 || QueuedImages() > 0;
 }
 
 bool CQtUiHost::IsLoading() const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return IsLoading(); });
   return (m_impl->textures && m_impl->textures->IsLoading()) || PendingImages() > 0;
 }
 
 unsigned int CQtUiHost::GetTexture() const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return GetTexture(); });
   return m_impl->renderer ? m_impl->renderer->Texture() : 0;
 }
 
@@ -828,11 +965,15 @@ CQtUiBuffer CQtUiHost::AcquireBuffer() const
 
 VulkanInfo CQtUiHost::GetVulkanInfo() const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return GetVulkanInfo(); });
   return m_impl->vulkanInfo;
 }
 
 void CQtUiHost::SimulateDeviceLoss()
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SimulateDeviceLoss(); });
   if (m_impl->renderer)
   {
     m_impl->renderer->SimulateDeviceLoss();
@@ -872,6 +1013,8 @@ void CQtUiHost::Impl::RecoverDevice(int64_t nowMs)
 
 bool CQtUiHost::SendKey(int qtKey, const std::string& text)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SendKey(qtKey, text); });
   if (!m_impl->window)
     return false;
 
@@ -885,6 +1028,8 @@ bool CQtUiHost::SendKey(int qtKey, const std::string& text)
 
 bool CQtUiHost::IsWindowBusy(int windowId) const
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return IsWindowBusy(windowId); });
   auto it = m_impl->windows.find(windowId);
   return it != m_impl->windows.end() && it->second.root->property("busy").toBool();
 }
@@ -913,6 +1058,8 @@ void CQtUiHost::Impl::ApplyFocus()
 
 void CQtUiHost::SetInputWindow(int windowId)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SetInputWindow(windowId); });
   m_impl->inputWindow = windowId;
   m_impl->ApplyFocus();
 }
@@ -924,6 +1071,8 @@ bool CQtUiHost::SendAction(NavKey key,
                            unsigned int holdTime,
                            const std::string& text)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SendAction(key, id, name, repeat, holdTime, text); });
   Impl& d = *m_impl;
   if (!d.window)
     return false;
@@ -948,6 +1097,8 @@ bool CQtUiHost::SendAction(NavKey key,
 
 void CQtUiHost::SetDevicePixelRatio(double ratio)
 {
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return SetDevicePixelRatio(ratio); });
   Impl& d = *m_impl;
   if (ratio <= 0 || ratio == d.dpr)
     return;

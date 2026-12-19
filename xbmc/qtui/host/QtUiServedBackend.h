@@ -1,0 +1,178 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include "QtUiBackend.h"
+#include "QtUiThread.h"
+
+#include <type_traits>
+
+namespace KODI::QTUI
+{
+
+//! The application's backend as the Qt thread sees it: every call is answered on the driver.
+class CServedBackend : public IBackend
+{
+  // Declared first: the methods below deduce their results from it.
+  template<typename F>
+  auto Serve(F&& work)
+  {
+    using Result = std::invoke_result_t<F>;
+    if constexpr (std::is_void_v<Result>)
+      m_thread.Serve(work);
+    else
+    {
+      Result result{};
+      m_thread.Serve([&] { result = work(); });
+      return result;
+    }
+  }
+
+public:
+  CServedBackend(IBackend& backend, CQtUiThread& thread) : m_backend(backend), m_thread(thread) {}
+
+  int RegisterBool(int windowId, const std::string& expression) override
+  {
+    return Serve([&] { return m_backend.RegisterBool(windowId, expression); });
+  }
+  bool GetBool(int handle, const ItemRef& item) override
+  {
+    return Serve([&] { return m_backend.GetBool(handle, item); });
+  }
+  int RegisterLabel(int windowId, const std::string& label, const std::string& fallback) override
+  {
+    return Serve([&] { return m_backend.RegisterLabel(windowId, label, fallback); });
+  }
+  int RegisterImage(int windowId, const std::string& label, const std::string& fallback) override
+  {
+    return Serve([&] { return m_backend.RegisterImage(windowId, label, fallback); });
+  }
+  std::string GetLabel(int handle, const ItemRef& item) override
+  {
+    return Serve([&] { return m_backend.GetLabel(handle, item); });
+  }
+  bool UpdateLabel(int handle, const ItemRef& item, std::string& label, uint64_t& stamp) override
+  {
+    return Serve([&] { return m_backend.UpdateLabel(handle, item, label, stamp); });
+  }
+  ControlState GetControl(int windowId, int controlId) override
+  {
+    return Serve([&] { return m_backend.GetControl(windowId, controlId); });
+  }
+  WindowState GetWindow(int windowId) override
+  {
+    return Serve([&] { return m_backend.GetWindow(windowId); });
+  }
+  ContainerState GetContainer(int windowId, int controlId) override
+  {
+    return Serve([&] { return m_backend.GetContainer(windowId, controlId); });
+  }
+  std::vector<ChildInfo> GetChildren(int windowId, int groupId) override
+  {
+    return Serve([&] { return m_backend.GetChildren(windowId, groupId); });
+  }
+  uint32_t GetColor(const std::string& name) override
+  {
+    return Serve([&] { return m_backend.GetColor(name); });
+  }
+  //! Called on worker threads, as before.
+  bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) override
+  {
+    return m_backend.LoadImage(url, maxWidth, maxHeight, image);
+  }
+  int OpenList(int windowId, const ListSpec& spec) override
+  {
+    return Serve([&] { return m_backend.OpenList(windowId, spec); });
+  }
+  void CloseList(int handle) override
+  {
+    Serve([&] { m_backend.CloseList(handle); });
+  }
+  std::vector<ItemRow> GetListItems(int handle) override
+  {
+    return Serve([&] { return m_backend.GetListItems(handle); });
+  }
+  bool GetListItem(int handle, int row, ItemData& item) override
+  {
+    return Serve([&] { return m_backend.GetListItem(handle, row, item); });
+  }
+  std::string GetListItemLabel(int handle, int row, const std::string& label) override
+  {
+    return Serve([&] { return m_backend.GetListItemLabel(handle, row, label); });
+  }
+  bool DoListItemAction(int handle, int row, int action) override
+  {
+    return Serve([&] { return m_backend.DoListItemAction(handle, row, action); });
+  }
+  int TranslateAction(const std::string& name) override
+  {
+    return Serve([&] { return m_backend.TranslateAction(name); });
+  }
+  int RequestItemDetails(const std::string& mediaType, int dbId) override
+  {
+    return Serve([&] { return m_backend.RequestItemDetails(mediaType, dbId); });
+  }
+  int OpenMediaWindow(int windowId) override
+  {
+    return Serve([&] { return m_backend.OpenMediaWindow(windowId); });
+  }
+  void SelectMediaItem(int handle, int row) override
+  {
+    Serve([&] { m_backend.SelectMediaItem(handle, row); });
+  }
+  void CancelMediaLoad(int handle) override
+  {
+    Serve([&] { m_backend.CancelMediaLoad(handle); });
+  }
+  void SendMediaAction(int handle, int action, const std::string& text) override
+  {
+    Serve([&] { m_backend.SendMediaAction(handle, action, text); });
+  }
+  void SendMediaCommand(int handle,
+                        MediaCommand command,
+                        int value,
+                        const std::string& text) override
+  {
+    Serve([&] { m_backend.SendMediaCommand(handle, command, value, text); });
+  }
+  bool ExecuteBuiltin(int windowId, const std::string& builtin) override
+  {
+    return Serve([&] { return m_backend.ExecuteBuiltin(windowId, builtin); });
+  }
+  std::string ExpandCondition(const std::string& condition) override
+  {
+    return Serve([&] { return m_backend.ExpandCondition(condition); });
+  }
+  bool SetSetting(const std::string& id, const std::string& value) override
+  {
+    return Serve([&] { return m_backend.SetSetting(id, value); });
+  }
+  std::string Localize(int id) override
+  {
+    return Serve([&] { return m_backend.Localize(id); });
+  }
+  void SubscribeState(uint32_t domains) override
+  {
+    Serve([&] { m_backend.SubscribeState(domains); });
+  }
+  StateValue WatchState(const StateKey& key) override
+  {
+    return Serve([&] { return m_backend.WatchState(key); });
+  }
+  bool TakeStateChanges(StateBatch& batch) override
+  {
+    return Serve([&] { return m_backend.TakeStateChanges(batch); });
+  }
+
+private:
+  IBackend& m_backend;
+  CQtUiThread& m_thread;
+};
+
+} // namespace KODI::QTUI

@@ -1,6 +1,6 @@
 # Qt Quick host: a standalone target so that moc only runs over these sources.
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick)
-find_package(Qt6 QUIET COMPONENTS GuiPrivate)
+find_package(Qt6 QUIET COMPONENTS GuiPrivate QuickPrivate)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(QTUI_EGL REQUIRED IMPORTED_TARGET egl glesv2)
 pkg_check_modules(QTUI_DMABUF REQUIRED IMPORTED_TARGET gbm libdrm)
@@ -65,13 +65,15 @@ add_library(qtuihost STATIC
             QtUiBuffer.h QtUiBufferPool.cpp QtUiBufferPool.h
             QtUiDmabuf.cpp QtUiDmabuf.h
             QtUiGlImport.cpp QtUiGlImport.h
+            QtUiThread.cpp QtUiThread.h QtUiServedBackend.h
             ${QTUI_SHADER_HEADER})
 set_target_properties(qtuihost PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20)
 target_compile_definitions(qtuihost PRIVATE QT_NO_KEYWORDS)
 target_include_directories(qtuihost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
                                     PRIVATE ${QTUI_SHADER_DIR})
 target_link_libraries(qtuihost PRIVATE qtuiplatform Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Qml
-                                       Qt6::Quick PkgConfig::QTUI_EGL PkgConfig::QTUI_DMABUF)
+                                       Qt6::Quick Qt6::QuickPrivate PkgConfig::QTUI_EGL
+                                       PkgConfig::QTUI_DMABUF)
 if(QTUI_VULKAN)
   find_package(Vulkan REQUIRED)
   target_sources(qtuihost PRIVATE QtUiRendererVulkan.cpp

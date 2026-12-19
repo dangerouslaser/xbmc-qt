@@ -19,6 +19,7 @@ namespace KODI::QTUI
 {
 
 class IBackend;
+class CQtUiThread;
 
 //! Actions a native window receives as Qt key events (Qt.Key_Left, ..., see README.md).
 enum class NavKey
@@ -97,12 +98,22 @@ struct VulkanInfo
  * All methods but AcquireBuffer() must be called on the thread that initialised the host,
  * with the application's context current if it has one; it is current again when they
  * return.
+ *
+ * Threaded (SetThreaded()), Qt lives on a thread of the host's own: the methods run there
+ * while the caller waits, and the backend is called on the caller's thread meanwhile.
  */
 class CQtUiHost
 {
 public:
   CQtUiHost();
   ~CQtUiHost();
+
+  /*!
+   * \brief Before initialising: run Qt on a thread of the host's own. OpenGL ES then renders
+   * into buffers as Vulkan does (AcquireBuffer()), in a context that shares nothing with the
+   * application's.
+   */
+  void SetThreaded(bool threaded);
 
   /*!
    * \param backend answers the scene's questions about the application; may be
@@ -183,16 +194,16 @@ public:
   //! True while textures or images are being loaded; each one draws a frame when it arrives.
   bool IsLoading() const;
 
-  //! OpenGL ES: premultiplied RGBA, rows bottom first. 0 in Vulkan mode.
+  //! OpenGL ES: premultiplied RGBA, rows bottom first. 0 in Vulkan mode and threaded.
   unsigned int GetTexture() const;
 
   /*!
-   * \brief Vulkan: the frame drawn last, held until the handle goes (see CQtUiBuffer); empty
-   * before the first frame and in OpenGL ES mode. Any thread.
+   * \brief Vulkan or threaded: the frame drawn last, held until the handle goes (see
+   * CQtUiBuffer); empty before the first frame and in unthreaded OpenGL ES mode. Any thread.
    */
   CQtUiBuffer AcquireBuffer() const;
 
-  //! Vulkan: the device, the buffers' layout and the counters.
+  //! Vulkan or threaded: the device, the buffers' layout and the counters.
   VulkanInfo GetVulkanInfo() const;
 
   //! For tests, Vulkan: draw the next frame and handle it as if the device had been lost.
@@ -249,7 +260,11 @@ public:
   const std::string& GetError() const;
 
 private:
+  IBackend* StartThread(IBackend* backend);
+
   struct Impl;
+  std::unique_ptr<CQtUiThread> m_thread;
+  std::unique_ptr<IBackend> m_served;
   std::unique_ptr<Impl> m_impl;
 };
 
