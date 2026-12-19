@@ -86,6 +86,7 @@ void KODI::QTUI::ReadRow(const CGUIListItem& listItem, int contextWindow, ItemRo
   row.label = listItem.GetLabel();
   row.label2 = listItem.GetLabel2();
   row.isFolder = listItem.IsFolder();
+  row.isSelected = listItem.IsSelected();
   for (const char* type : ROW_ART)
   {
     std::string url = listItem.GetArt(type);

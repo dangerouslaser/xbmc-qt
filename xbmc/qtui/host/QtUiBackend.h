@@ -138,7 +138,8 @@ struct ListState
   X(totalEpisodes, Int, 0) /* a show's or season's; a set's films */ \
   X(watchedEpisodes, Int, 0) \
   X(resumePercent, Number, 0.0f) \
-  X(isPlaying, Bool, false)
+  X(isPlaying, Bool, false) \
+  X(isSelected, Bool, false) /* chosen in a select dialog */
 
 // Formatted as Kodi's ListItem labels format them, spoiler rules applied.
 #define QTUI_DETAIL_FIELDS(X) \

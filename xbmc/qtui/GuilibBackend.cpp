@@ -998,7 +998,9 @@ void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
     {
       for (size_t i = 0; i < list.rows.size(); ++i)
       {
-        if (!reread && list.rows[i].item->GetInfoGeneration() == list.rows[i].generation)
+        // selecting an item does not change its info generation
+        if (!reread && list.rows[i].item->GetInfoGeneration() == list.rows[i].generation &&
+            list.rows[i].item->IsSelected() == list.rows[i].sent.isSelected)
           continue;
         // an item that became another (a set's film shown in its place) makes a new list
         ItemRow row;

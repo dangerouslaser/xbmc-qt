@@ -265,12 +265,12 @@ containers: `path`, `limit`, `sortBy`, `sortOrder`, `target`, `browse`,
 field table (`QTUI_ROW_FIELDS` in `host/QtUiBackend.h`): `label`, `label2`,
 `path`, `isFolder`, `isParentFolder`, `mediaType`, `dbId`, `title`,
 `tvShowTitle`, `year`, `season`, `episode`, `rating`, `duration`
-(seconds), `playCount`, `resumePercent`, `isPlaying`, and `key` and `art`
-(poster, thumb, fanart, landscape, clearlogo, banner, icon, with the
-list's fallbacks). Methods: `itemAt(row)`, the row's `MediaItem`;
-`info(row, "ListItem.Genre")` for any other label; `get(row)`,
-`indexOf(path)`; `act(row, action)` with an action's keymap name or id,
-and `activate(row)`, `play(row)`, `showInfo(row)`, `contextMenu(row)`.
+(seconds), `playCount`, `resumePercent`, `isPlaying`, `isSelected`, and
+`key` and `art` (poster, thumb, fanart, landscape, clearlogo, banner,
+icon, with the list's fallbacks). Methods: `itemAt(row)`, the row's
+`MediaItem`; `info(row, "ListItem.Genre")` for any other label;
+`get(row)`, `indexOf(path)`; `act(row, action)` with an action's keymap
+name or id, and `activate(row)`, `play(row)`, `showInfo(row)`, `contextMenu(row)`.
 Updates arrive as inserts, removes, moves and changes found by the rows'
 keys (a longest increasing run of rows stays, the others move), or as one
 reset when that would take more than max(64, 5% of the rows) signals; a
