@@ -362,7 +362,7 @@ QString CItemListModel::info(int row, const QString& label)
 bool CItemListModel::act(int row, const QVariant& action)
 {
   IBackend* backend = Backend();
-  if (!backend || m_handle < 0 || row < 0 || row >= count())
+  if (!backend || m_handle < 0 || row < 0 || row >= count() || !AcceptsActions())
     return false;
   bool numeric = false;
   int id = action.toInt(&numeric);
@@ -572,6 +572,27 @@ QVariantList CMediaWindow::views() const
   return list;
 }
 
+QVariantList CMediaWindow::letters() const
+{
+  QVariantList list;
+  for (const LetterInfo& letter : m_state.letters)
+    list.append(QVariantMap{{QStringLiteral("letter"), QString::fromStdString(letter.letter)},
+                            {QStringLiteral("row"), letter.row}});
+  return list;
+}
+
+void CMediaWindow::cancelLoad()
+{
+  if (IBackend* backend = Backend(); backend && Handle() >= 0 && m_state.loading)
+    backend->CancelMediaLoad(Handle());
+}
+
+void CMediaWindow::sendAction(int action, const QString& text)
+{
+  if (IBackend* backend = Backend(); backend && Handle() >= 0 && !m_state.loading)
+    backend->SendMediaAction(Handle(), action, text.toStdString());
+}
+
 void CMediaWindow::setCurrentIndex(int row)
 {
   if (row < 0 || row >= count() || row == m_currentIndex)
@@ -591,6 +612,10 @@ void CMediaWindow::Apply(const MediaWindowState& state)
                          state.properties != m_state.properties;
   const bool view = state.view != m_state.view || state.views != m_state.views;
   const bool selected = state.selectSequence != m_sequence;
+  const bool loading = state.loading != m_state.loading;
+  const bool letters = state.letters != m_state.letters;
+  if (state.navigationSequence != m_state.navigationSequence && count() > 0)
+    Q_EMIT navigating(static_cast<Navigation>(state.navigation));
   m_state = state;
   m_sequence = state.selectSequence;
 
@@ -611,6 +636,10 @@ void CMediaWindow::Apply(const MediaWindowState& state)
     Q_EMIT directoryChanged();
   if (view)
     Q_EMIT viewChanged();
+  if (letters)
+    Q_EMIT lettersChanged();
+  if (loading)
+    Q_EMIT loadingChanged();
   if (m_currentIndex != previous)
     Q_EMIT currentIndexChanged();
   if (selected)

@@ -54,6 +54,7 @@
 #include "network/Network.h"
 #include "playlists/PlayList.h"
 #include "profiles/ProfileManager.h"
+#include "qtui/ViewHooks.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "settings/AdvancedSettings.h"
@@ -2275,7 +2276,7 @@ bool CGUIMediaWindow::GetDirectoryItems(CURL &url, CFileItemList &items, bool us
     bool ret = true;
     XFILE::CGetDirectoryItems getItems(m_rootDir, url, items, useDir, true);
 
-    if (!CGUIDialogBusy::Wait(&getItems, 100, true))
+    if (!QTUI_WAIT_FOR_DIRECTORY(getItems))
     {
       // cancelled
       ret = false;
@@ -2287,7 +2288,7 @@ bool CGUIMediaWindow::GetDirectoryItems(CURL &url, CFileItemList &items, bool us
       {
         ret = false;
       }
-      else if (!CGUIDialogBusy::Wait(&getItems, 100, true) || !getItems.GetResult())
+      else if (!QTUI_WAIT_FOR_DIRECTORY(getItems) || !getItems.GetResult())
       {
         ret = false;
       }

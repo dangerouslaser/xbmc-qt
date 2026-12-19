@@ -9,12 +9,15 @@
 #pragma once
 
 // Lets CGUIViewControl tell the Qt UI what a media window shows, for native windows that draw
-// it with views of their own.
+// it with views of their own, and lets a native media window be drawn while it fetches.
 
 #ifdef HAVE_QTUI
 
+#include <functional>
+
 class CFileItemList;
 class CGUIViewControl;
+class IRunnable;
 
 namespace KODI::QTUI
 {
@@ -35,13 +38,26 @@ void OnViewControl(const CGUIViewControl& view,
                    const CFileItemList* items,
                    unsigned int change);
 
+/*!
+ * \brief Run a media window's directory fetch, as CGUIDialogBusy::Wait(job, 100, true) does.
+ *
+ * A native window keeps being drawn from the start, shows its own loading state instead of the
+ * busy dialog, and can cancel the fetch.
+ * \param render runs one iteration of the application's render loop
+ * \return false if the fetch was cancelled
+ */
+bool WaitForDirectory(int windowId, IRunnable& job, const std::function<void()>& render);
+
 } // namespace KODI::QTUI
 
 #define QTUI_VIEW_CHANGED(change) \
   KODI::QTUI::OnViewControl(*this, m_parentWindow, m_fileItems, KODI::QTUI::VIEW_##change)
+#define QTUI_WAIT_FOR_DIRECTORY(job) \
+  KODI::QTUI::WaitForDirectory(GetID(), job, [this] { ProcessRenderLoop(false); })
 
 #else
 
 #define QTUI_VIEW_CHANGED(change) ((void)0)
+#define QTUI_WAIT_FOR_DIRECTORY(job) CGUIDialogBusy::Wait(&(job), 100, true)
 
 #endif

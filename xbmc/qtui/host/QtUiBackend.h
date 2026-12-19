@@ -249,6 +249,23 @@ struct ViewInfo
   bool operator==(const ViewInfo&) const = default;
 };
 
+//! Where a media window went when it showed another directory.
+enum class Navigation
+{
+  Jump, //!< elsewhere: a new start path, a search, history
+  Down, //!< into a folder of the last directory
+  Up, //!< to a parent of the last directory
+};
+
+//! The first row of the rows whose sort label starts with a letter, as Kodi's letter jumps go.
+struct LetterInfo
+{
+  std::string letter;
+  int row{0};
+
+  bool operator==(const LetterInfo&) const = default;
+};
+
 //! A media window (videos, music, programs, ...) as its controller last showed it.
 struct MediaWindowState
 {
@@ -264,6 +281,12 @@ struct MediaWindowState
   uint32_t selectSequence{0};
   ViewInfo view; //!< the view shown; id 0 if none
   std::vector<ViewInfo> views; //!< the views the content allows, in the window's order
+  //! The window is fetching a directory, and still shows the last one; CancelMediaLoad() stops it
+  bool loading{false};
+  //! Changes whenever the window shows another directory; navigation says where it went
+  uint32_t navigationSequence{0};
+  Navigation navigation{Navigation::Jump};
+  std::vector<LetterInfo> letters;
 
   bool operator==(const MediaWindowState&) const = default;
 };
@@ -612,6 +635,13 @@ public:
   virtual int OpenMediaWindow(int windowId) { return -1; }
   //! Move the media window's selection to the row, as the user moves it.
   virtual void SelectMediaItem(int handle, int row) {}
+  //! Stop the directory fetch of a loading media window; it stays in the directory it shows.
+  virtual void CancelMediaLoad(int handle) {}
+  /*!
+   * \brief Let the media window's view handle an action on its own list: a letter jump (next and
+   * previous letter, SMS keys, a typed character in \p text), which moves the selection.
+   */
+  virtual void SendMediaAction(int handle, int action, const std::string& text) {}
 
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }

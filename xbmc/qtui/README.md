@@ -213,10 +213,12 @@ Input: Kodi's navigation actions arrive through `SendAction` as Qt key
 events to the focused item (`Key_Left` ..., `Key_Return` select,
 `Key_Back` back/previous menu, `Key_Menu` context menu, `Key_Info`,
 `Key_PageUp/Down`, `Key_Home/End` first/last page, `Key_Media*` player
-keys; held keys are auto-repeat). Other actions go to the singleton's
-`actionTriggered(action)` signal (`id`, `name`, `windowId`, `accepted`). An
-action that QML does not accept returns false, and Kodi handles it as
-usual.
+keys; held keys are auto-repeat). While a key event is delivered,
+`Kodi.holdTime` is how long Kodi has seen the key held, in ms (0 for a
+press). Other actions go to the singleton's `actionTriggered(action)`
+signal (`id`, `name`, `windowId`, `holdTime`, `text`: the typed character
+of `KEY_UNICODE`, `accepted`). An action that QML does not accept returns
+false, and Kodi handles it as usual.
 
 On the Kodi side a native window stays a `CGUIWindow`: it is activated,
 initialised and closed as before, keeps its properties, history and
@@ -288,11 +290,25 @@ the window's `CGUIViewControl` through the hooks of `ViewHooks.h`: the
 items are copied when the view is given them, and the selection on every
 change; nothing is read while idle.
 
+While the window fetches a directory, `loading` is true: for a native
+window Kodi runs the fetch on a thread of its own and keeps drawing the
+window (`QTUI_WAIT_FOR_DIRECTORY` in `GetDirectoryItems`) instead of
+showing the busy dialog, and the rows shown are the old ones. `act()` and
+`sendAction()` are refused then; `cancelLoad()` stops the fetch, and the
+window stays in its directory. When the window is given another directory,
+`navigating(navigation)` is emitted while the old rows are still there,
+then the rows change; `navigation` is `MediaWindow.Down` (the new path is
+below the old), `Up`, or `Jump`. `letters` is `[{letter, row}]`, where each
+first letter of the sort labels starts. `sendAction(id, text)` gives a
+letter action (next or previous letter, SMS 2 to 9, a typed letter with its
+`text`) to the window's container, which moves the selection as guilib
+would.
+
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
 window opens and whenever its view is given items, and the window's
-converted QML is shown otherwise (`native/MyVideoNav.qml`:
-`Container.Content(movies)`).
+converted QML is shown otherwise (`native/MyVideoNav.qml`: movie lists
+and every level of the movie library).
 
 The stand-in controls of a native window are not processed, but
 `ControlState.visible` still follows their `<visible>` conditions.

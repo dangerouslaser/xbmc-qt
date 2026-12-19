@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 class CFileItem;
@@ -54,6 +55,10 @@ public:
   bool Select(const CFileItem* item, int hint);
   //! Do what the view does with \p item for \p action: select it, then click the view.
   bool Act(const CFileItem* item, int hint, int action);
+  //! Stop the window's directory fetch, if it runs (WaitForDirectory()).
+  void CancelLoad();
+  //! The view handles \p action on its list (a letter jump; \p text for KEY_UNICODE).
+  bool SendAction(int action, const std::string& text);
 
 private:
   int m_windowId;

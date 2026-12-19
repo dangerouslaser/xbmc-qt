@@ -53,6 +53,8 @@ public:
   //! Media windows by window id; their rows are lists["media://<window id>"]
   std::map<int, KODI::QTUI::MediaWindowState> mediaWindows;
   std::vector<std::pair<int, int>> mediaSelects; //!< window id, row
+  std::vector<int> mediaCancels; //!< window id
+  std::vector<std::tuple<int, int, std::string>> mediaActions; //!< window id, action, text
 
   KODI::QTUI::CStateStore state;
 
@@ -73,6 +75,8 @@ public:
   bool SetSetting(const std::string& id, const std::string& value);
   int OpenMediaWindow(int windowId);
   void SelectMediaItem(int handle, int row);
+  void CancelMediaLoad(int handle);
+  void SendMediaAction(int handle, int action, const std::string& text);
 
 private:
   std::map<int, std::string> m_handles;

@@ -905,6 +905,19 @@ void CGuilibBackend::SelectMediaItem(int handle, int row)
     list->media->Select(static_cast<const CFileItem*>(list->rows[row].item.get()), row);
 }
 
+void CGuilibBackend::CancelMediaLoad(int handle)
+{
+  if (const List* list = FindList(handle); list && list->media)
+    list->media->CancelLoad();
+}
+
+void CGuilibBackend::SendMediaAction(int handle, int action, const std::string& text)
+{
+  // the view moves its selection, as for a key; it changes no list
+  if (const List* list = FindList(handle); list && list->media)
+    list->media->SendAction(action, text);
+}
+
 void CGuilibBackend::UpdateMediaWindows(StateBatch& batch)
 {
   for (auto& [handle, list] : m_lists)

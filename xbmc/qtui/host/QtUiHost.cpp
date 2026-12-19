@@ -572,6 +572,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
   if (kind == WindowKind::Native && !allowNative &&
       QFileInfo::exists(d.WindowFile(qmlName, WindowKind::Converted)))
     kind = WindowKind::Converted;
+
   QQmlComponent* component = d.Component(qmlName, kind);
   if (!component)
     return false;
@@ -818,24 +819,32 @@ void CQtUiHost::SetInputWindow(int windowId)
   m_impl->ApplyFocus();
 }
 
-bool CQtUiHost::SendAction(NavKey key, int id, const std::string& name, bool repeat)
+bool CQtUiHost::SendAction(NavKey key,
+                           int id,
+                           const std::string& name,
+                           bool repeat,
+                           unsigned int holdTime,
+                           const std::string& text)
 {
   Impl& d = *m_impl;
   if (!d.window)
     return false;
+  CKodiNative* kodi = CKodiNative::Instance();
   if (key == NavKey::None)
-  {
-    CKodiNative* kodi = CKodiNative::Instance();
-    return kodi && kodi->TriggerAction(id, QString::fromStdString(name));
-  }
+    return kodi && kodi->TriggerAction(id, QString::fromStdString(name), holdTime,
+                                       QString::fromStdString(text));
   // Without a focused item Qt reports a key event accepted that nobody saw.
   if (!d.window->activeFocusItem())
     return false;
   const int qtKey = QtKey(key);
+  if (kodi)
+    kodi->SetHoldTime(holdTime);
   QKeyEvent press(QEvent::KeyPress, qtKey, Qt::NoModifier, QString(), repeat);
   QCoreApplication::sendEvent(d.window.get(), &press);
   QKeyEvent release(QEvent::KeyRelease, qtKey, Qt::NoModifier, QString(), repeat);
   QCoreApplication::sendEvent(d.window.get(), &release);
+  if (kodi)
+    kodi->SetHoldTime(0);
   return press.isAccepted();
 }
 

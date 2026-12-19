@@ -221,9 +221,16 @@ public:
    * offers the action to the singleton Kodi's actionTriggered signal instead
    * \param id, name the application's action
    * \param repeat the key is held
+   * \param holdTime how long it has been held, in ms; Kodi.holdTime while it is delivered
+   * \param text the character typed, for an action of a typed key
    * \return true if the scene accepted the action; else the application handles it
    */
-  bool SendAction(NavKey key, int id, const std::string& name, bool repeat = false);
+  bool SendAction(NavKey key,
+                  int id,
+                  const std::string& name,
+                  bool repeat = false,
+                  unsigned int holdTime = 0,
+                  const std::string& text = {});
 
   /*!
    * \brief Lay the scene out in units of output pixels / ratio: windows see a

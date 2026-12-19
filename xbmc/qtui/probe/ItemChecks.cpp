@@ -126,9 +126,18 @@ FocusScope {
         onViewChanged: root.log("view", [view.id, view.type, view.label, views.length].join("|"))
         onCurrentIndexChanged: root.log("current", currentIndex + ":" + current.title)
         onWindowSelected: root.log("windowSelected", currentIndex)
+        onLoadingChanged: root.log("loading", loading)
+        onLettersChanged: root.log("letters", letters.map(l => l.letter + ":" + l.row).join(" "))
+        onNavigating: navigation => root.log("navigating", [navigation, count, get(0).title].join("|"))
     }
     readonly property string currentTitle: media.current.title
     onCurrentTitleChanged: log("title", currentTitle)
+
+    focus: true
+    Keys.onPressed: event => {
+        root.log("hold", Kodi.holdTime + "|" + event.isAutoRepeat)
+        event.accepted = true
+    }
 
     Connections {
         target: Kodi
@@ -139,13 +148,19 @@ FocusScope {
                 root.log("act", media.act(2, "info"))
             else if (action.name === "count")
                 root.log("count", media.count + "|" + media.get(0).title)
-            else
+            else if (action.name === "cancel")
+                media.cancelLoad()
+            else if (action.id === 140 || action.id === 0xFFFE) {
+                root.log("text", action.text + "|" + action.holdTime)
+                media.sendAction(action.id, action.text)
+            } else
                 return
             action.accepted = true
         }
     }
 }
 )QML";
+
 
 const char* LIBRARY_CONVERTED_QML = R"QML(
 import QtQuick
@@ -485,11 +500,82 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
             std::get<1>(backend.actions[0]) == 2 && std::get<2>(backend.actions[0]) == 11,
         "act() asks the media window to act on its row", Join(Logs(backend, "act")));
 
+  // Kodi fetches the next directory while the window is drawn: it says so, and only the
+  // fetch can be acted on.
+  backend.actions.clear();
+  backend.builtins.clear();
+  state.loading = true;
+  frame();
+  host.SendAction(NavKey::None, 1, "info");
+  host.SendAction(NavKey::None, 140, "nextletter");
+  check(Logs(backend, "loading") == std::vector<std::string>{"true"} &&
+            Logs(backend, "act") == std::vector<std::string>{"false"} &&
+            backend.actions.empty() && backend.mediaActions.empty(),
+        "while the window loads, loading is set and its rows are not acted on",
+        Join(Logs(backend, "loading")) + Join(Logs(backend, "act")));
+  host.SendAction(NavKey::None, 1, "cancel");
+  check(backend.mediaCancels == std::vector<int>{WINDOW},
+        "cancelLoad() asks the window to stop its fetch", "");
+
+  // The next level arrives: navigating comes while the rows are still the old ones.
+  backend.builtins.clear();
+  state.loading = false;
+  state.path = "videodb://movies/genres/";
+  state.navigation = Navigation::Down;
+  ++state.navigationSequence;
+  state.letters = {{"A", 0}, {"T", 1}};
+  rows.items = {Title(10), Title(11)};
+  ++rows.generation;
+  state.selected = 1;
+  ++state.selectSequence;
+  frame();
+  const auto at = [&](const std::string& entry)
+  {
+    for (size_t i = 0; i < backend.builtins.size(); ++i)
+      if (backend.builtins[i].second == entry)
+        return static_cast<int>(i);
+    return -1;
+  };
+  check(Logs(backend, "navigating") == std::vector<std::string>{"1|6|Title0"} &&
+            at("log navigating=1|6|Title0") < at("log current=1:Title11") &&
+            Logs(backend, "loading") == std::vector<std::string>{"false"} &&
+            Logs(backend, "letters") == std::vector<std::string>{"A:0 T:1"},
+        "a new directory signals navigating, with its direction, before its rows replace the old",
+        Join(Logs(backend, "navigating")) + Join(Logs(backend, "current")) +
+            Join(Logs(backend, "letters")));
+
+  backend.builtins.clear();
+  state.selected = 0;
+  ++state.selectSequence;
+  frame();
+  check(Logs(backend, "navigating").empty(), "a selection in the same directory is no navigation",
+        Join(Logs(backend, "navigating")));
+
+  backend.builtins.clear();
+  host.SendAction(NavKey::None, 140, "nextletter");
+  host.SendAction(NavKey::None, 0xFFFE, "unicode", false, 0, "t");
+  check(backend.mediaActions ==
+                std::vector<std::tuple<int, int, std::string>>{{WINDOW, 140, ""},
+                                                               {WINDOW, 0xFFFE, "t"}} &&
+            Logs(backend, "text") == std::vector<std::string>{"|0", "t|0"},
+        "sendAction() hands a letter action and its typed text to the window",
+        Join(Logs(backend, "text")));
+
+  backend.builtins.clear();
+  host.SendAction(NavKey::Down, 4, "down");
+  host.SendAction(NavKey::Down, 4, "down", true, 700);
+  host.SendAction(NavKey::None, 140, "nextletter", true, 300);
+  check(Logs(backend, "hold") == std::vector<std::string>{"0|false", "700|true"} &&
+            Logs(backend, "text") == std::vector<std::string>{"|300"},
+        "Kodi.holdTime and ActionEvent.holdTime tell for how long a key is held",
+        Join(Logs(backend, "hold")) + Join(Logs(backend, "text")));
+
   check(probe.countDraws(100) == 0, "the library window idles without drawing", "");
   const int closed = backend.closed;
   host.DestroyWindow(WINDOW);
   probe.settle();
   check(backend.closed == closed + 1, "the media window is let go with the window", "");
+
 }
 
 } // namespace

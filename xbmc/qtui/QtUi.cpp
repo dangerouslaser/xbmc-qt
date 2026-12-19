@@ -27,6 +27,7 @@
 #include "rendering/gles/RenderSystemGLES.h"
 #include "settings/AdvancedSettings.h"
 #include "settings/SettingsComponent.h"
+#include "utils/CharsetConverter.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
 #include "utils/log.h"
@@ -353,8 +354,11 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   // guilib's choice of the window that takes the action wins over the one Process() last saw
   SetInputWindow(entry->id);
   m_backend->BeginFrame();
+  std::string text;
+  if (action.GetUnicode())
+    g_charsetConverter.wToUTF8(std::wstring(1, action.GetUnicode()), text);
   return m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
-                            action.GetHoldTime() > 0);
+                            action.GetHoldTime() > 0, action.GetHoldTime(), text);
 }
 
 void CQtUi::SetInputWindow(int windowId)

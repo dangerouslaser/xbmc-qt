@@ -540,11 +540,39 @@ bool RunScript(const SOptions& o,
         std::fprintf(stderr, "%s:%d: unknown key %s\n", o.script.c_str(), number, arg.c_str());
         return false;
       }
-      const bool accepted = host.SendAction(key, id, arg, rest == "hold");
+      // "hold" marks a key repeat, "hold <ms>" one held that long
+      const bool hold = rest.starts_with("hold");
+      const unsigned int holdTime = hold ? std::atoi(rest.c_str() + 4) : 0;
+      const bool accepted = host.SendAction(key, id, arg, hold, holdTime);
       backend.Log("key " + arg + (accepted ? " accepted" : " unhandled"));
       // as Kodi's media window does with Back its QML declined
       if (!accepted && key == KODI::QTUI::NavKey::Back)
         backend.MediaBack();
+      clock.Step();
+    }
+    else if (command == "holdkey")
+    {
+      // the key held for <ms>: a press, then repeats every 50 ms, as a remote repeats
+      KODI::QTUI::NavKey key;
+      int id = 0;
+      if (!KeyByName(arg, key, id))
+      {
+        std::fprintf(stderr, "%s:%d: unknown key %s\n", o.script.c_str(), number, arg.c_str());
+        return false;
+      }
+      const int duration = std::atoi(rest.c_str());
+      for (int held = 0; held <= duration; held += 50)
+      {
+        host.SendAction(key, id, arg, held > 0, static_cast<unsigned int>(held));
+        clock.Wait(50);
+      }
+      backend.Log("holdkey " + arg + " " + rest);
+    }
+    else if (command == "type")
+    {
+      // a typed character, as Kodi's KEY_UNICODE action
+      const bool accepted = host.SendAction(KODI::QTUI::NavKey::None, 0xFFFE, "unicode", false, 0, arg);
+      backend.Log("type " + arg + (accepted ? " accepted" : " unhandled"));
       clock.Step();
     }
     else if (command == "action")

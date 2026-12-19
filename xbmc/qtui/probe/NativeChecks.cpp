@@ -53,6 +53,18 @@ void CNativeBackend::SelectMediaItem(int handle, int row)
     mediaSelects.emplace_back(it->second, row);
 }
 
+void CNativeBackend::CancelMediaLoad(int handle)
+{
+  if (const auto it = m_media.find(handle); it != m_media.end())
+    mediaCancels.push_back(it->second);
+}
+
+void CNativeBackend::SendMediaAction(int handle, int action, const std::string& text)
+{
+  if (const auto it = m_media.find(handle); it != m_media.end())
+    mediaActions.emplace_back(it->second, action, text);
+}
+
 bool CNativeBackend::TakeStateChanges(StateBatch& batch)
 {
   bool changed = state.Take(batch);

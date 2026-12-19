@@ -39,16 +39,22 @@ class CActionEvent : public QObject
   Q_PROPERTY(QString name READ name CONSTANT)
   Q_PROPERTY(int windowId READ windowId CONSTANT)
   Q_PROPERTY(bool accepted READ accepted WRITE setAccepted)
+  Q_PROPERTY(int holdTime READ holdTime CONSTANT)
+  Q_PROPERTY(QString text READ text CONSTANT)
 
 public:
-  CActionEvent(int id, const QString& name, int windowId)
-    : m_id(id), m_name(name), m_windowId(windowId)
+  CActionEvent(int id, const QString& name, int windowId, int holdTime, const QString& text)
+    : m_id(id), m_name(name), m_windowId(windowId), m_holdTime(holdTime), m_text(text)
   {
   }
 
   int id() const { return m_id; }
   QString name() const { return m_name; }
   int windowId() const { return m_windowId; }
+  //! How long its key has been held, in ms; 0 for a press.
+  int holdTime() const { return m_holdTime; }
+  //! The character typed, for a typed key's action.
+  QString text() const { return m_text; }
   bool accepted() const { return m_accepted; }
   void setAccepted(bool accepted) { m_accepted = accepted; }
 
@@ -56,6 +62,8 @@ private:
   int m_id;
   QString m_name;
   int m_windowId;
+  int m_holdTime;
+  QString m_text;
   bool m_accepted{false};
 };
 
@@ -74,6 +82,8 @@ class CKodiNative : public CKodiSingleton
   Q_PROPERTY(QObject* volume READ volume CONSTANT)
   Q_PROPERTY(QObject* player READ player CONSTANT)
   Q_PROPERTY(QObject* settings READ settings CONSTANT)
+  //! While a navigation key is delivered: how long it has been held, in ms; 0 for a press.
+  Q_PROPERTY(int holdTime READ holdTime)
 
 public:
   explicit CKodiNative(QObject* parent = nullptr);
@@ -101,11 +111,17 @@ public:
   QObject* player() const;
   QObject* settings() const;
 
+  int holdTime() const { return m_holdTime; }
+  void SetHoldTime(unsigned int holdTime) { m_holdTime = static_cast<int>(holdTime); }
+
   //! \return whether a handler accepted the action
-  bool TriggerAction(int id, const QString& name);
+  bool TriggerAction(int id, const QString& name, unsigned int holdTime, const QString& text);
 
 Q_SIGNALS:
   void actionTriggered(KODI::QTUI::CActionEvent* action);
+
+private:
+  int m_holdTime{0};
 };
 
 /*!

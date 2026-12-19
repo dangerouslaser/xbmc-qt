@@ -12,12 +12,20 @@
 #include "FileItemList.h"
 #include "ServiceBroker.h"
 #include "StateHooks.h"
+#include "URL.h"
 #include "ViewHooks.h"
+#include "dialogs/GUIDialogBusy.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIMessage.h"
 #include "guilib/GUIWindowManager.h"
 #include "guilib/IGUIContainer.h"
 #include "guilib/WindowIDs.h"
+#include "input/actions/Action.h"
+#include "input/keymaps/keyboard/KeyIDs.h"
+#include "threads/Thread.h"
+#include "utils/CharsetConverter.h"
+#include "utils/StringUtils.h"
+#include "utils/URIUtils.h"
 #include "view/GUIViewControl.h"
 #include "windows/GUIMediaWindow.h"
 
@@ -38,6 +46,7 @@ struct SView
   std::vector<std::shared_ptr<CFileItem>> items;
   int first{0}; //!< the view's row of items[0]: 1 after a parent folder item
   bool leaveParent{false}; //!< the view's selection is the parent folder item
+  bool cancel{false}; //!< the fetch running is to be cancelled
   MediaWindowState state;
   uint32_t changes{1};
   uint32_t binds{0}; //!< changes with items
@@ -106,6 +115,50 @@ void ReadDirectory(SView& entry, const CFileItemList& items)
     state.properties.emplace_back(name, value.asString());
 }
 
+//! The path without its options (a filter, ...), to compare where the window went.
+std::string Directory(const std::string& path)
+{
+  CURL url(path);
+  url.SetOptions("");
+  std::string directory = url.Get();
+  URIUtils::AddSlashAtEnd(directory);
+  return directory;
+}
+
+Navigation NavigationOf(const std::string& from, const std::string& to)
+{
+  if (from.empty())
+    return Navigation::Jump;
+  if (StringUtils::StartsWith(to, from))
+    return Navigation::Down;
+  if (StringUtils::StartsWith(from, to))
+    return Navigation::Up;
+  return Navigation::Jump;
+}
+
+//! As CGUIBaseContainer::UpdateScrollByLetter() makes its letter offsets.
+void ReadLetters(SView& entry)
+{
+  std::vector<LetterInfo>& letters = entry.state.letters;
+  letters.clear();
+  for (size_t i = 0; i < entry.items.size(); ++i)
+  {
+    std::wstring character = entry.items[i]->GetSortLabel().substr(0, 1);
+    StringUtils::ToUpper(character);
+    std::string letter;
+    g_charsetConverter.wToUTF8(character, letter);
+    if (letters.empty() || letters.back().letter != letter)
+      letters.push_back({std::move(letter), static_cast<int>(i)});
+  }
+}
+
+void Changed(SView& entry)
+{
+  ++entry.changes;
+  if (entry.sources > 0)
+    NotifyStateChanged(STATE_MEDIA_WINDOW);
+}
+
 int RowOf(const std::vector<std::shared_ptr<CFileItem>>& items, const CFileItem* item, int hint)
 {
   if (hint >= 0 && hint < static_cast<int>(items.size()) && items[hint].get() == item)
@@ -171,7 +224,15 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
     entry.items.assign(items->cbegin() + entry.first, items->cend());
     ++entry.binds;
     ++entry.bound;
+    const std::string from = entry.state.path.empty() ? "" : Directory(entry.state.path);
+    const std::string to = Directory(items->GetPath());
+    if (to != from)
+    {
+      entry.state.navigation = NavigationOf(from, to);
+      ++entry.state.navigationSequence;
+    }
     ReadDirectory(entry, *items);
+    ReadLetters(entry);
   }
   if (change & (VIEW_BOUND | VIEW_SHOWN))
     ReadViews(entry, view, windowId);
@@ -180,9 +241,44 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
   entry.state.selected = entry.leaveParent ? 0 : selected;
   if (change & (VIEW_BOUND | VIEW_SELECTED))
     ++entry.state.selectSequence;
-  ++entry.changes;
-  if (entry.sources > 0)
-    NotifyStateChanged(STATE_MEDIA_WINDOW);
+  Changed(entry);
+}
+
+bool KODI::QTUI::WaitForDirectory(int windowId,
+                                  IRunnable& job,
+                                  const std::function<void()>& render)
+{
+  CGUIWindowManager& windowManager = CServiceBroker::GetGUI()->GetWindowManager();
+  const CGUIWindow* window = windowManager.GetWindow(windowId);
+  SView* entry = FindView(windowId);
+  if (!window || !entry || entry->sources == 0 || !windowManager.IsNativeQtUi(*window))
+    return CGUIDialogBusy::Wait(&job, 100, true);
+
+  entry->state.loading = true;
+  entry->cancel = false;
+  Changed(*entry);
+  // the fetch runs on a thread of its own, as under the busy dialog, while the window is drawn
+  bool cancelled = false;
+  CThread thread(&job, "QtUiDirectory");
+  thread.Create();
+  while (!thread.Join(std::chrono::milliseconds(1)))
+  {
+    render();
+    // the window may have been closed meanwhile
+    entry = FindView(windowId);
+    if (!cancelled && entry && entry->cancel)
+    {
+      job.Cancel();
+      cancelled = true;
+    }
+  }
+  if ((entry = FindView(windowId)))
+  {
+    entry->state.loading = false;
+    entry->cancel = false;
+    Changed(*entry);
+  }
+  return !cancelled;
 }
 
 uint32_t KODI::QTUI::ViewBindCount(int windowId)
@@ -270,4 +366,33 @@ bool CMediaWindowSource::Act(const CFileItem* item, int hint, int action)
     return false;
   CGUIMessage message(GUI_MSG_CLICKED, entry->view->GetCurrentControl(), m_windowId, action);
   return window->OnMessage(message);
+}
+
+void CMediaWindowSource::CancelLoad()
+{
+  if (SView* entry = FindView(m_windowId); entry && entry->state.loading)
+    entry->cancel = true;
+}
+
+bool CMediaWindowSource::SendAction(int action, const std::string& text)
+{
+  SView* entry = FindView(m_windowId);
+  CGUIWindow* window = Window(m_windowId);
+  CGUIControl* control =
+      entry && entry->view && window ? window->GetControl(entry->view->GetCurrentControl()) : nullptr;
+  if (!control || !control->IsContainer())
+    return false;
+  std::wstring unicode;
+  g_charsetConverter.utf8ToW(text, unicode);
+  const CAction message = action == KEY_UNICODE && !unicode.empty() ? CAction(action, unicode[0])
+                                                                       : CAction(action);
+  if (!control->OnAction(message))
+    return false;
+  // the container moved its selection, as the window would have it move
+  const int selected = entry->view->GetSelectedItem() - entry->first;
+  entry->leaveParent = selected < 0 && !entry->items.empty();
+  entry->state.selected = entry->leaveParent ? 0 : selected;
+  ++entry->state.selectSequence;
+  Changed(*entry);
+  return true;
 }

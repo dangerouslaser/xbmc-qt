@@ -56,6 +56,8 @@ public:
   int RequestItemDetails(const std::string& mediaType, int dbId) override;
   int OpenMediaWindow(int windowId) override;
   void SelectMediaItem(int handle, int row) override;
+  void CancelMediaLoad(int handle) override;
+  void SendMediaAction(int handle, int action, const std::string& text) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -116,6 +118,7 @@ private:
     double pendingAt{0};
     int pendingSelected{0};
     std::vector<std::pair<std::string, int>> history; //!< parent directories, selected row
+    std::vector<std::pair<std::string, int>> historyBefore; //!< restored by a cancelled load
     MediaWindowState mediaState;
     MediaWindowState mediaSent;
   };
@@ -128,6 +131,7 @@ private:
     int selected{0};
   };
   void LoadDirectory(OpenedList& opened, const std::string& path, int selected);
+  std::vector<LetterInfo> Letters(const std::string& path) const;
   int ListSize(const std::string& path) const;
   ListState StateOf(const OpenedList& opened) const;
   const ItemData* FindListItem(int handle, int row) const;

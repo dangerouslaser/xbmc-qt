@@ -883,6 +883,68 @@ void CFixtureBackend::SelectMediaItem(int handle, int row)
     m_opened[handle].mediaState.selected = row;
 }
 
+void CFixtureBackend::CancelMediaLoad(int handle)
+{
+  if (handle < 0 || handle >= static_cast<int>(m_opened.size()) || m_opened[handle].pending.empty())
+    return;
+  OpenedList& opened = m_opened[handle];
+  Log("cancel " + opened.pending);
+  opened.pending.clear();
+  opened.history = opened.historyBefore;
+}
+
+void CFixtureBackend::SendMediaAction(int handle, int action, const std::string& text)
+{
+  if (handle < 0 || handle >= static_cast<int>(m_opened.size()) || !m_opened[handle].media)
+    return;
+  OpenedList& opened = m_opened[handle];
+  MediaWindowState& state = opened.mediaState;
+  const std::vector<LetterInfo>& letters = state.letters;
+  if (letters.empty())
+    return;
+  // the letter run the selection is in
+  size_t at = 0;
+  while (at + 1 < letters.size() && letters[at + 1].row <= state.selected)
+    ++at;
+  int row = -1;
+  if (action == 140 && at + 1 < letters.size()) // next letter
+    row = letters[at + 1].row;
+  else if (action == 141) // previous letter
+    row = letters[state.selected > letters[at].row || at == 0 ? at : at - 1].row;
+  else if (action == 0xFFFE && !text.empty()) // a typed letter
+  {
+    for (const LetterInfo& letter : letters)
+    {
+      if (Lower(letter.letter) == Lower(text.substr(0, 1)))
+      {
+        row = letter.row;
+        break;
+      }
+    }
+  }
+  Log("letter action " + std::to_string(action) + " " + text + " -> " + std::to_string(row));
+  if (row < 0)
+    return;
+  state.selected = row;
+  ++state.selectSequence;
+}
+
+std::vector<LetterInfo> CFixtureBackend::Letters(const std::string& path) const
+{
+  std::vector<LetterInfo> letters;
+  const auto it = m_lists.find(path);
+  if (it == m_lists.end())
+    return letters;
+  for (size_t i = 0; i < it->second.items.size(); ++i)
+  {
+    const std::string& title = it->second.items[i].title;
+    const std::string letter = QString::fromStdString(title).left(1).toUpper().toStdString();
+    if (letters.empty() || letters.back().letter != letter)
+      letters.push_back({letter, static_cast<int>(i)});
+  }
+  return letters;
+}
+
 void CFixtureBackend::LoadDirectory(OpenedList& opened, const std::string& path, int selected)
 {
   opened.pending = path;
@@ -911,6 +973,7 @@ bool CFixtureBackend::MediaBack()
       return false;
     }
     const auto [path, row] = opened.history.back();
+    opened.historyBefore = opened.history;
     opened.history.pop_back();
     Log("back " + path);
     LoadDirectory(opened, path, row);
@@ -937,10 +1000,21 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
     if (list.media)
     {
       MediaWindowState& state = list.mediaState;
+      state.loading = !list.pending.empty() && m_clock < list.pendingAt;
       if (!list.pending.empty() && m_clock >= list.pendingAt)
       {
         // the window gives its view the new directory and selects in it
+        const std::string from = list.path;
         list.path = std::exchange(list.pending, {});
+        if (list.path != from)
+        {
+          state.navigation = from.empty()                     ? Navigation::Jump
+                             : list.path.starts_with(from) ? Navigation::Down
+                             : from.starts_with(list.path) ? Navigation::Up
+                                                           : Navigation::Jump;
+          ++state.navigationSequence;
+        }
+        state.letters = Letters(list.path);
         const auto directory = m_mediaDirectories.find(list.path);
         const MediaDirectory none;
         const MediaDirectory& d = directory != m_mediaDirectories.end() ? directory->second : none;
@@ -1089,6 +1163,7 @@ bool CFixtureBackend::DoListItemAction(int handle, int row, int action)
   if (item && item->isFolder && action == 7 && m_opened[handle].media)
   {
     OpenedList& opened = m_opened[handle];
+    opened.historyBefore = opened.history;
     opened.history.emplace_back(opened.path, row);
     LoadDirectory(opened, item->path, -1);
   }

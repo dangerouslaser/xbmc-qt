@@ -205,9 +205,12 @@ QTUI_STATE_OBJECT(player, Player)
 QTUI_STATE_OBJECT(settings, Settings)
 #undef QTUI_STATE_OBJECT
 
-bool CKodiNative::TriggerAction(int id, const QString& name)
+bool CKodiNative::TriggerAction(int id,
+                                const QString& name,
+                                unsigned int holdTime,
+                                const QString& text)
 {
-  CActionEvent action(id, name, g_inputWindow);
+  CActionEvent action(id, name, g_inputWindow, static_cast<int>(holdTime), text);
   Q_EMIT actionTriggered(&action);
   return action.accepted();
 }

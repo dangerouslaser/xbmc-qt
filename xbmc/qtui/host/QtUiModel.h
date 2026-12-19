@@ -95,6 +95,8 @@ protected:
   const std::vector<ItemRow>& Rows() const { return m_rows; }
   //! Called after the rows changed, before countChanged.
   virtual void RowsChanged() {}
+  //! act() and the like do nothing while this is false.
+  virtual bool AcceptsActions() const { return true; }
 
 private:
   void Apply(std::vector<ItemRow>&& rows);
@@ -213,8 +215,20 @@ class CMediaWindow : public CItemListModel, public QQmlParserStatus
   Q_PROPERTY(QObject* current READ current CONSTANT)
   Q_PROPERTY(QVariantMap view READ view NOTIFY viewChanged)
   Q_PROPERTY(QVariantList views READ views NOTIFY viewChanged)
+  Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+  Q_PROPERTY(Navigation navigation READ navigation NOTIFY directoryChanged)
+  Q_PROPERTY(QVariantList letters READ letters NOTIFY lettersChanged)
 
 public:
+  //! Where the window went to show the directory it shows.
+  enum Navigation
+  {
+    Jump,
+    Down, //!< into a folder of the last one
+    Up, //!< to a parent of the last one
+  };
+  Q_ENUM(Navigation)
+
   explicit CMediaWindow(QObject* parent = nullptr);
   ~CMediaWindow() override;
 
@@ -236,6 +250,19 @@ public:
   //! { id, type, label } of the view shown
   QVariantMap view() const;
   QVariantList views() const;
+  //! The window fetches a directory; it shows the last one meanwhile, and acts on none.
+  bool loading() const { return m_state.loading; }
+  Navigation navigation() const { return static_cast<Navigation>(m_state.navigation); }
+  //! [{letter, row}]: the first row of each run of rows whose sort label starts alike
+  QVariantList letters() const;
+
+  //! Stop the window's directory fetch; it stays where it is.
+  Q_INVOKABLE void cancelLoad();
+  /*!
+   * \brief Let the window's view handle an action on its list as it would: next and previous
+   * letter, the SMS jumps, a typed character (\p text). The selection moves, as windowSelected().
+   */
+  Q_INVOKABLE void sendAction(int action, const QString& text = QString());
 
   void Apply(const MediaWindowState& state);
 
@@ -246,9 +273,14 @@ Q_SIGNALS:
   //! The window set the selection (a new directory, a restored or a found item).
   void windowSelected();
   void viewChanged();
+  void loadingChanged();
+  void lettersChanged();
+  //! Another directory replaces the rows, right after this; the old rows are still there.
+  void navigating(KODI::QTUI::CMediaWindow::Navigation navigation);
 
 protected:
   void RowsChanged() override;
+  bool AcceptsActions() const override { return !m_state.loading; }
 
 private:
   void UpdateCurrent();

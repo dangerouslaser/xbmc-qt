@@ -48,7 +48,9 @@ by 16.67 ms; nothing happens between commands.
 
 | Command | |
 | --- | --- |
-| `key <name> [hold]` | `SendAction` with the key and Kodi's action id, then one frame. `hold` marks it a key repeat. Names: `left right up down pageup pagedown select back info menu home end play pause playpause stop next previous forward rewind` |
+| `key <name> [hold [ms]]` | `SendAction` with the key and Kodi's action id, then one frame. `hold` marks it a key repeat, held for `ms`. Names: `left right up down pageup pagedown select back info menu home end play pause playpause stop next previous forward rewind`. Back that the window declines goes up a level of a media window |
+| `holdkey <name> <ms>` | the key held for `ms`: pressed, then repeated every 50 ms with its hold time, as a remote repeats |
+| `type <char>` | a typed character, as Kodi's `KEY_UNICODE` action |
 | `action <id> <name>` | an action with no key, to `Kodi.actionTriggered` |
 | `wait <ms>` | run frames for that long |
 | `settle` | run frames until the scene is idle (`--idle`), at most 30 s |
@@ -217,7 +219,12 @@ A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:
   not listed).
 * Selecting a folder loads its path the same way; `key back` that the QML
   does not accept goes back to the previous directory with its selection,
-  and is printed as leaving the window from the first one.
+  and is printed as leaving the window from the first one. Until the
+  directory is ready the window is `loading` with the old rows;
+  `cancelLoad()` keeps the old directory.
+* `letters` are the first letters of the items' titles; `sendAction()`
+  moves to the next (140) or previous (141) letter, or to the first item
+  of a typed letter.
 
 ### Textures
 
