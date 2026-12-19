@@ -382,6 +382,24 @@ details, starts on the row Kodi selected, and gives it `act(row,
 dialog keeps its converted QML) shows heading 1 and text 9 and clicks
 buttons 11, 10 and 12.
 
+`native/VideoOSD.qml` and `native/DialogSeekBar.qml` are drawn over
+full-screen video, and `CGUIDialogVideoOSD` and `CGUIDialogSeekBar` stay
+their controllers: Kodi opens and closes them as before (the OSD by the
+OSD key, Back, a DVD menu; the seek bar by its `<visible>` conditions:
+seeking, paused, winding, info shown, the OSD up) and closes the OSD's
+settings dialogs with it. The QML plays the player only through
+`Kodi.player`'s commands, as clicks of the stand-in buttons would not run
+their `<onclick>` actions, and opens the OSD's dialogs (audio, subtitle
+and video settings, bookmarks, process info, PVR channels and guide) by
+built-ins; those stay converted. Seeks the OSD makes on its bar are its
+own (stepped, held keys stepping further, made once the keys rest); Kodi's
+own seeking (keys in full screen) is drawn by the seek bar from
+`seekTarget`. The seek bar is empty while the OSD is up, as the OSD has a
+bar of its own. Both follow playback time only while shown, so neither
+costs a frame while closed. `VideoFullScreen` stays converted: guilib
+renders the video from that window's `Render()` and marks its dirty
+regions in `Process()`, which a native window skips.
+
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
 window opens and whenever its view is given items, and the window's
@@ -478,7 +496,8 @@ what the setters take), `video` (`width`, `height`, `codec`, `hdrType`,
 `aspect`, `audioCodec`, `audioChannels`, `audioLanguage`), and for live TV
 `live` (`channelName`, `channelNumber`, `channelIcon`, `title`, `start`,
 `end` in ms since the epoch, `nextTitle`, `recording`, `canRecord`,
-`timeshift`; read again every 30 s).
+`timeshift`; read again every 30 s). `Style.streamBadges()` makes badges
+of `video`.
 
 The player's methods are commands (`PlayerCommand`), queued and applied on
 Kodi's main loop in order; they never wait, also while the main loop is

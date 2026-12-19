@@ -51,6 +51,38 @@ QtObject {
     readonly property int move: 320
     readonly property int slow: 520
 
+    // Badges for what a stream is (Kodi.player.video, or the first video and
+    // audio stream of a library item): resolution, HDR, audio codec, channels.
+    function streamBadges(width, height, hdrType, audioCodec, audioChannels) {
+        const list = []
+        if (width >= 3200 || height >= 2000)
+            list.push("4K")
+        else if (width >= 1280 || height >= 720)
+            list.push("HD")
+        else if (width > 0)
+            list.push("SD")
+        const hdr = { dolbyvision: "DOLBY VISION", hdr10: "HDR10", hdr10plus: "HDR10+", hlg: "HLG" }
+        if (hdr[hdrType])
+            list.push(hdr[hdrType])
+        const codecs = { truehd: "TrueHD", eac3: "DD+", ac3: "DD", dtshd_ma: "DTS-HD MA",
+                         dtshd_hra: "DTS-HD", dca: "DTS", dts: "DTS", flac: "FLAC" }
+        if (codecs[audioCodec])
+            list.push(codecs[audioCodec])
+        const channels = { 8: "7.1", 7: "6.1", 6: "5.1", 2: "STEREO" }
+        if (channels[audioChannels])
+            list.push(channels[audioChannels])
+        return list
+    }
+
+    // A playback time in ms as Kodi shows it: h:mm:ss, or m:ss when the whole
+    // is shorter than an hour.
+    function playTime(ms, totalMs) {
+        const s = Math.floor(Math.max(ms, 0) / 1000)
+        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60
+        const pad = n => (n < 10 ? "0" : "") + n
+        return h > 0 || totalMs >= 3600000 ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec)
+    }
+
     // Kodi's label without the mark it gives an "all" item ("* All seasons").
     function plainLabel(label) {
         return label.replace(/^\* +/, "")
