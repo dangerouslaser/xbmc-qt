@@ -60,6 +60,14 @@ public:
   std::string GetLabel2() const override;
 
   unsigned int GetCursorPosition() const;
+#ifdef HAVE_QTUI
+  //! What is shown in place of the text while it is empty and the edit not focused.
+  std::string GetHint() const { return m_hintInfo.GetLabel(GetParentID()); }
+  //! Whether ProcessText() draws a cursor.
+  bool HasCursor() const;
+  //! Whether the cursor is in the shown phase of its blink.
+  bool IsCursorShown() const { return !m_cursorBlinkEnabled || (m_cursorBlink % 64) <= 32; }
+#endif
   void SetCursorPosition(unsigned int iPosition);
 
   void SetInputType(INPUT_TYPE type, const CVariant& heading);

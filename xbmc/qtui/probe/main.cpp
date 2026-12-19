@@ -217,6 +217,7 @@ public:
   std::map<int, ContainerState> containers;
   std::map<int, std::vector<ChildInfo>> groups;
   std::map<std::string, int> boolWindows; //!< expression -> window it was registered for
+  std::map<int, uint64_t> itemGenerations; //!< item index -> generation, as CGUIListItem's
   int labelRegistrations{0};
   int64_t getCalls{0};
 
@@ -228,6 +229,7 @@ public:
   bool GetBool(int handle, const ItemRef&) override
   {
     ++getCalls;
+    ++m_boolPolls[handle];
     auto it = bools.find(m_boolNames[handle]);
     return it != bools.end() && it->second;
   }
@@ -238,15 +240,29 @@ public:
     m_fallbacks[handle] = fallback;
     return handle;
   }
-  std::string GetLabel(int handle, const ItemRef&) override
+  std::string GetLabel(int handle, const ItemRef& item) override
   {
     ++getCalls;
-    // "$INFO[name]" -> labels["name"]
+    // "$INFO[name]" -> labels["name"], for an item labels["name<index>"]
     const std::string& label = m_labelNames[handle];
     const size_t open = label.find('[');
-    const std::string name = label.substr(open + 1, label.size() - open - 2);
+    std::string name = label.substr(open + 1, label.size() - open - 2);
+    ++m_labelPolls[handle];
+    if (item.index >= 0)
+      name += std::to_string(item.index);
     auto it = labels.find(name);
     return it != labels.end() && !it->second.empty() ? it->second : m_fallbacks[handle];
+  }
+  bool UpdateLabel(int handle, const ItemRef& item, std::string& label, uint64_t& stamp) override
+  {
+    if (item.index >= 0)
+    {
+      const uint64_t generation = itemGenerations[item.index];
+      if (generation != 0 && generation == stamp)
+        return false;
+      stamp = generation;
+    }
+    return IBackend::UpdateLabel(handle, item, label, stamp);
   }
   ControlState GetControl(int, int id) override
   {
@@ -349,6 +365,18 @@ public:
   }
   bool loadedOnMainThread{false};
 
+  //! Times an expression or a "$INFO[name]" label was asked for.
+  int64_t Polls(const std::string& name) const
+  {
+    for (size_t i = 0; i < m_boolNames.size(); ++i)
+      if (m_boolNames[i] == name)
+        return m_boolPolls[i];
+    for (size_t i = 0; i < m_labelNames.size(); ++i)
+      if (m_labelNames[i] == "$INFO[" + name + "]")
+        return m_labelPolls[i];
+    return 0;
+  }
+
 private:
   static int Handle(std::vector<std::string>& names, const std::string& name)
   {
@@ -361,6 +389,8 @@ private:
 
   std::vector<std::string> m_boolNames;
   std::vector<std::string> m_labelNames;
+  std::vector<int64_t> m_boolPolls = std::vector<int64_t>(1000);
+  std::vector<int64_t> m_labelPolls = std::vector<int64_t>(1000);
   std::map<int, std::string> m_fallbacks;
   std::mutex m_mutex;
   std::map<std::string, int> loads;
@@ -441,6 +471,10 @@ Item {
         x: 0; y: 200; width: 300; height: 200; source: "nine"
         borderLeft: 10; borderTop: 10; borderRight: 10; borderBottom: 10
     }
+    Texture {
+        x: 0; y: 450; width: 100; height: 4; source: "nine"
+        borderLeft: 10; borderTop: 10; borderRight: 10; borderBottom: 10
+    }
     Texture { x: 400; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Keep }
     Texture { x: 600; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Keep; alignY: -1 }
     Texture { x: 800; y: 200; width: 100; height: 100; source: "wide"; aspect: Texture.Scale }
@@ -509,6 +543,69 @@ Item {
 }
 )";
 
+// Objects in items that cannot be seen are not polled; what shows them updates them in the same frame.
+const char* VISIBILITY_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    property bool open: false
+    readonly property color good: "#00ff00"
+    readonly property color bad: "#ff0000"
+
+    // hidden by its own condition
+    Item {
+        y: 1600
+        visible: shown.value
+        InfoBool { id: shown; expression: "shown" }
+        InfoLabel { id: own; text: "$INFO[own]" }
+        Rectangle { width: 50; height: 50; color: own.value === "now" ? root.good : root.bad }
+        Item {
+            InfoLabel { id: inner; text: "$INFO[inner]" }
+            Rectangle { x: 100; width: 50; height: 50; color: inner.value === "now" ? root.good : root.bad }
+        }
+        Item {
+            visible: nested.value
+            InfoBool { id: nested; expression: "nested" }
+            Item {
+                InfoLabel { id: deep; text: "$INFO[deep]" }
+                Rectangle { x: 200; width: 50; height: 50; color: deep.value === "now" ? root.good : root.bad }
+            }
+        }
+    }
+    // fading out: transparent, still visible
+    Item {
+        opacity: 0
+        InfoLabel { text: "$INFO[faded]" }
+    }
+    // a pooled item laid out by Qt.callLater(), as KContainer reuses its layouts
+    Item {
+        id: list
+        y: 1700
+        ContainerState { id: cs; controlId: 70; onCursorChanged: Qt.callLater(list.relayout) }
+        function relayout() {
+            cell.visible = cs.cursor >= 0;
+            if (cs.cursor >= 0)
+                cell.itemIndex = cs.cursor;
+        }
+        Item {
+            id: cell
+            visible: false
+            property int itemIndex: -1
+            Item {
+                InfoLabel { id: item; text: "$INFO[item]"; containerId: 70; itemIndex: cell.itemIndex }
+                InfoLabel { text: "$INFO[timed]"; containerId: 70; itemIndex: cell.itemIndex; infoUpdate: 100 }
+                Rectangle {
+                    width: 50; height: 50
+                    color: item.value === "second" ? root.good : (item.value === "first" ? "#0000ff" : root.bad)
+                }
+            }
+        }
+    }
+}
+)";
+
 bool WriteFile(const std::string& path, const char* text)
 {
   FILE* f = std::fopen(path.c_str(), "w");
@@ -551,6 +648,78 @@ bool Near(const Pixel& p, int r, int g, int b, int a, int tolerance = 3)
   return p.Near(r, g, b, a, tolerance);
 }
 
+void VisibilityChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
+{
+  backend.containers[70] = ContainerState{.exists = true, .itemCount = 2, .cursor = -1};
+  backend.labels["item0"] = "first";
+  backend.labels["item1"] = "second";
+  Check(host.OpenWindow(40, "Visibility"), "the visibility window opens", host.GetError());
+  Settle(host, now);
+
+  auto polled = [&](const std::vector<std::string>& names)
+  {
+    std::vector<int64_t> before;
+    for (const std::string& name : names)
+      before.push_back(backend.Polls(name));
+    CountDraws(host, now, 10);
+    std::string polls;
+    for (size_t i = 0; i < names.size(); ++i)
+      polls += names[i] + "=" + std::to_string(backend.Polls(names[i]) - before[i]) + " ";
+    return polls;
+  };
+  std::string polls = polled({"shown", "nested", "own", "inner", "deep", "faded", "item"});
+  Check(polls == "shown=10 nested=0 own=0 inner=0 deep=0 faded=10 item=0 ",
+        "only what can be seen and what shows a hidden item is polled", polls);
+
+  backend.bools["shown"] = true;
+  backend.bools["nested"] = true;
+  backend.labels["own"] = backend.labels["inner"] = backend.labels["deep"] = "now";
+  bool drew = host.Frame(now += 16);
+  Check(drew && Near(reader.At(25, 1625), 0, 255, 0, 255) &&
+            Near(reader.At(125, 1625), 0, 255, 0, 255) &&
+            Near(reader.At(225, 1625), 0, 255, 0, 255),
+        "a shown item is current in the frame that shows it",
+        reader.At(25, 1625).Str() + reader.At(125, 1625).Str() + reader.At(225, 1625).Str());
+  polls = polled({"shown", "nested", "own", "inner", "deep"});
+  Check(polls == "shown=10 nested=10 own=10 inner=10 deep=10 ", "shown items are polled", polls);
+
+  backend.containers[70].cursor = 0;
+  drew = host.Frame(now += 16);
+  Check(drew && Near(reader.At(25, 1725), 0, 0, 255, 255),
+        "an item laid out by Qt.callLater() shows in the same frame", reader.At(25, 1725).Str());
+  backend.containers[70].cursor = -1;
+  host.Frame(now += 16);
+  polls = polled({"item"});
+  Check(Near(reader.At(25, 1725), 0, 0, 0, 0) && polls == "item=0 ",
+        "a pooled item is not polled while hidden", polls);
+  backend.containers[70].cursor = 1;
+  drew = host.Frame(now += 16);
+  Check(drew && Near(reader.At(25, 1725), 0, 255, 0, 255),
+        "a reused item shows its new item in the frame that shows it", reader.At(25, 1725).Str());
+
+  backend.itemGenerations[1] = 5;
+  host.Frame(now += 16);
+  backend.labels["item1"] = "changed";
+  polls = polled({"item", "timed"});
+  Check(polls == "item=0 timed=1 " || polls == "item=0 timed=2 ",
+        "an item label is evaluated again only when its item changes or infoUpdate passes", polls);
+  backend.itemGenerations[1] = 6;
+  drew = host.Frame(now += 16);
+  Check(drew && Near(reader.At(25, 1725), 255, 0, 0, 255),
+        "a changed item updates its labels in that frame", reader.At(25, 1725).Str());
+
+  backend.bools["shown"] = false;
+  backend.labels["inner"] = "later";
+  CountDraws(host, now, 2);
+  backend.bools["shown"] = true;
+  drew = host.Frame(now += 16);
+  Check(drew && Near(reader.At(125, 1625), 255, 0, 0, 255),
+        "an item shown again catches up in that frame", reader.At(125, 1625).Str());
+
+  host.DestroyAllWindows();
+  Settle(host, now);
+}
+
 void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
 {
   char dirTemplate[] = "/tmp/qtui-probe-XXXXXX";
@@ -561,6 +730,7 @@ void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t
   WriteFile(dir + "/WinB.qml", WIN_B_QML);
   WriteFile(dir + "/WinScaled.qml", WIN_SCALED_QML);
   WriteFile(dir + "/Broken.qml", BROKEN_QML);
+  WriteFile(dir + "/Visibility.qml", VISIBILITY_QML);
   host.SetSkinDir(dir);
 
   Check(host.HasWindow("Types") && !host.HasWindow("Nope"), "HasWindow finds the QML files");
@@ -650,6 +820,11 @@ void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t
   Check(nine, "nine-patch keeps its borders",
         reader.At(5, 205).Str() + reader.At(150, 205).Str() + reader.At(5, 300).Str() +
             reader.At(150, 300).Str() + reader.At(294, 394).Str() + reader.At(295, 300).Str() + reader.At(270, 300).Str());
+  Check(!Near(reader.At(50, 445), 0, 0, 0, 0) && !Near(reader.At(50, 459), 0, 0, 0, 0) &&
+            Near(reader.At(50, 442), 0, 0, 0, 0) && Near(reader.At(50, 462), 0, 0, 0, 0),
+        "borders keep their size in an item smaller than them, overlapping",
+        reader.At(50, 442).Str() + reader.At(50, 445).Str() + reader.At(50, 459).Str() +
+            reader.At(50, 462).Str());
   Check(Near(reader.At(450, 215), 0, 0, 0, 0) && Near(reader.At(425, 250), 255, 0, 0, 255) &&
             Near(reader.At(475, 250), 0, 0, 255, 255) && Near(reader.At(450, 285), 0, 0, 0, 0),
         "Keep fits and centres");
@@ -753,6 +928,8 @@ void KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t
   Check(Near(reader.At(25, 1025), 0, 255, 0, 255), "the reopened window has the current state");
   host.DestroyAllWindows();
   Settle(host, now);
+
+  VisibilityChecks(host, backend, reader, now);
 }
 
 } // namespace
@@ -927,6 +1104,14 @@ int main(int argc, char** argv)
   host.SetRootProperty("busy", false);
   host.SetRootProperty("visible", false);
   KodiChecks(host, backend, reader, now);
+
+  while (glGetError() != GL_NO_ERROR)
+    ;
+  const GLuint target = host.GetTexture();
+  const bool resized = host.Resize(WIDTH / 2, HEIGHT / 2);
+  Check(resized && host.Frame(now += 16) && host.GetTexture() != target &&
+            glGetError() == GL_NO_ERROR && !host.Resize(WIDTH / 2, HEIGHT / 2),
+        "a resize renders into a new target");
 
   Check(eglGetCurrentContext() == context && eglGetCurrentSurface(EGL_DRAW) == surface,
         "the host context is current at the end");

@@ -15,6 +15,9 @@
 #include "GUIControlProfiler.h"
 #include "GUIInfoManager.h"
 #include "GUIWindowManager.h"
+#ifdef HAVE_QTUI
+#include "GUITexture.h"
+#endif
 #include "ServiceBroker.h"
 #include "addons/Skin.h"
 #include "input/WindowTranslator.h"
@@ -34,6 +37,7 @@
 
 #include <mutex>
 #include <ranges>
+#include <utility>
 
 using namespace KODI;
 
@@ -334,7 +338,15 @@ void CGUIWindow::DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyregi
 
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
   CServiceBroker::GetWinSystem()->GetGfxContext().AddGUITransform();
+#ifdef HAVE_QTUI
+  const bool skipLoad = std::exchange(
+      CGUITexture::s_qtSkipLoad,
+      CServiceBroker::GetGUI()->GetWindowManager().IsDrawnByQtUi(*this));
+#endif
   CGUIControlGroup::DoProcess(currentTime, dirtyregions);
+#ifdef HAVE_QTUI
+  CGUITexture::s_qtSkipLoad = skipLoad;
+#endif
   CServiceBroker::GetWinSystem()->GetGfxContext().RemoveTransform();
 
   if (m_active)
@@ -794,7 +806,15 @@ void CGUIWindow::AllocResources(bool forceLoad /*= false */)
 #endif
 
   // and now allocate resources
+#ifdef HAVE_QTUI
+  const bool skipLoad = std::exchange(
+      CGUITexture::s_qtSkipLoad,
+      CServiceBroker::GetGUI()->GetWindowManager().IsDrawnByQtUi(*this));
+#endif
   CGUIControlGroup::AllocResources();
+#ifdef HAVE_QTUI
+  CGUITexture::s_qtSkipLoad = skipLoad;
+#endif
 
 #ifdef _DEBUG
   const auto end = std::chrono::steady_clock::now();

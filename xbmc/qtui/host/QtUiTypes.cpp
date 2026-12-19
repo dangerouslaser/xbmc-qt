@@ -14,11 +14,23 @@
 
 #include <QtQml/QQmlEngine>
 #include <QtQml/qqml.h>
+#include <QtQuick/QQuickItem>
 
 using namespace KODI::QTUI;
 
 namespace
 {
+
+//! The nearest item an object belongs to.
+const QQuickItem* AnchorOf(const QObject* object)
+{
+  for (const QObject* p = object->parent(); p; p = p->parent())
+  {
+    if (const auto* item = qobject_cast<const QQuickItem*>(p))
+      return item;
+  }
+  return nullptr;
+}
 
 IBackend* Backend()
 {
@@ -42,6 +54,7 @@ void KODI::QTUI::RegisterQmlTypes()
   qmlRegisterType<CInfoLabel>(uri, 1, 0, "InfoLabel");
   qmlRegisterType<CControlState>(uri, 1, 0, "ControlState");
   qmlRegisterType<CContainerState>(uri, 1, 0, "ContainerState");
+  qmlRegisterType<CWindowState>(uri, 1, 0, "WindowState");
   qmlRegisterType<CGroupState>(uri, 1, 0, "GroupState");
   qmlRegisterType<CTextureItem>(uri, 1, 0, "Texture");
   g_singleton = new CKodiSingleton;
@@ -66,6 +79,12 @@ void CBackendObject::componentComplete()
   Refresh(Backend());
 }
 
+void CBackendObject::NoteChange()
+{
+  if (SHostContext* context = HostContext())
+    context->registry.NoteChange();
+}
+
 void CBackendObject::InputsChanged()
 {
   if (m_complete)
@@ -78,7 +97,7 @@ void CBackendObject::SetPolled(bool polled)
   if (!context)
     return;
   if (polled)
-    context->registry.Add(this);
+    context->registry.Add(this, AnchorOf(this), DrivesVisibility());
   else
     context->registry.Remove(this);
 }
@@ -137,6 +156,7 @@ void CInfoBool::SetValue(bool value)
   if (m_value == value)
     return;
   m_value = value;
+  NoteChange();
   Q_EMIT valueChanged();
 }
 
@@ -190,6 +210,14 @@ void CInfoLabel::setImage(bool image)
   InputsChanged();
 }
 
+void CInfoLabel::setInfoUpdate(int ms)
+{
+  if (m_infoUpdate == ms)
+    return;
+  m_infoUpdate = ms;
+  Q_EMIT infoUpdateChanged();
+}
+
 void CInfoLabel::Refresh(IBackend* backend)
 {
   const QChar dollar('$');
@@ -199,6 +227,7 @@ void CInfoLabel::Refresh(IBackend* backend)
   {
     SetPolled(false);
     m_raw.clear();
+    m_stamp = 0;
     SetValue(m_text.isEmpty() ? m_fallback : m_text);
     return;
   }
@@ -208,17 +237,24 @@ void CInfoLabel::Refresh(IBackend* backend)
                        : backend->RegisterLabel(m_windowId, m_text.toStdString(),
                                                 m_fallback.toStdString());
   SetPolled(true);
-  m_raw = backend->GetLabel(m_handle, m_item);
+  m_stamp = 0;
+  backend->UpdateLabel(m_handle, m_item, m_raw, m_stamp);
   SetValue(QString::fromStdString(m_raw));
 }
 
 void CInfoLabel::Poll(IBackend& backend)
 {
-  std::string raw = backend.GetLabel(m_handle, m_item);
-  if (raw == m_raw)
-    return;
-  m_raw = std::move(raw);
-  SetValue(QString::fromStdString(m_raw));
+  if (m_infoUpdate > 0)
+  {
+    const int64_t now = HostContext()->registry.Now();
+    if (now - m_updated >= m_infoUpdate)
+    {
+      m_updated = now;
+      m_stamp = 0;
+    }
+  }
+  if (backend.UpdateLabel(m_handle, m_item, m_raw, m_stamp))
+    SetValue(QString::fromStdString(m_raw));
 }
 
 void CInfoLabel::SetValue(const QString& value)
@@ -226,6 +262,7 @@ void CInfoLabel::SetValue(const QString& value)
   if (m_value == value)
     return;
   m_value = value;
+  NoteChange();
   Q_EMIT valueChanged();
 }
 
@@ -260,6 +297,7 @@ void CControlState::SetState(const ControlState& state)
   if (state == m_state)
     return;
   const ControlState old = std::exchange(m_state, state);
+  NoteChange();
   if (old.exists != state.exists)
     Q_EMIT existsChanged();
   if (old.visible != state.visible)
@@ -282,6 +320,54 @@ void CControlState::SetState(const ControlState& state)
     Q_EMIT valueChanged();
   if (old.scroll != state.scroll)
     Q_EMIT scrollChanged();
+  if (old.x != state.x)
+    Q_EMIT xChanged();
+  if (old.y != state.y)
+    Q_EMIT yChanged();
+  if (old.width != state.width)
+    Q_EMIT widthChanged();
+  if (old.height != state.height)
+    Q_EMIT heightChanged();
+  if (old.cursor != state.cursor)
+    Q_EMIT cursorChanged();
+  if (old.cursorShown != state.cursorShown)
+    Q_EMIT cursorShownChanged();
+  if (old.hint != state.hint)
+    Q_EMIT hintChanged();
+}
+
+// WindowState
+
+void CWindowState::Refresh(IBackend* backend)
+{
+  SetPolled(backend != nullptr);
+  if (backend)
+    Poll(*backend);
+  else
+    SetState(WindowState{});
+}
+
+void CWindowState::Poll(IBackend& backend)
+{
+  SetState(backend.GetWindow(m_windowId));
+}
+
+void CWindowState::SetState(const WindowState& state)
+{
+  if (state == m_state)
+    return;
+  const WindowState old = std::exchange(m_state, state);
+  NoteChange();
+  if (old.exists != state.exists)
+    Q_EMIT existsChanged();
+  if (old.x != state.x)
+    Q_EMIT xChanged();
+  if (old.y != state.y)
+    Q_EMIT yChanged();
+  if (old.width != state.width)
+    Q_EMIT widthChanged();
+  if (old.height != state.height)
+    Q_EMIT heightChanged();
 }
 
 // ContainerState
@@ -315,6 +401,7 @@ void CContainerState::SetState(const ContainerState& state)
   if (state == m_state)
     return;
   const ContainerState old = std::exchange(m_state, state);
+  NoteChange();
   if (old.exists != state.exists)
     Q_EMIT existsChanged();
   if (old.focused != state.focused)
@@ -372,6 +459,7 @@ void CGroupState::SetChildren(std::vector<ChildInfo>&& children)
   if (children == m_children)
     return;
   m_children = std::move(children);
+  NoteChange();
   Q_EMIT childrenChanged();
 }
 

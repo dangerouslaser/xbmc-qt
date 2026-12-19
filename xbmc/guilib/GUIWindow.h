@@ -124,6 +124,10 @@ public:
   virtual bool IsDialogRunning() const { return false; }
   virtual bool IsModalDialog() const { return false; }
   virtual bool IsMediaWindow() const { return false; }
+#ifdef HAVE_QTUI
+  //! The window's top-left in skin coordinates, after its <origin> conditions.
+  CPoint GetOrigin() const { return GetPosition(); }
+#endif
   virtual bool HasListItems() const { return false; }
   virtual bool IsSoundEnabled() const { return true; }
   virtual CFileItemPtr GetCurrentListItem(int offset = 0) { return CFileItemPtr(); }

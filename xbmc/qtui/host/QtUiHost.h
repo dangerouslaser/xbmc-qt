@@ -45,6 +45,13 @@ public:
    */
   void SetSkinDir(const std::string& dir);
 
+  /*!
+   * \brief Render at a new output size. Windows opened before keep their old placement; destroy
+   * and open them again.
+   * \return true if the size changed
+   */
+  bool Resize(int width, int height);
+
   //! \param name the window's XML file name without its extension, e.g. "Home"
   bool HasWindow(const std::string& name) const;
 

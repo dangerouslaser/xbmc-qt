@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <QtCore/QMultiHash>
@@ -81,6 +82,8 @@ public:
   bool IsLoading() const { return m_loading > 0; }
   size_t Bytes() const { return m_bytes; }
   size_t Count() const { return m_entries.size(); }
+  //! Textures made since the last call and their bytes.
+  std::pair<int, size_t> TakeUploads() { return {std::exchange(m_uploads, 0), std::exchange(m_uploadBytes, 0)}; }
 
 private:
   void Loaded(uint64_t id, const QImage& image);
@@ -96,6 +99,8 @@ private:
   int m_loading{0};
   size_t m_bytes{0};
   size_t m_unused{0};
+  int m_uploads{0};
+  size_t m_uploadBytes{0};
 };
 
 //! QML type Texture: a skin texture with Kodi's aspect ratios, borders and colour diffuse.

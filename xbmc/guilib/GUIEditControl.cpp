@@ -584,6 +584,17 @@ void CGUIEditControl::SetHint(const GUIINFO::CGUIInfoLabel& hint)
   m_hintInfo = hint;
 }
 
+#ifdef HAVE_QTUI
+bool CGUIEditControl::HasCursor() const
+{
+  // as ProcessText() chooses what the label shows
+  if (!HasFocus() && GetDisplayedText().empty() && !GetHint().empty())
+    return false;
+  return (HasFocus() || GetParentID() == WINDOW_DIALOG_KEYBOARD) &&
+         m_inputType != INPUT_TYPE_READONLY;
+}
+#endif
+
 std::wstring CGUIEditControl::GetDisplayedText() const
 {
   std::wstring text(m_text2);

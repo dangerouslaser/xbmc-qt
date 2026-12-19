@@ -200,6 +200,8 @@ public:
 #ifdef HAVE_QTUI
   //! Destroy the Qt Quick UI, with the GUI's GL context current.
   void DestroyQtUi();
+  //! Whether the Qt Quick UI draws the window in place of guilib.
+  bool IsDrawnByQtUi(const CGUIWindow& window) const;
 #endif
 
   /*! \brief Register a dialog as active dialog

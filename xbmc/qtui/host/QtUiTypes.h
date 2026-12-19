@@ -51,6 +51,10 @@ protected:
   virtual void Refresh(IBackend* backend) = 0;
   void InputsChanged();
   void SetPolled(bool polled);
+  //! Outputs changed.
+  void NoteChange();
+  //! Whether the visibility of the item the object is declared in may follow the object.
+  virtual bool DrivesVisibility() const { return false; }
 
   int m_windowId{0};
   bool m_complete{false};
@@ -85,6 +89,7 @@ Q_SIGNALS:
 
 protected:
   void Refresh(IBackend* backend) override;
+  bool DrivesVisibility() const override { return true; }
 
 private:
   void SetValue(bool value);
@@ -103,6 +108,7 @@ class CInfoLabel : public CBackendObject
   Q_PROPERTY(int containerId READ containerId WRITE setContainerId NOTIFY containerIdChanged)
   Q_PROPERTY(int itemIndex READ itemIndex WRITE setItemIndex NOTIFY itemIndexChanged)
   Q_PROPERTY(bool image READ image WRITE setImage NOTIFY imageChanged)
+  Q_PROPERTY(int infoUpdate READ infoUpdate WRITE setInfoUpdate NOTIFY infoUpdateChanged)
   Q_PROPERTY(QString value READ value NOTIFY valueChanged)
 
 public:
@@ -119,6 +125,10 @@ public:
   //! True for a label that names a texture; see IBackend::RegisterImage().
   bool image() const { return m_image; }
   void setImage(bool image);
+  //! An item label is evaluated again when its item changes and, if not 0, every this many ms,
+  //! like an item layout's infoupdate.
+  int infoUpdate() const { return m_infoUpdate; }
+  void setInfoUpdate(int ms);
   QString value() const { return m_value; }
 
   void Poll(IBackend& backend) override;
@@ -129,6 +139,7 @@ Q_SIGNALS:
   void containerIdChanged();
   void itemIndexChanged();
   void imageChanged();
+  void infoUpdateChanged();
   void valueChanged();
 
 protected:
@@ -143,6 +154,9 @@ private:
   bool m_image{false};
   int m_handle{-1};
   std::string m_raw;
+  uint64_t m_stamp{0};
+  int m_infoUpdate{0};
+  int64_t m_updated{0};
   QString m_value;
 };
 
@@ -161,6 +175,13 @@ class CControlState : public CBackendObject
   Q_PROPERTY(QString texture READ texture NOTIFY textureChanged)
   Q_PROPERTY(qreal value READ value NOTIFY valueChanged)
   Q_PROPERTY(qreal scroll READ scroll NOTIFY scrollChanged)
+  Q_PROPERTY(qreal x READ x NOTIFY xChanged)
+  Q_PROPERTY(qreal y READ y NOTIFY yChanged)
+  Q_PROPERTY(qreal width READ width NOTIFY widthChanged)
+  Q_PROPERTY(qreal height READ height NOTIFY heightChanged)
+  Q_PROPERTY(int cursor READ cursor NOTIFY cursorChanged)
+  Q_PROPERTY(bool cursorShown READ cursorShown NOTIFY cursorShownChanged)
+  Q_PROPERTY(QString hint READ hint NOTIFY hintChanged)
 
 public:
   using CBackendObject::CBackendObject;
@@ -178,6 +199,13 @@ public:
   QString texture() const { return QString::fromStdString(m_state.texture); }
   qreal value() const { return m_state.value; }
   qreal scroll() const { return m_state.scroll; }
+  qreal x() const { return m_state.x; }
+  qreal y() const { return m_state.y; }
+  qreal width() const { return m_state.width; }
+  qreal height() const { return m_state.height; }
+  int cursor() const { return m_state.cursor; }
+  bool cursorShown() const { return m_state.cursorShown; }
+  QString hint() const { return QString::fromStdString(m_state.hint); }
 
   void Poll(IBackend& backend) override;
 
@@ -194,15 +222,60 @@ Q_SIGNALS:
   void textureChanged();
   void valueChanged();
   void scrollChanged();
+  void xChanged();
+  void yChanged();
+  void widthChanged();
+  void heightChanged();
+  void cursorChanged();
+  void cursorShownChanged();
+  void hintChanged();
 
 protected:
   void Refresh(IBackend* backend) override;
+  bool DrivesVisibility() const override { return true; }
 
 private:
   void SetState(const ControlState& state);
 
   int m_controlId{0};
   ControlState m_state;
+};
+
+//! The window's position and size as guilib has them now, for windows that move or size themselves.
+class CWindowState : public CBackendObject
+{
+  Q_OBJECT
+  Q_PROPERTY(bool exists READ exists NOTIFY existsChanged)
+  Q_PROPERTY(qreal x READ x NOTIFY xChanged)
+  Q_PROPERTY(qreal y READ y NOTIFY yChanged)
+  Q_PROPERTY(qreal width READ width NOTIFY widthChanged)
+  Q_PROPERTY(qreal height READ height NOTIFY heightChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+
+  bool exists() const { return m_state.exists; }
+  qreal x() const { return m_state.x; }
+  qreal y() const { return m_state.y; }
+  qreal width() const { return m_state.width; }
+  qreal height() const { return m_state.height; }
+
+  void Poll(IBackend& backend) override;
+
+Q_SIGNALS:
+  void existsChanged();
+  void xChanged();
+  void yChanged();
+  void widthChanged();
+  void heightChanged();
+
+protected:
+  void Refresh(IBackend* backend) override;
+
+private:
+  void SetState(const WindowState& state);
+
+  WindowState m_state;
 };
 
 class CContainerState : public CBackendObject

@@ -201,6 +201,12 @@ bool FromTexture(const CTexture* texture, KODI::QTUI::Image& image)
   return true;
 }
 
+uint64_t KeyOf(int windowId, int controlId)
+{
+  return (static_cast<uint64_t>(static_cast<uint32_t>(windowId)) << 32) |
+         static_cast<uint32_t>(controlId);
+}
+
 } // namespace
 
 CGuilibBackend::CGuilibBackend(CGUIWindowManager& windowManager) : m_windowManager(windowManager)
@@ -235,6 +241,7 @@ void CGuilibBackend::UnloadSkin()
   m_labels.clear();
   m_labelHandles.clear();
   m_containers.clear();
+  m_lookups.clear();
   BeginFrame();
 
   std::unique_lock lock(m_bundleMutex);
@@ -261,15 +268,37 @@ CGUIWindow* CGuilibBackend::FindWindow(int windowId)
   return m_window;
 }
 
+CGUIControl* CGuilibBackend::FindControl(int windowId, int controlId)
+{
+  const CGUIWindow* window = FindWindow(windowId);
+  if (!window)
+    return nullptr;
+
+  Lookup& lookup = m_lookups[KeyOf(windowId, controlId)];
+  const unsigned int generation = CGUIControlLookup::GetLookupGeneration();
+  if (lookup.window != window || lookup.generation != generation)
+  {
+    lookup.window = window;
+    lookup.generation = generation;
+    lookup.controls = window->GetLookupControlsOf(controlId);
+  }
+
+  // as CGUIControlLookup::GetControl() chooses
+  for (CGUIControl* control : lookup.controls)
+  {
+    if (control->IsVisible())
+      return control;
+  }
+  return lookup.controls.empty() ? nullptr : lookup.controls.front();
+}
+
 CGUIBaseContainer* CGuilibBackend::FindContainer(int windowId, int containerId)
 {
   if (windowId != m_containerWindowId || containerId != m_containerId)
   {
     m_containerWindowId = windowId;
     m_containerId = containerId;
-    m_container = nullptr;
-    if (CGUIWindow* window = FindWindow(windowId))
-      m_container = dynamic_cast<CGUIBaseContainer*>(window->GetControl(containerId));
+    m_container = dynamic_cast<CGUIBaseContainer*>(FindControl(windowId, containerId));
   }
   return m_container;
 }
@@ -287,8 +316,9 @@ int CGuilibBackend::RegisterBool(int windowId, const std::string& expression)
   const auto [it, inserted] =
       m_boolHandles.try_emplace({windowId, expression}, static_cast<int>(m_bools.size()));
   if (inserted)
-    m_bools.push_back({windowId, CServiceBroker::GetGUI()->GetInfoManager().Register(
-                                     expression, windowId)});
+    m_bools.push_back({windowId, expression,
+                       CServiceBroker::GetGUI()->GetInfoManager().Register(expression, windowId),
+                       {}});
   return it->second;
 }
 
@@ -296,16 +326,20 @@ bool CGuilibBackend::GetBool(int handle, const ItemRef& item)
 {
   if (handle < 0 || handle >= static_cast<int>(m_bools.size()))
     return false;
-  const Bool& entry = m_bools[handle];
+  Bool& entry = m_bools[handle];
   // an empty expression registers nothing
   if (!entry.info)
     return true;
 
-  if (item.index < 0)
+  if (item.containerId == 0)
     return entry.info->Get(entry.windowId);
 
+  if (!entry.itemInfo)
+    entry.itemInfo = CServiceBroker::GetGUI()->GetInfoManager().Register(entry.expression, 0);
+  if (item.index < 0)
+    return entry.itemInfo->Get(0);
   const CGUIListItem* listItem = FindItem(entry.windowId, item);
-  return listItem && entry.info->Get(entry.windowId, listItem);
+  return listItem && entry.itemInfo->Get(0, listItem);
 }
 
 int CGuilibBackend::Register(int windowId,
@@ -320,8 +354,8 @@ int CGuilibBackend::Register(int windowId,
   const auto [it, inserted] =
       m_labelHandles.try_emplace({windowId, std::move(key)}, static_cast<int>(m_labels.size()));
   if (inserted)
-    m_labels.push_back(
-        {windowId, image, KODI::GUILIB::GUIINFO::CGUIInfoLabel(label, fallback, windowId)});
+    m_labels.push_back({windowId, image, label, fallback,
+                        KODI::GUILIB::GUIINFO::CGUIInfoLabel(label, fallback, windowId), {}});
   return it->second;
 }
 
@@ -339,24 +373,70 @@ int CGuilibBackend::RegisterImage(int windowId,
   return Register(windowId, label, fallback, true);
 }
 
+const KODI::GUILIB::GUIINFO::CGUIInfoLabel& CGuilibBackend::ItemLayoutInfo(Label& entry)
+{
+  if (!entry.itemInfo)
+    entry.itemInfo.emplace(entry.label, entry.fallback, 0);
+  return *entry.itemInfo;
+}
+
+const std::string& CGuilibBackend::LabelOf(int handle, const CGUIListItem* item)
+{
+  static const std::string empty;
+  Label& entry = m_labels[handle];
+  return item ? ItemLayoutInfo(entry).GetItemLabel(item, entry.image) : empty;
+}
+
+const std::string& CGuilibBackend::LabelOf(int handle, const ItemRef& item)
+{
+  static const std::string empty;
+  if (handle < 0 || handle >= static_cast<int>(m_labels.size()))
+    return empty;
+  Label& entry = m_labels[handle];
+
+  if (item.containerId == 0)
+    return entry.info.GetLabel(entry.windowId, entry.image);
+  if (item.index < 0)
+    return ItemLayoutInfo(entry).GetLabel(0, entry.image);
+  return LabelOf(handle, FindItem(entry.windowId, item));
+}
+
 std::string CGuilibBackend::GetLabel(int handle, const ItemRef& item)
 {
+  return LabelOf(handle, item);
+}
+
+bool CGuilibBackend::UpdateLabel(int handle,
+                                 const ItemRef& item,
+                                 std::string& label,
+                                 uint64_t& stamp)
+{
   if (handle < 0 || handle >= static_cast<int>(m_labels.size()))
-    return {};
-  const Label& entry = m_labels[handle];
+    return false;
 
+  const std::string* value;
   if (item.index < 0)
-    return entry.info.GetLabel(entry.windowId, entry.image);
-
-  const CGUIListItem* listItem = FindItem(entry.windowId, item);
-  return listItem ? entry.info.GetItemLabel(listItem, entry.image) : std::string();
+    value = &LabelOf(handle, item);
+  else
+  {
+    // as guilib's item layouts, which update their labels when the item is invalidated
+    const CGUIListItem* listItem = FindItem(m_labels[handle].windowId, item);
+    const uint64_t generation = listItem ? listItem->GetInfoGeneration() : 0;
+    if (generation != 0 && generation == stamp)
+      return false;
+    stamp = generation;
+    value = &LabelOf(handle, listItem);
+  }
+  if (*value == label)
+    return false;
+  label = *value;
+  return true;
 }
 
 ControlState CGuilibBackend::GetControl(int windowId, int controlId)
 {
   ControlState state;
-  CGUIWindow* window = FindWindow(windowId);
-  CGUIControl* control = window ? window->GetControl(controlId) : nullptr;
+  CGUIControl* control = FindControl(windowId, controlId);
   if (!control)
     return state;
 
@@ -365,6 +445,10 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
   state.focused = control->HasFocus();
   state.enabled = !control->IsDisabled();
   state.type = TypeName(control->GetControlType());
+  state.x = control->GetXPosition();
+  state.y = control->GetYPosition();
+  state.width = control->GetWidth();
+  state.height = control->GetHeight();
 
   switch (control->GetControlType())
   {
@@ -392,6 +476,12 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
       auto* edit = static_cast<CGUIEditControl*>(control);
       state.label = edit->CGUIButtonControl::GetDescription();
       g_charsetConverter.wToUTF8(edit->GetDisplayedText(), state.label2);
+      state.hint = edit->GetHint();
+      if (edit->HasCursor())
+      {
+        state.cursor = static_cast<int>(edit->GetCursorPosition());
+        state.cursorShown = edit->IsCursorShown();
+      }
       break;
     }
     case CGUIControl::GUICONTROL_SPIN:
@@ -418,14 +508,21 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
       state.value = static_cast<CGUIProgressControl*>(control)->GetPercentage();
       break;
     case CGUIControl::GUICONTROL_SCROLLBAR:
-      state.value = static_cast<GUIScrollBarControl*>(control)->GetPercentage();
+    {
+      // as GUIScrollBarControl::UpdateBarSize() sizes and places the bar, before its minimum size
+      auto* bar = static_cast<GUIScrollBarControl*>(control);
+      const int items = bar->GetNumItems();
+      state.value = items > 0 ? 100.0f * std::min(bar->GetPageSize(), items) / items : 100.0f;
+      state.scroll = items > 0 ? 100.0f * bar->GetOffset() / items : 0.0f;
       break;
+    }
     case CGUIControl::GUICONTROL_TEXTBOX:
       state.label = control->GetDescription();
       state.scroll = static_cast<CGUITextBox*>(control)->GetScrollOffset();
       break;
     case CGUIControl::GUICONTROL_IMAGE:
     case CGUIControl::GUICONTROL_BORDEREDIMAGE:
+    case CGUIControl::GUICONTROL_MULTI_IMAGE:
       // the image asked for, which guilib may still be loading or fading to
       state.texture = control->GetDescription();
       break;
@@ -435,6 +532,22 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
     default:
       break;
   }
+  return state;
+}
+
+WindowState CGuilibBackend::GetWindow(int windowId)
+{
+  WindowState state;
+  const CGUIWindow* window = FindWindow(windowId);
+  if (!window)
+    return state;
+
+  const CPoint position = window->GetOrigin();
+  state.exists = true;
+  state.x = position.x;
+  state.y = position.y;
+  state.width = window->GetWidth();
+  state.height = window->GetHeight();
   return state;
 }
 
@@ -453,9 +566,7 @@ ContainerState CGuilibBackend::GetContainer(int windowId, int controlId)
   state.scroll = container->GetScrollPosition();
 
   // new item objects mean new contents, whichever way the list was filled
-  Container& known =
-      m_containers[(static_cast<uint64_t>(static_cast<uint32_t>(windowId)) << 32) |
-                   static_cast<uint32_t>(controlId)];
+  Container& known = m_containers[KeyOf(windowId, controlId)];
   const auto& items = container->GetItems();
   bool same = known.items.size() == items.size();
   for (size_t i = 0; same && i < items.size(); ++i)
@@ -474,8 +585,7 @@ ContainerState CGuilibBackend::GetContainer(int windowId, int controlId)
 std::vector<ChildInfo> CGuilibBackend::GetChildren(int windowId, int groupId)
 {
   std::vector<ChildInfo> children;
-  CGUIWindow* window = FindWindow(windowId);
-  CGUIControl* control = window ? window->GetControl(groupId) : nullptr;
+  CGUIControl* control = FindControl(windowId, groupId);
   if (!control || !control->IsGroup())
     return children;
 

@@ -351,6 +351,11 @@ bool CGUITexture::AllocResources()
 {
   if (m_info.filename.empty())
     return false;
+#ifdef HAVE_QTUI
+  // left unallocated, so that it loads when guilib draws the window again
+  if (s_qtSkipLoad)
+    return false;
+#endif
 
   if (m_texture.size() && !m_largeInterim)
     return false; // already have our texture

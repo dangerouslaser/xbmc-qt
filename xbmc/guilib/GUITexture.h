@@ -71,6 +71,10 @@ public:
 
   static CGUITexture* CreateTexture(
       float posX, float posY, float width, float height, const CTextureInfo& texture);
+#ifdef HAVE_QTUI
+  //! Set while guilib processes a window the Qt Quick UI draws: textures are not loaded.
+  static inline bool s_qtSkipLoad{false};
+#endif
   virtual CGUITexture* Clone() const = 0;
 
   static void DrawQuad(const CRect& coords,

@@ -8,12 +8,18 @@
 
 #include "QtUiContext.h"
 
-#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <typeinfo>
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtGui/QFontDatabase>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
+#include <QtQuick/QQuickItem>
 
 using namespace KODI::QTUI;
 
@@ -22,37 +28,211 @@ namespace
 SHostContext* g_context = nullptr;
 }
 
-void CPollRegistry::Add(IPollable* object)
+namespace
+{
+// Rounds of showing nested items before the rest waits for the next frame.
+constexpr int MAX_SHOW_PASSES = 8;
+
+// Whether objects can affect the scene; objects of one item are mostly registered together.
+class CVisibility
+{
+public:
+  bool CanAffectScene(const QQuickItem* anchor, bool drivesVisibility)
+  {
+    if (!anchor)
+      return true;
+    if (anchor != m_anchor)
+    {
+      m_anchor = anchor;
+      const QQuickItem* parent = anchor->parentItem();
+      m_parentVisible = parent && parent->isVisible();
+      m_visible = m_parentVisible && anchor->isVisible();
+    }
+    return drivesVisibility ? m_parentVisible : m_visible;
+  }
+  //! A poll may have shown or hidden the item.
+  void Forget() { m_anchor = nullptr; }
+
+private:
+  const QQuickItem* m_anchor{nullptr};
+  bool m_parentVisible{false};
+  bool m_visible{false};
+};
+
+// QTUI_POLL_STATS=1: the cost of polling by type, on stderr every STATS_FRAMES frames;
+// 2: totals only, without the clock reads per object.
+struct SPollStats
+{
+  static constexpr int STATS_FRAMES = 600;
+  struct SType
+  {
+    int64_t polls{0};
+    std::chrono::steady_clock::duration time{};
+  };
+  bool enabled{qEnvironmentVariableIntValue("QTUI_POLL_STATS") != 0};
+  bool byType{qEnvironmentVariableIntValue("QTUI_POLL_STATS") == 1};
+  int frames{0};
+  int64_t objects{0};
+  int64_t skipped{0};
+  int64_t passes{0};
+  int64_t changes{0};
+  std::chrono::steady_clock::duration total{};
+  std::vector<std::pair<const std::type_info*, SType>> types;
+  std::chrono::steady_clock::duration events{};
+
+  SType& TypeOf(const IPollable& object)
+  {
+    const std::type_info* info = &typeid(object);
+    for (auto& [type, entry] : types)
+      if (type == info)
+        return entry;
+    return types.emplace_back(info, SType{}).second;
+  }
+
+  void Report()
+  {
+    using Ms = std::chrono::duration<double, std::milli>;
+    std::fprintf(stderr,
+                 "QtUi poll: frames=%d objects/frame=%.0f skipped/frame=%.0f passes=%lld "
+                 "changes=%lld ms/frame=%.4f events ms/frame=%.4f\n",
+                 frames, double(objects) / frames, double(skipped) / frames,
+                 static_cast<long long>(passes), static_cast<long long>(changes),
+                 Ms(total).count() / frames, Ms(events).count() / frames);
+    for (const auto& [info, type] : types)
+      std::fprintf(stderr, "QtUi poll:   %-60s polls/frame=%.0f ms/frame=%.4f\n", info->name(),
+                   double(type.polls) / frames, Ms(type.time).count() / frames);
+    *this = SPollStats{};
+  }
+};
+
+SPollStats& Stats()
+{
+  static SPollStats stats;
+  return stats;
+}
+
+} // namespace
+
+void KODI::QTUI::RecordEventTime(std::chrono::steady_clock::duration time)
+{
+  Stats().events += time;
+}
+
+bool KODI::QTUI::PollStatsEnabled()
+{
+  return Stats().enabled;
+}
+
+void CPollRegistry::Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility)
 {
   if (object->m_pollIndex >= 0)
     return;
   object->m_pollIndex = static_cast<int>(m_objects.size());
-  m_objects.push_back(object);
+  m_objects.push_back({object, anchor, drivesVisibility});
 }
 
 void CPollRegistry::Remove(IPollable* object)
 {
   if (object->m_pollIndex < 0)
     return;
-  m_objects[object->m_pollIndex] = nullptr;
+  m_objects[object->m_pollIndex].object = nullptr;
   object->m_pollIndex = -1;
   ++m_holes;
 }
 
-void CPollRegistry::PollAll(IBackend& backend)
+void CPollRegistry::PollEntry(const SEntry& entry, IBackend& backend)
 {
+  SPollStats& stats = Stats();
+  if (!stats.byType)
+  {
+    entry.object->Poll(backend);
+    return;
+  }
+  const auto start = std::chrono::steady_clock::now();
+  entry.object->Poll(backend);
+  SPollStats::SType& type = stats.TypeOf(*entry.object);
+  type.time += std::chrono::steady_clock::now() - start;
+  ++type.polls;
+}
+
+void CPollRegistry::PollShown(IBackend& backend)
+{
+  CVisibility visibility;
+  auto kept = m_skipped.begin();
+  for (const size_t i : m_skipped)
+  {
+    const SEntry entry = m_objects[i];
+    if (!entry.object)
+      continue;
+    if (visibility.CanAffectScene(entry.anchor, entry.drivesVisibility))
+    {
+      const uint64_t changes = m_changes;
+      PollEntry(entry, backend);
+      if (m_changes != changes)
+        visibility.Forget();
+    }
+    else
+      *kept++ = i;
+  }
+  m_skipped.erase(kept, m_skipped.end());
+}
+
+void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs)
+{
+  m_now = nowMs;
+  SPollStats& stats = Stats();
+  const auto start = stats.enabled ? std::chrono::steady_clock::now()
+                                   : std::chrono::steady_clock::time_point{};
+  const uint64_t before = m_changes;
+
+  m_skipped.clear();
+  CVisibility visibility;
+  // polls may add objects, which then are polled too
   for (size_t i = 0; i < m_objects.size(); ++i)
   {
-    if (IPollable* object = m_objects[i])
-      object->Poll(backend);
+    const SEntry entry = m_objects[i];
+    if (!entry.object)
+      continue;
+    if (visibility.CanAffectScene(entry.anchor, entry.drivesVisibility))
+    {
+      const uint64_t changes = m_changes;
+      PollEntry(entry, backend);
+      if (m_changes != changes)
+        visibility.Forget();
+    }
+    else
+      m_skipped.push_back(i);
   }
 
+  int passes = 0;
+  for (uint64_t seen = before; m_changes != seen && passes < MAX_SHOW_PASSES; ++passes)
+  {
+    seen = m_changes;
+    PollShown(backend);
+    QCoreApplication::sendPostedEvents();
+  }
+
+  if (stats.enabled)
+  {
+    stats.total += std::chrono::steady_clock::now() - start;
+    stats.objects += static_cast<int64_t>(Size());
+    stats.skipped += static_cast<int64_t>(m_skipped.size());
+    stats.passes += passes;
+    stats.changes += static_cast<int64_t>(m_changes - before);
+    if (++stats.frames >= SPollStats::STATS_FRAMES)
+      stats.Report();
+  }
+
+  Compact();
+}
+
+void CPollRegistry::Compact()
+{
   if (m_holes == 0)
     return;
-  auto end = std::remove(m_objects.begin(), m_objects.end(), nullptr);
-  m_objects.erase(end, m_objects.end());
+  std::erase_if(m_objects, [](const SEntry& entry) { return entry.object == nullptr; });
   for (size_t i = 0; i < m_objects.size(); ++i)
-    m_objects[i]->m_pollIndex = static_cast<int>(i);
+    m_objects[i].object->m_pollIndex = static_cast<int>(i);
   m_holes = 0;
 }
 

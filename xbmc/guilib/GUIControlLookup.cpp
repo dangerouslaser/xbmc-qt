@@ -52,8 +52,22 @@ bool CGUIControlLookup::IsValidControl(const CGUIControl *control) const
   return false;
 }
 
+#ifdef HAVE_QTUI
+std::vector<CGUIControl*> CGUIControlLookup::GetLookupControlsOf(int id) const
+{
+  std::vector<CGUIControl*> controls;
+  const auto [first, last] = m_lookup.equal_range(id);
+  for (auto it = first; it != last; ++it)
+    controls.push_back(it->second);
+  return controls;
+}
+#endif
+
 void CGUIControlLookup::AddLookup(CGUIControl *control)
 {
+#ifdef HAVE_QTUI
+  ++s_lookupGeneration;
+#endif
   CGUIControlLookup *lookupControl(dynamic_cast<CGUIControlLookup*>(control));
 
   if (lookupControl)
@@ -71,6 +85,9 @@ void CGUIControlLookup::AddLookup(CGUIControl *control)
 
 void CGUIControlLookup::RemoveLookup(CGUIControl *control)
 {
+#ifdef HAVE_QTUI
+  ++s_lookupGeneration;
+#endif
   CGUIControlLookup *lookupControl(dynamic_cast<CGUIControlLookup*>(control));
   if (lookupControl)
   { // remove the group's lookup

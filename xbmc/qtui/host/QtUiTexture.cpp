@@ -275,10 +275,11 @@ bool BuildGeometry(QSGGeometry& geometry,
     tex[0] = t0;
     if (nine)
     {
-      const double fit = std::min(1.0, b0 + b1 > 0 ? (p1 - p0) / (b0 + b1) : 1.0);
+      // As CGUITexture, borders keep their size: in an item smaller than them they overlap,
+      // and the middle is drawn reversed between them.
       const double fitTex = std::min(1.0, b0 + b1 > 0 ? (t1 - t0) / (b0 + b1) : 1.0);
-      pos[1] = p0 + b0 * fit;
-      pos[2] = p1 - b1 * fit;
+      pos[1] = p0 + b0;
+      pos[2] = p1 - b1;
       tex[1] = t0 + b0 * fitTex;
       tex[2] = t1 - b1 * fitTex;
       pos[3] = p1;
@@ -463,6 +464,8 @@ QSGTexture* CTextureCache::Texture(STextureEntry* entry, QQuickWindow* window)
     entry->texture = window->createTextureFromImage(entry->image, QQuickWindow::TextureCanUseAtlas);
     if (entry->texture)
     {
+      ++m_uploads;
+      m_uploadBytes += entry->image.sizeInBytes();
       entry->texture->setFiltering(QSGTexture::Linear);
       entry->image = QImage();
     }

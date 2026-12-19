@@ -47,10 +47,9 @@ public:
   void SetValue(int value);
   int GetValue() const;
   std::string GetDescription() const override;
-  float GetPercentage() const
-  {
-    return m_numItems > m_pageSize ? 100.0f * m_offset / (m_numItems - m_pageSize) : 0.0f;
-  }
+  int GetNumItems() const { return m_numItems; }
+  int GetPageSize() const { return m_pageSize; }
+  int GetOffset() const { return m_offset; }
   bool IsVisible() const override;
 protected:
   EVENT_RESULT OnMouseEvent(const CPoint& point, const KODI::MOUSE::CMouseEvent& event) override;

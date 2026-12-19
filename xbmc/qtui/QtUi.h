@@ -64,6 +64,9 @@ public:
   //! True while the scene shows a window.
   bool IsPresenting() const { return !m_order.empty(); }
 
+  //! Whether the scene draws the window in place of guilib, once guilib renders it.
+  bool DrawsWindow(const CGUIWindow& window);
+
   //! Render pass of CGUIWindowManager while the scene shows a window.
   void RenderPass(CGUIWindow* activeWindow,
                   const std::vector<std::shared_ptr<CGUIWindow>>& dialogs) const;
@@ -79,6 +82,7 @@ private:
   };
 
   bool CreateHost();
+  bool IsOff();
   std::string FindQmlName(const CGUIWindow& window) const;
   bool IsPresented(const CGUIWindow* window) const;
   void RenderWindow(CGUIWindow& window) const;

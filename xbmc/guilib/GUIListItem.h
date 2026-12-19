@@ -18,6 +18,9 @@
 
 #include <cstdint>
 #include <map>
+#ifdef HAVE_QTUI
+#include <atomic>
+#endif
 #include <memory>
 #include <string>
 #include <string_view>
@@ -139,6 +142,10 @@ public:
   void FreeIcons();
   void FreeMemory(bool immediately = false);
   void SetInvalid();
+#ifdef HAVE_QTUI
+  //! Changes whenever SetInvalid() is called, and is never the same for two items.
+  uint64_t GetInfoGeneration() const { return m_infoGeneration; }
+#endif
 
   void SetProperty(const std::string &strKey, const CVariant &value);
 
@@ -205,4 +212,9 @@ private:
 
   KODI::ART::Artwork m_art;
   KODI::ART::Artwork m_artFallbacks;
+
+#ifdef HAVE_QTUI
+  static uint64_t NextInfoGeneration();
+  std::atomic<uint64_t> m_infoGeneration{NextInfoGeneration()};
+#endif
 };

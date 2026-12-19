@@ -1700,6 +1700,11 @@ void CGUIWindowManager::DestroyQtUi()
   std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
   m_qtUi->Destroy();
 }
+
+bool CGUIWindowManager::IsDrawnByQtUi(const CGUIWindow& window) const
+{
+  return m_qtUi->DrawsWindow(window);
+}
 #endif
 
 /// \brief Unroute window

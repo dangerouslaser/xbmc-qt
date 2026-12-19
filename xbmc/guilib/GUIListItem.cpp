@@ -347,8 +347,19 @@ CGUIListItemLayout *CGUIListItem::GetFocusedLayout()
   return m_focusedLayout.get();
 }
 
+#ifdef HAVE_QTUI
+uint64_t CGUIListItem::NextInfoGeneration()
+{
+  static std::atomic<uint64_t> generation{0};
+  return ++generation;
+}
+#endif
+
 void CGUIListItem::SetInvalid()
 {
+#ifdef HAVE_QTUI
+  m_infoGeneration = NextInfoGeneration();
+#endif
   std::unique_lock lock(m_layoutSection);
   if (m_layout)
     m_layout->SetInvalid();

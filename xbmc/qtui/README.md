@@ -46,7 +46,9 @@ Kodi; `host/QtUiHost.h` is the only thing Kodi knows about Qt.
 <dir>/skin.json           resolution, fonts, anything the player needs
 ```
 
-Kodi looks in `$QTUI_SKIN_DIR`, else `special://skin/qml`.
+Kodi looks in `$QTUI_SKIN_DIR`, else `special://skin/qml`. Only windows
+whose XML is the current skin's are matched; add-on windows with XML of
+their own are drawn by guilib.
 
 ## QML module `Kodi` (C++, in host/)
 
@@ -56,8 +58,9 @@ set on the window root's context.
 | Type | Properties in | Properties out |
 | --- | --- | --- |
 | `InfoBool` | `expression`, `containerId: 0`, `itemIndex: -1` | `value: bool` |
-| `InfoLabel` | `text`, `fallback`, `containerId: 0`, `itemIndex: -1`, `image: false` | `value: string` |
-| `ControlState` | `controlId` | `exists`, `visible`, `focused`, `enabled`, `selected`, `type`, `label`, `label2`, `texture`, `value`, `scroll` |
+| `InfoLabel` | `text`, `fallback`, `containerId: 0`, `itemIndex: -1`, `image: false`, `infoUpdate: 0` | `value: string` |
+| `ControlState` | `controlId` | `exists`, `visible`, `focused`, `enabled`, `selected`, `type`, `label`, `label2`, `texture`, `value`, `scroll`, `x`, `y`, `width`, `height`, `cursor`, `cursorShown`, `hint` |
+| `WindowState` | | `exists`, `x`, `y`, `width`, `height` |
 | `ContainerState` | `controlId` | `exists`, `focused`, `itemCount`, `offset`, `cursor`, `scroll`, `generation` |
 | `GroupState` | `controlId` | `children`: list of `{id, type}` |
 | `Texture` (item) | `source`, `borderLeft/Top/Right/Bottom`, `aspect` (`Texture.Stretch`, `Scale`, `Keep`, `Center`), `alignX`, `alignY` (-1, 0, 1), `diffuse: color`, `fadeTime`, `flipX`, `flipY` | `status`, `sourceWidth`, `sourceHeight` |
@@ -66,17 +69,57 @@ set on the window root's context.
   skin's strings unchanged; Kodi parses them (`$INFO`, `$VAR`, `$LOCALIZE`,
   `$ADDON`, `[B]`, ...). An `InfoLabel` whose text has no `$` never asks.
 * With `itemIndex >= 0` the label or condition is evaluated for that item of
-  container `containerId`, as inside an item layout.
+  container `containerId`, as inside an item layout. Like guilib's item
+  layouts, anything with a `containerId` is evaluated in context window 0
+  (the topmost modal dialog, else the active window). An item's labels are
+  evaluated again when guilib invalidates the item and, with
+  `InfoLabel.infoUpdate` (ms, the layout's `infoupdate`), periodically.
 * An `InfoLabel` that gives a texture's source sets `image: true`, so that an
   item's art and icons are found as guilib finds them for image controls.
 * `Texture.source` is the texture as the skin names it. Loading is
   asynchronous. `aspect` follows Kodi's `<aspectratio>`; borders make a
-  nine-patch.
+  nine-patch, whose borders keep their size even in an item smaller than
+  them (they overlap there, as guilib draws them).
 * Singleton `Kodi`: `color(name)` returns the skin colour of that name (or
   parses `AARRGGBB`).
 
-The host polls every live object once per frame and notifies only on change,
-so an idle scene costs no rendering.
+`ControlState` by control type (anything not listed is empty or 0):
+
+| Type | `label` | `label2` | `value` | `scroll` | `texture` |
+| --- | --- | --- | --- | --- | --- |
+| label, fadelabel | text | | | | |
+| button, radiobutton, colorbutton | label | label2 | | | |
+| togglebutton | label, or alt label when selected | label2 | | | |
+| edit | label | text shown (masked for passwords) | | | |
+| spincontrol | current label | | | | |
+| spincontrolex | label | current label | | | |
+| sliderex | label | value text | percent | | |
+| slider | | value text | percent | | |
+| progress | | | percent | | |
+| scrollbar | | | part of the list a page shows, percent | first item shown, percent | |
+| textbox | text | | | offset, skin px | |
+| grouplist | | | | offset, skin px | |
+| image, multiimage | | | | | file shown now |
+
+* `x`, `y` are the control's position in its parent group and `width`,
+  `height` its size, in skin pixels, as guilib has them now: window code
+  moves and sizes controls at run time (context menu, select dialog).
+* Edit: `cursor` is the cursor position in `label2`, in code points, or -1
+  when guilib draws no cursor (not focused, read only, or the hint shown);
+  `cursorShown` follows guilib's blink; `hint` is the text shown in place
+  of an empty `label2` while not focused.
+* Controls created at run time (settings lists, context menu buttons) are
+  found by the id guilib gives them; among duplicate ids a visible one wins.
+* `WindowState`: the window's position (its `<origin>` conditions and
+  run-time placement applied) and size, in skin pixels.
+
+The host polls live objects once per frame and notifies only on change, so
+an idle scene costs no rendering. An object belongs to its nearest `Item`
+ancestor and is polled while that item is visible. `InfoBool` and
+`ControlState` keep being polled while the item's parent is visible, as
+they may show the item; when they do, the item's other objects are polled
+and posted events (`Qt.callLater`) delivered in the same frame. So an
+item's own `visible` should depend only on `InfoBool`s and `ControlState`s.
 
 ## Window roots
 

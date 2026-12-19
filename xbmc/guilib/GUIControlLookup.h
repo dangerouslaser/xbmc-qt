@@ -10,6 +10,10 @@
 
 #include "GUIControl.h"
 
+#ifdef HAVE_QTUI
+#include <atomic>
+#endif
+
 class CGUIControlLookup : public CGUIControl
 {
 public:
@@ -20,6 +24,12 @@ public:
   ~CGUIControlLookup(void) override = default;
 
   CGUIControl *GetControl(int id, std::vector<CGUIControl*> *idCollector = nullptr) override;
+#ifdef HAVE_QTUI
+  //! Changes whenever a control is added to or removed from any lookup.
+  static unsigned int GetLookupGeneration() { return s_lookupGeneration; }
+  //! The controls of an id, as GetControl() chooses from them.
+  std::vector<CGUIControl*> GetLookupControlsOf(int id) const;
+#endif
 protected:
   typedef std::multimap<int, CGUIControl *> LookupMap;
 
@@ -41,7 +51,16 @@ protected:
   void RemoveLookup(CGUIControl *control);
   void RemoveLookup();
   const LookupMap &GetLookup() const { return m_lookup; }
-  void ClearLookup() { m_lookup.clear(); }
+  void ClearLookup()
+  {
+    m_lookup.clear();
+#ifdef HAVE_QTUI
+    ++s_lookupGeneration;
+#endif
+  }
 private:
   LookupMap m_lookup;
+#ifdef HAVE_QTUI
+  static inline std::atomic<unsigned int> s_lookupGeneration{0};
+#endif
 };

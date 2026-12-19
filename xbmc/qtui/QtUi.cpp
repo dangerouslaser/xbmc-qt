@@ -11,6 +11,7 @@
 #include "GUIInfoManager.h"
 #include "GuilibBackend.h"
 #include "ServiceBroker.h"
+#include "addons/Skin.h"
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIControl.h"
@@ -87,6 +88,8 @@ void CQtUi::UnloadSkin()
   m_windows.clear();
   m_order.clear();
   m_failedNames.clear();
+  // the reloaded skin numbers its settings anew
+  m_offCondition.reset();
   m_backend->UnloadSkin();
   m_skinDir.clear();
   m_qmlNames.clear();
@@ -125,7 +128,16 @@ std::string CQtUi::FindQmlName(const CGUIWindow& window) const
   if (window.GetID() == WINDOW_DIALOG_POINTER)
     return {};
 
-  std::string name = URIUtils::GetFileName(window.GetProperty("xmlfile").asString());
+  const std::string xmlFile = window.GetProperty("xmlfile").asString();
+  // add-on windows name their XML by path, which is the skin's only if the skin provides it
+  if (xmlFile.find('/') != std::string::npos)
+  {
+    const auto skin = CServiceBroker::GetGUI()->GetSkinInfo();
+    if (!skin || !URIUtils::PathHasParent(xmlFile, skin->Path()))
+      return {};
+  }
+
+  std::string name = URIUtils::GetFileName(xmlFile);
   URIUtils::RemoveExtension(name);
   // guilib finds a window's XML file in lower case too
   StringUtils::ToLower(name);
@@ -135,6 +147,25 @@ std::string CQtUi::FindQmlName(const CGUIWindow& window) const
   return it->second;
 }
 
+bool CQtUi::IsOff()
+{
+  // a skin setting hands every window back to guilib, to compare the two
+  if (!m_offCondition)
+    m_offCondition =
+        CServiceBroker::GetGUI()->GetInfoManager().Register("Skin.HasSetting(QtUiOff)");
+  return m_offCondition->Get(INFO::DEFAULT_CONTEXT);
+}
+
+bool CQtUi::DrawsWindow(const CGUIWindow& window)
+{
+  if (m_skinDir.empty() || m_hostFailed || IsOff())
+    return false;
+  const auto it = std::ranges::find(m_windows, &window, &Window::window);
+  if (it != m_windows.end() && it->id == window.GetID())
+    return !it->name.empty();
+  return !FindQmlName(window).empty();
+}
+
 bool CQtUi::Process(CGUIWindow* activeWindow,
                     const std::vector<std::shared_ptr<CGUIWindow>>& dialogs,
                     unsigned int currentTime)
@@ -142,11 +173,7 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   if (m_skinDir.empty() || m_hostFailed)
     return false;
 
-  // a skin setting hands every window back to guilib, to compare the two
-  if (!m_offCondition)
-    m_offCondition =
-        CServiceBroker::GetGUI()->GetInfoManager().Register("Skin.HasSetting(QtUiOff)");
-  if (m_offCondition->Get(INFO::DEFAULT_CONTEXT))
+  if (IsOff())
   {
     if (m_windows.empty())
       return false;
@@ -158,6 +185,19 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     m_windows.clear();
     m_order.clear();
     return true;
+  }
+
+  if (m_host && !m_hostFailed)
+  {
+    const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
+    if (m_host->Resize(res.iWidth, res.iHeight))
+    {
+      CLog::Log(LOGINFO, "QtUi: scene at {}x{}", res.iWidth, res.iHeight);
+      // windows are placed for the output size when they open
+      m_host->DestroyAllWindows();
+      m_windows.clear();
+      m_order.clear();
+    }
   }
 
   m_rendered.clear();

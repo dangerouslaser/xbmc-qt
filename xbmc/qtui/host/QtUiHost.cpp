@@ -13,7 +13,9 @@
 #include "QtUiTexture.h"
 #include "QtUiTypes.h"
 
+#include <chrono>
 #include <clocale>
+#include <cstdio>
 #include <map>
 
 #include <EGL/egl.h>
@@ -46,6 +48,27 @@ using namespace KODI::QTUI;
 
 namespace
 {
+
+double Ms(std::chrono::steady_clock::duration time)
+{
+  return std::chrono::duration<double, std::milli>(time).count();
+}
+
+// A texture of the output size that the window renders into.
+GLuint CreateTarget(QQuickWindow& window, int width, int height)
+{
+  GLuint texture = 0;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  window.setRenderTarget(QQuickRenderTarget::fromOpenGLTexture(texture, QSize(width, height)));
+  return texture;
+}
 
 // Steps Qt's animations with the host's frame clock instead of a timer.
 class CAnimationDriver : public QAnimationDriver
@@ -233,16 +256,7 @@ bool CQtUiHost::Initialize(
     return false;
   }
 
-  glGenTextures(1, &d.texture);
-  glBindTexture(GL_TEXTURE_2D, d.texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  d.window->setRenderTarget(
-      QQuickRenderTarget::fromOpenGLTexture(d.texture, QSize(width, height)));
+  d.texture = CreateTarget(*d.window, width, height);
 
   QObject::connect(d.renderControl.get(), &QQuickRenderControl::sceneChanged, d.window.get(),
                    [&d] { d.sceneChanged = true; });
@@ -381,6 +395,25 @@ void CQtUiHost::Impl::ApplyOrder()
   }
 }
 
+bool CQtUiHost::Resize(int width, int height)
+{
+  Impl& d = *m_impl;
+  if (!d.context || (width == d.width && height == d.height))
+    return false;
+
+  CHostCurrent host;
+  if (!d.context->makeCurrent(d.surface.get()))
+    return false;
+  const GLuint old = d.texture;
+  d.width = width;
+  d.height = height;
+  d.window->setGeometry(0, 0, width, height);
+  d.texture = CreateTarget(*d.window, width, height);
+  glDeleteTextures(1, &old);
+  d.sceneChanged = true;
+  return true;
+}
+
 bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
 {
   Impl& d = *m_impl;
@@ -398,14 +431,20 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
     return true;
   }
 
+  const bool stats = PollStatsEnabled();
+  const auto start = std::chrono::steady_clock::now();
   QQmlComponent* component = d.Component(QString::fromStdString(name));
   if (!component)
     return false;
+  const auto compiled = std::chrono::steady_clock::now();
 
   SWindow w;
   w.context = std::make_unique<QQmlContext>(d.engine->rootContext());
   w.context->setContextProperty(QStringLiteral("kodiWindowId"), windowId);
   QObject* object = component->create(w.context.get());
+  if (stats)
+    fprintf(stderr, "QtUi open %s: component %.1f ms, create %.1f ms\n", name.c_str(),
+            Ms(compiled - start), Ms(std::chrono::steady_clock::now() - compiled));
   auto* item = qobject_cast<QQuickItem*>(object);
   if (!item)
   {
@@ -457,13 +496,17 @@ bool CQtUiHost::Frame(int64_t nowMs)
 {
   Impl& d = *m_impl;
 
+  const bool stats = PollStatsEnabled();
+  const auto start = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   d.driver->SetTime(nowMs);
   if (d.driver->isRunning())
     d.driver->advance();
   QCoreApplication::sendPostedEvents();
   QCoreApplication::processEvents();
+  if (stats)
+    RecordEventTime(std::chrono::steady_clock::now() - start);
   if (d.shared.backend)
-    d.shared.registry.PollAll(*d.shared.backend);
+    d.shared.registry.PollAll(*d.shared.backend, nowMs);
 
   if (!d.sceneChanged && !d.renderRequested)
     return false;
@@ -474,14 +517,28 @@ bool CQtUiHost::Frame(int64_t nowMs)
 
   d.sceneChanged = false;
   d.renderRequested = false;
+  const auto polled = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->polishItems();
+  const auto polished = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->beginFrame();
   d.renderControl->sync();
+  const auto synced = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->render();
   d.renderControl->endFrame();
   d.textures->Collect();
   // The host samples the texture from its own context.
   glFlush();
+  if (stats)
+  {
+    const auto end = std::chrono::steady_clock::now();
+    const auto [uploads, bytes] = d.textures->TakeUploads();
+    if (end - start > std::chrono::milliseconds(8) || uploads > 0)
+      fprintf(stderr,
+              "QtUi frame %.1f ms: events+poll %.1f, polish %.1f, sync %.1f (%d uploads, %zu KiB), "
+              "render %.1f\n",
+              Ms(end - start), Ms(polled - start), Ms(polished - polled), Ms(synced - polished),
+              uploads, bytes / 1024, Ms(end - synced));
+  }
   return true;
 }
 
