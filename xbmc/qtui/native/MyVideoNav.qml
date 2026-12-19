@@ -20,6 +20,17 @@ FocusScope {
     property bool busy
     // Open and close transition, 0..1.
     property real reveal: 0
+    // Kodi's info dialog over the library (until a native one takes the
+    // poster over from it): the library steps back for it, as Estuary's
+    // windows do, and only the backdrop stays, as the dialog's background.
+    WindowStatus {
+        id: infoDialog
+        window: "movieinformation"
+    }
+    property real uncovered: infoDialog.active ? 0 : 1
+    Behavior on uncovered { NumberAnimation { duration: 200; easing.type: Easing.InOutSine } }
+    // How much of the library is shown, but for its backdrop.
+    readonly property real shown: reveal * uncovered
     // Hidden, not destroyed, when the window closes; its images are released.
     property bool keepAlive: true
 
@@ -383,7 +394,7 @@ FocusScope {
         id: heading
         x: nav.dense ? wall.x : 96
         y: 22
-        opacity: nav.reveal
+        opacity: nav.shown
         visible: !nav.stale
         text: Style.plainLabel(media.label) + (media.count > 0 ? "  ·  " + media.count : "")
         font.family: Style.font
@@ -396,7 +407,7 @@ FocusScope {
         anchors.right: parent.right
         anchors.rightMargin: 60
         y: 10
-        opacity: nav.reveal
+        opacity: nav.shown
         text: Kodi.clock.time
         font.family: Style.thinFont
         font.pixelSize: 56
@@ -411,7 +422,7 @@ FocusScope {
         y: 62
         width: nav.width - 2 * x
         visible: nav.dense && !nav.stale && nav.heroItem !== null
-        opacity: nav.reveal
+        opacity: nav.shown
 
         Text {
             id: captionTitle
@@ -465,7 +476,7 @@ FocusScope {
         // kept where it is not shown: it may have a change of item pending
         active: nav.visible
         visible: !nav.stale && !nav.heroless
-        opacity: nav.reveal
+        opacity: nav.shown
         sourceComponent: Hero {
             item: nav.heroless ? null : nav.heroItem
             direction: nav.direction
@@ -572,7 +583,7 @@ FocusScope {
         width: 500
         spacing: 18
         visible: !nav.stale && (nav.episodes || leaving && ghost.visible)
-        opacity: nav.reveal * (nav.episodes ? nav.arrive : 1 - ghost.gone)
+        opacity: nav.shown * (nav.episodes ? nav.arrive : 1 - ghost.gone)
 
         Artwork {
             id: seasonPoster
@@ -1049,7 +1060,7 @@ FocusScope {
         y: nav.heroless ? nav.wallTop : nav.wallTop - nav.rowHeight
         width: nav.columns * cellWidth
         height: nav.height - y
-        opacity: nav.stale ? 0 : nav.reveal * nav.dim * nav.arrive * nav.jump * nav.thaw
+        opacity: nav.stale ? 0 : nav.shown * nav.dim * nav.arrive * nav.jump * nav.thaw
         transform: [
             Translate {
                 y: (1 - nav.reveal) * 60 + (1 - nav.jump) * 16
