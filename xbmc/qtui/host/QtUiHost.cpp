@@ -21,6 +21,7 @@
 #include <chrono>
 #include <clocale>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 
 #include <QtCore/QAnimationDriver>
@@ -116,6 +117,22 @@ enum class WindowKind
   None,
   Converted,
   Native,
+};
+
+//! QTUI_FRAME_SPLIT: the phases of every drawn frame, to stderr.
+bool SplitEnabled()
+{
+  static const bool split = std::getenv("QTUI_FRAME_SPLIT") != nullptr;
+  return split;
+}
+
+struct SFrameTimes
+{
+  bool stats{false};
+  bool split{false};
+  std::chrono::steady_clock::time_point start;
+  std::chrono::steady_clock::time_point events;
+  std::chrono::steady_clock::time_point polled;
 };
 
 // Native windows are written for a scene this tall.
@@ -218,6 +235,9 @@ struct CQtUiHost::Impl
   std::string error;
 
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
+  void Advance(int64_t nowMs);
+  void Update(int64_t nowMs, SFrameTimes& t);
+  bool Draw(int64_t nowMs, SFrameTimes& t);
   void RecoverDevice(int64_t nowMs);
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
@@ -686,11 +706,26 @@ bool CQtUiHost::Frame(int64_t nowMs)
 {
   Impl& d = *m_impl;
 
-  const bool stats = PollStatsEnabled();
-  const auto start = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-  d.driver->SetTime(nowMs);
-  if (d.driver->isRunning())
-    d.driver->advance();
+  SFrameTimes t;
+  t.split = SplitEnabled();
+  t.stats = PollStatsEnabled() || t.split;
+  if (t.stats)
+    t.start = std::chrono::steady_clock::now();
+  d.Advance(nowMs);
+  d.Update(nowMs, t);
+  return d.Draw(nowMs, t);
+}
+
+void CQtUiHost::Impl::Advance(int64_t nowMs)
+{
+  driver->SetTime(nowMs);
+  if (driver->isRunning())
+    driver->advance();
+}
+
+void CQtUiHost::Impl::Update(int64_t nowMs, SFrameTimes& t)
+{
+  Impl& d = *this;
   if (d.state)
     d.state->Update(nowMs);
   QCoreApplication::sendPostedEvents();
@@ -698,11 +733,20 @@ bool CQtUiHost::Frame(int64_t nowMs)
   // Outside an event loop, objects whose deletion is deferred (delegates a
   // view lets go of, among others) are only deleted when asked for.
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-  if (stats)
-    RecordEventTime(std::chrono::steady_clock::now() - start);
+  if (t.stats)
+    RecordEventTime((t.events = std::chrono::steady_clock::now()) - t.start);
   if (d.shared.backend)
     d.shared.registry.PollAll(*d.shared.backend, nowMs, d.state ? d.state->Revision() : 0);
+  if (t.stats)
+    t.polled = std::chrono::steady_clock::now();
   d.incubation.Incubate();
+}
+
+bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
+{
+  Impl& d = *this;
+  const bool stats = t.stats;
+  const auto start = t.start;
   // After this frame's events: what is admitted arrives in the next one.
   SAdmitted admitted;
   if (nowMs != d.admittedMs)
@@ -728,6 +772,7 @@ bool CQtUiHost::Frame(int64_t nowMs)
   d.renderControl->sync();
   const auto synced = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->render();
+  const auto recorded = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->endFrame();
   d.textures->Collect();
   if (!d.renderer->EndFrame())
@@ -737,7 +782,16 @@ bool CQtUiHost::Frame(int64_t nowMs)
       d.RecoverDevice(nowMs);
     return false;
   }
-  if (stats)
+  if (t.split)
+  {
+    fprintf(stderr,
+            "QtUi split: events %.3f poll %.3f incubate %.3f polish %.3f sync %.3f record %.3f "
+            "submit+wait %.3f\n",
+            Ms(t.events - start), Ms(t.polled - t.events), Ms(polled - t.polled),
+            Ms(polished - polled), Ms(synced - polished), Ms(recorded - synced),
+            Ms(std::chrono::steady_clock::now() - recorded));
+  }
+  else if (stats)
   {
     const auto end = std::chrono::steady_clock::now();
     const auto [uploads, bytes] = d.textures->TakeUploads();
