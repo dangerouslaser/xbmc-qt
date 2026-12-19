@@ -357,11 +357,12 @@ void RunState(SProbe& probe)
         std::to_string(stats.elements) + " elements, " + std::to_string(stats.conditions) +
             " conditions, subscribed " + std::to_string(stats.subscribed));
 
-  // Nothing plays for the windows opened after these checks.
+  // Nothing plays, and no time is set, for the windows opened after these checks.
   store.state.player = {};
   store.state.playback = {};
   store.state.playingItem = {};
-  store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM);
+  store.state.clock = {};
+  store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM | STATE_CLOCK);
 }
 
 } // namespace NATIVE_PROBE

@@ -786,7 +786,7 @@ void RunDialogs(SProbe& probe)
             backend.actions.back() == std::make_tuple(std::string("window://3"), 0, 7),
         "a row chosen is selected in Kodi's list", "");
   check(host.SendAction(NavKey::Right, 2, "right") && host.SendAction(NavKey::Select, 7, "select") &&
-            backend.clicks.back() == std::make_pair(12000, 7),
+            !backend.clicks.empty() && backend.clicks.back() == std::make_pair(12000, 7),
         "and the cancel button's click reaches Kodi", "");
   host.CloseWindow(12000);
   probe.advance(400);
