@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -165,6 +166,16 @@ public:
     Pixel p{};
     Read(buffer, x, y, 1, 1, &p);
     return p;
+  }
+  //! The first mostly covered pixel of row \p y of \p buffer; -1 if none.
+  int FirstCovered(const KODI::QTUI::CQtUiBuffer& buffer, int y) const
+  {
+    std::vector<unsigned char> row(static_cast<size_t>(buffer.Info().width) * 4);
+    Read(buffer, 0, y, static_cast<int>(buffer.Info().width), 1, row.data());
+    for (size_t i = 3; i < row.size(); i += 4)
+      if (row[i] > 128)
+        return static_cast<int>(i / 4);
+    return -1;
   }
   int CoveredIn(int x, int y, int w, int h) const
   {
@@ -338,14 +349,18 @@ public:
   std::map<int, uint64_t> itemGenerations; //!< item index -> generation, as CGUIListItem's
   int labelRegistrations{0};
   int64_t getCalls{0};
+  //! Calls that came on a thread other than the one that made the backend, LoadImage() aside.
+  std::atomic<int> offThread{0};
 
   int RegisterBool(int windowId, const std::string& expression) override
   {
+    OnDriver();
     boolWindows[expression] = windowId;
     return Handle(m_boolNames, expression);
   }
   bool GetBool(int handle, const ItemRef&) override
   {
+    OnDriver();
     ++getCalls;
     ++m_boolPolls[handle];
     auto it = bools.find(m_boolNames[handle]);
@@ -353,6 +368,7 @@ public:
   }
   int RegisterLabel(int, const std::string& label, const std::string& fallback) override
   {
+    OnDriver();
     ++labelRegistrations;
     const int handle = Handle(m_labelNames, label);
     m_fallbacks[handle] = fallback;
@@ -360,6 +376,7 @@ public:
   }
   std::string GetLabel(int handle, const ItemRef& item) override
   {
+    OnDriver();
     ++getCalls;
     // "$INFO[name]" -> labels["name"], for an item labels["name<index>"]
     const std::string& label = m_labelNames[handle];
@@ -373,6 +390,7 @@ public:
   }
   bool UpdateLabel(int handle, const ItemRef& item, std::string& label, uint64_t& stamp) override
   {
+    OnDriver();
     if (item.index >= 0)
     {
       const uint64_t generation = itemGenerations[item.index];
@@ -384,20 +402,27 @@ public:
   }
   ControlState GetControl(int, int id) override
   {
+    OnDriver();
     auto it = controls.find(id);
     return it != controls.end() ? it->second : ControlState{};
   }
   ContainerState GetContainer(int, int id) override
   {
+    OnDriver();
     auto it = containers.find(id);
     return it != containers.end() ? it->second : ContainerState{};
   }
   std::vector<ChildInfo> GetChildren(int, int id) override
   {
+    OnDriver();
     auto it = groups.find(id);
     return it != groups.end() ? it->second : std::vector<ChildInfo>{};
   }
-  uint32_t GetColor(const std::string& name) override { return name == "probegreen" ? 0xff00ff00 : 0; }
+  uint32_t GetColor(const std::string& name) override
+  {
+    OnDriver();
+    return name == "probegreen" ? 0xff00ff00 : 0;
+  }
 
   bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) override
   {
@@ -498,48 +523,81 @@ public:
   NATIVE_PROBE::CNativeBackend native;
   int OpenList(int windowId, const ListSpec& spec) override
   {
+    OnDriver();
     return native.OpenList(windowId, spec);
   }
-  void CloseList(int handle) override { native.CloseList(handle); }
-  void SubscribeState(uint32_t domains) override { native.state.Subscribe(domains); }
-  StateValue WatchState(const StateKey& key) override { return native.state.Watch(key); }
-  bool TakeStateChanges(StateBatch& batch) override { return native.TakeStateChanges(batch); }
-  std::vector<ItemRow> GetListItems(int handle) override { return native.GetListItems(handle); }
+  void CloseList(int handle) override { OnDriver(); native.CloseList(handle); }
+  void SubscribeState(uint32_t domains) override { OnDriver(); native.state.Subscribe(domains); }
+  StateValue WatchState(const StateKey& key) override
+  {
+    OnDriver();
+    return native.state.Watch(key);
+  }
+  bool TakeStateChanges(StateBatch& batch) override
+  {
+    OnDriver();
+    return native.TakeStateChanges(batch);
+  }
+  std::vector<ItemRow> GetListItems(int handle) override
+  {
+    OnDriver();
+    return native.GetListItems(handle);
+  }
   bool GetListItem(int handle, int row, ItemData& item) override
   {
+    OnDriver();
     return native.GetListItem(handle, row, item);
   }
   std::string GetListItemLabel(int handle, int row, const std::string& label) override
   {
+    OnDriver();
     return native.GetListItemLabel(handle, row, label);
   }
   bool DoListItemAction(int handle, int row, int action) override
   {
+    OnDriver();
     return native.DoListItemAction(handle, row, action);
   }
-  int TranslateAction(const std::string& name) override { return native.TranslateAction(name); }
+  int TranslateAction(const std::string& name) override
+  {
+    OnDriver();
+    return native.TranslateAction(name);
+  }
   int RequestItemDetails(const std::string& mediaType, int dbId) override
   {
+    OnDriver();
     return native.RequestItemDetails(mediaType, dbId);
   }
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override
   {
+    OnDriver();
     return native.ExecuteBuiltin(windowId, builtin);
   }
-  std::string Localize(int id) override { return native.Localize(id); }
+  std::string Localize(int id) override { OnDriver(); return native.Localize(id); }
   std::string ExpandCondition(const std::string& condition) override
   {
+    OnDriver();
     return native.ExpandCondition(condition);
   }
   bool SetSetting(const std::string& id, const std::string& value) override
   {
+    OnDriver();
     return native.SetSetting(id, value);
   }
-  int OpenMediaWindow(int windowId) override { return native.OpenMediaWindow(windowId); }
-  void SelectMediaItem(int handle, int row) override { native.SelectMediaItem(handle, row); }
-  void CancelMediaLoad(int handle) override { native.CancelMediaLoad(handle); }
+  int OpenMediaWindow(int windowId) override
+  {
+    OnDriver();
+    return native.OpenMediaWindow(windowId);
+  }
+  void SelectMediaItem(int handle, int row) override
+  {
+    OnDriver();
+    native.SelectMediaItem(handle, row);
+  }
+  void CancelMediaLoad(int handle) override { OnDriver(); native.CancelMediaLoad(handle); }
   void SendMediaAction(int handle, int action, const std::string& text) override
   {
+    OnDriver();
     native.SendMediaAction(handle, action, text);
   }
   void SendMediaCommand(int handle,
@@ -547,10 +605,17 @@ public:
                         int value,
                         const std::string& text) override
   {
+    OnDriver();
     native.SendMediaCommand(handle, command, value, text);
   }
 
 private:
+  void OnDriver()
+  {
+    if (std::this_thread::get_id() != m_mainThread)
+      ++offThread;
+  }
+
   static int Handle(std::vector<std::string>& names, const std::string& name)
   {
     auto it = std::find(names.begin(), names.end(), name);
@@ -1294,12 +1359,14 @@ void DeviceLossCheck(CQtUiHost& host,
   maxId = after.Info().id;
 }
 
+//! Buffers drawn by Vulkan or, threaded, by OpenGL ES; \p vulkan for device losses.
 void VulkanChecks(CQtUiHost& host,
                   CTestBackend& backend,
                   CReader& reader,
                   CQtUiGlImport& import,
                   int64_t& now,
-                  const std::string& kodiDir)
+                  const std::string& kodiDir,
+                  bool vulkan)
 {
   Check(host.LoadData(VK_SCENE, "vulkan.qml"), "the Vulkan check scene loads", host.GetError());
   Show(host, 0);
@@ -1446,17 +1513,26 @@ void VulkanChecks(CQtUiHost& host,
   {
     const CQtUiBuffer b = host.AcquireBuffer();
     const int fence = b.DupFence();
-    const bool frameDone = Signalled(fence);
-    if (fence >= 0)
-      close(fence);
     dma_buf_export_sync_file writers{DMA_BUF_SYNC_READ, -1};
     const bool exported =
         ioctl(b.Info().planes[0].fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &writers) == 0;
-    const bool dmabufDone = exported && Signalled(writers.fd);
+    if (vulkan)
+    {
+      Check(Signalled(fence) && exported && Signalled(writers.fd),
+            "a frame's fence, also the dma-buf's write fence, has signalled when Frame() returns");
+    }
+    else
+    {
+      // OpenGL ES publishes the frame with its fence pending.
+      pollfd p[2] = {{fence, POLLIN, 0}, {writers.fd, POLLIN, 0}};
+      const bool signals = fence >= 0 && exported && poll(&p[0], 1, 1000) == 1 &&
+                           poll(&p[1], 1, 1000) == 1;
+      Check(signals, "a frame's fence, also the dma-buf's write fence, signals");
+    }
+    if (fence >= 0)
+      close(fence);
     if (writers.fd >= 0)
       close(writers.fd);
-    Check(frameDone && dmabufDone,
-          "a frame's fence, also the dma-buf's write fence, has signalled when Frame() returns");
   }
 
   // Device loss with images, then with native windows and their shaders after a skin reload.
@@ -1464,7 +1540,8 @@ void VulkanChecks(CQtUiHost& host,
   host.SetSkinDir(kodiDir);
   Check(host.OpenWindow(10001, "Textures"), "the texture window opens again", host.GetError());
   Settle(host, now);
-  DeviceLossCheck(host, backend, reader, now, maxId, "texture window");
+  if (vulkan)
+    DeviceLossCheck(host, backend, reader, now, maxId, "texture window");
   host.DestroyAllWindows();
   Settle(host, now);
 
@@ -1480,10 +1557,263 @@ void VulkanChecks(CQtUiHost& host,
         host.GetError());
   Settle(host, now);
   Snapshot(reader, "home");
-  DeviceLossCheck(host, backend, reader, now, maxId, "native Home");
+  if (vulkan)
+    DeviceLossCheck(host, backend, reader, now, maxId, "native Home");
   host.DestroyAllWindows();
   Settle(host, now);
   host.SetDevicePixelRatio(1.0);
+}
+
+const char* PRESENT_QML = R"(
+import QtQuick
+
+Item {
+    id: root
+    property bool moving: false
+    Rectangle {
+        y: 1000; width: 8; height: 40; color: "white"
+        NumberAnimation on x { running: root.moving; from: 0; to: 3600; duration: 3600 }
+    }
+}
+)";
+
+constexpr int64_t PERIOD_NS = 1000000000 / 60;
+
+int64_t SteadyNs()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+/*!
+ * \brief Shows pages at 60 Hz as a display would: at each refresh it takes the page published for
+ * it, waits for its fence and keeps it on screen until the next one replaces it.
+ */
+class CFakePresenter : public IPagePresenter
+{
+public:
+  struct SPage
+  {
+    uint64_t serial;
+    uint64_t id;
+    int64_t targetNs;
+    int64_t publishedNs;
+  };
+
+  explicit CFakePresenter(CQtUiHost& host) : m_host(host), m_start(SteadyNs())
+  {
+    m_thread = std::thread([this] { Run(); });
+  }
+  ~CFakePresenter()
+  {
+    m_stop = true;
+    m_thread.join();
+  }
+
+  void NextPresentation(int64_t& timeNs, int64_t& periodNs) override
+  {
+    periodNs = PERIOD_NS;
+    timeNs = m_start + ((SteadyNs() - m_start) / PERIOD_NS + 1) * PERIOD_NS;
+  }
+
+  void Publish(CQtUiBuffer page, int64_t timeNs) override
+  {
+    std::lock_guard lock(m_mutex);
+    const uint64_t id = page.Info().id;
+    if ((m_shown && m_shown.Info().id == id) || (m_pending && m_pending.Info().id == id))
+      ++drawnOverHeld;
+    if (m_pending)
+      m_host.PageShown(false);
+    pages.push_back({page.Serial(), id, timeNs, SteadyNs()});
+    m_pending = std::move(page);
+    m_pendingTarget = timeNs;
+  }
+
+  std::vector<SPage> Pages()
+  {
+    std::lock_guard lock(m_mutex);
+    return pages;
+  }
+
+  std::atomic<int> drawnOverHeld{0};
+  std::atomic<int> fenceTimeouts{0};
+
+private:
+  void Run()
+  {
+    for (int64_t k = 1; !m_stop; ++k)
+    {
+      const int64_t vblank = m_start + k * PERIOD_NS;
+      std::this_thread::sleep_for(std::chrono::nanoseconds(vblank - SteadyNs()));
+      CQtUiBuffer page;
+      {
+        std::lock_guard lock(m_mutex);
+        if (!m_pending || m_pendingTarget > vblank)
+          continue;
+        page = m_pending;
+      }
+      const int fence = page.DupFence();
+      pollfd p{fence, POLLIN, 0};
+      if (fence >= 0 && poll(&p, 1, 1000) != 1)
+        ++fenceTimeouts;
+      if (fence >= 0)
+        close(fence);
+      {
+        std::lock_guard lock(m_mutex);
+        m_shown = std::move(m_pending);
+        m_pending.Reset();
+      }
+      m_host.PageTaken();
+      m_host.PageShown(true);
+    }
+  }
+
+  CQtUiHost& m_host;
+  const int64_t m_start;
+  std::atomic<bool> m_stop{false};
+  std::mutex m_mutex;
+  CQtUiBuffer m_shown;
+  CQtUiBuffer m_pending;
+  int64_t m_pendingTarget{0};
+  std::vector<SPage> pages;
+  std::thread m_thread;
+};
+
+//! Context switches of the host's Qt thread so far; -1 if there is none.
+long QtThreadSwitches()
+{
+  for (const auto& task : std::filesystem::directory_iterator("/proc/self/task"))
+  {
+    std::ifstream comm(task.path() / "comm");
+    std::string name;
+    std::getline(comm, name);
+    if (name != "qtui")
+      continue;
+    std::ifstream status(task.path() / "status");
+    long switches = 0;
+    for (std::string line; std::getline(status, line);)
+    {
+      if (line.rfind("voluntary_ctxt_switches:", 0) == 0 ||
+          line.rfind("nonvoluntary_ctxt_switches:", 0) == 0)
+        switches += std::stol(line.substr(line.find(':') + 1));
+    }
+    return switches;
+  }
+  return -1;
+}
+
+void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
+{
+  // Idle lockstep frames: each is a call on the Qt thread.
+  host.DestroyAllWindows();
+  Check(host.LoadData(PRESENT_QML, "present.qml"), "the presentation scene loads",
+        host.GetError());
+  Settle(host, now);
+  long switches = QtThreadSwitches();
+  for (int i = 0; i < 100; ++i)
+    host.Frame(now += 16);
+  std::printf("Qt thread: %ld context switches in 100 idle lockstep frames\n",
+              QtThreadSwitches() - switches);
+
+  CFakePresenter presenter(host);
+  Check(host.StartPresenting(&presenter), "presenting starts", host.GetError());
+  host.SetRootProperty("moving", true);
+  for (int i = 0; i < 12; ++i)
+  {
+    host.Frame(now += 16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+  }
+  Check(host.Frame(now += 16), "Frame() reports the pages published since the last call");
+
+  // The driver stalls; the Qt thread goes on publishing a page per refresh.
+  const auto PageX = [&](uint64_t& serial) {
+    const CQtUiBuffer page = host.AcquireBuffer();
+    serial = page.Serial();
+    return reader.FirstCovered(page, 1020);
+  };
+  uint64_t before = 0;
+  const int x0 = PageX(before);
+  const int64_t stallStart = SteadyNs();
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  const int64_t stallEnd = SteadyNs();
+  uint64_t after = 0;
+  const int x1 = PageX(after);
+  const std::vector<CFakePresenter::SPage> pages = presenter.Pages();
+  int inStall = 0;
+  bool steady = true;
+  int64_t t0 = 0;
+  int64_t t1 = 0;
+  for (size_t i = 0; i < pages.size(); ++i)
+  {
+    const auto& page = pages[i];
+    if (page.serial == before)
+      t0 = page.targetNs;
+    if (page.serial == after)
+      t1 = page.targetNs;
+    if (page.publishedNs < stallStart || page.publishedNs > stallEnd)
+      continue;
+    ++inStall;
+    if (i > 0 && pages[i - 1].publishedNs >= stallStart)
+      steady = steady && page.targetNs - pages[i - 1].targetNs == PERIOD_NS;
+  }
+  const int refreshes = static_cast<int>((stallEnd - stallStart) / PERIOD_NS);
+  Check(inStall >= refreshes - 1 && steady,
+        "with the driver stalled 500 ms a page is published for every refresh",
+        std::to_string(inStall) + " pages in " + std::to_string(refreshes) + " refreshes");
+  const double expected = (t1 - t0) / 1e6;
+  Check(t0 != 0 && t1 != 0 && std::abs(x1 - x0 - expected) <= 2,
+        "the animation advances by the presentation times",
+        "moved " + std::to_string(x1 - x0) + " px in " + std::to_string(expected) + " ms");
+
+  // A method while presenting runs between pages.
+  host.SetRootProperty("moving", false);
+  host.Frame(now += 16);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  Check(host.Resize(WIDTH / 2, HEIGHT / 2), "a resize while presenting");
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const CQtUiBuffer small = host.AcquireBuffer();
+  Check(small.Info().width == WIDTH / 2 && presenter.Pages().back().serial == small.Serial(),
+        "the next page has the new size", std::to_string(small.Info().width));
+  host.Resize(WIDTH, HEIGHT);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  host.Frame(now += 16);
+
+  // Idle: no pages, and the Qt thread sleeps.
+  size_t published = presenter.Pages().size();
+  switches = QtThreadSwitches();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+  const long idleSwitches = QtThreadSwitches() - switches;
+  Check(presenter.Pages().size() == published && idleSwitches <= 1,
+        "an idle scene publishes nothing and its thread is not woken",
+        std::to_string(idleSwitches) + " context switches in 1 s");
+  switches = QtThreadSwitches();
+  int drawn = 0;
+  for (int i = 0; i < 60; ++i)
+  {
+    drawn += host.Frame(now += 16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+  }
+  std::printf("Qt thread: %ld context switches in 60 idle Frame() calls while presenting\n",
+              QtThreadSwitches() - switches);
+  Check(drawn == 0 && presenter.Pages().size() == published,
+        "idle Frame() calls while presenting publish nothing");
+
+  host.StopPresenting();
+  const PresentInfo info = host.GetPresentInfo();
+  Check(presenter.drawnOverHeld == 0 && presenter.fenceTimeouts == 0,
+        "no page is drawn into a buffer the presenter holds, and every page's fence signals");
+  std::printf("pages: %llu published, %llu shown, %llu dropped; %llu unscheduled calls\n",
+              static_cast<unsigned long long>(info.published),
+              static_cast<unsigned long long>(info.shown),
+              static_cast<unsigned long long>(info.dropped),
+              static_cast<unsigned long long>(info.unscheduled));
+  Check(info.published == presenter.Pages().size() && info.shown + info.dropped <= info.published,
+        "the host counts the pages and their fates");
+  Check(backend.offThread == 0, "every backend call came on the driver thread",
+        std::to_string(backend.offThread) + " did not");
+  host.LoadData(SCENE, "probe.qml");
+  Settle(host, now);
 }
 
 // Runs this probe in OpenGL ES mode in a child process that writes its pictures to a new
@@ -1533,14 +1863,16 @@ std::string RunGlReference(const char* node)
 void Usage()
 {
   std::fprintf(stderr,
-               "usage: qtui-probe [--vulkan [--no-compare] [--max-planes N] [--buffers N]\n"
-               "                  [--modifiers M,M...] [--scanout] [--validation]] [node]\n");
+               "usage: qtui-probe [--threaded] [--vulkan] [--no-compare] [--max-planes N]\n"
+               "                  [--buffers N] [--modifiers M,M...] [--scanout] [--validation]\n"
+               "                  [node]\n");
 }
 
 int main(int argc, char** argv)
 {
   const char* node = "/dev/dri/renderD128";
   bool vulkan = false;
+  bool threaded = false;
   bool compare = true;
   VulkanOptions options;
   for (int i = 1; i < argc; ++i)
@@ -1549,6 +1881,8 @@ int main(int argc, char** argv)
     const bool value = i + 1 < argc;
     if (arg == "--vulkan")
       vulkan = true;
+    else if (arg == "--threaded")
+      threaded = true;
     else if (arg == "--no-compare")
       compare = false;
     else if (arg == "--gl-reference" && value)
@@ -1574,7 +1908,9 @@ int main(int argc, char** argv)
     else
       node = argv[i];
   }
-  if (vulkan && compare)
+  // The host draws into buffers, which the probe reads through EGL imports.
+  const bool buffers = vulkan || threaded;
+  if (buffers && compare)
     g_refDir = RunGlReference(node);
 
   const int fd = open(node, O_RDWR | O_CLOEXEC);
@@ -1643,6 +1979,7 @@ int main(int argc, char** argv)
   KODI::QTUI::CQtUiHost host;
   options.drmFd = fd;
   options.eglDisplay = display;
+  host.SetThreaded(threaded);
   const bool initialized = vulkan ? host.InitializeVulkan(options, WIDTH, HEIGHT, &backend)
                                   : host.Initialize(display, context, WIDTH, HEIGHT, &backend);
   if (!initialized || !host.LoadData(SCENE, "probe.qml"))
@@ -1650,12 +1987,16 @@ int main(int argc, char** argv)
     std::fprintf(stderr, "host: %s\n", host.GetError().c_str());
     return 1;
   }
+  if (buffers)
+  {
+    const VulkanInfo info = host.GetVulkanInfo();
+    std::printf("buffers: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
+                info.bufferCount, info.modifierName.c_str(), info.planeCount,
+                info.scanout ? "" : "no ");
+  }
   if (vulkan)
   {
     const VulkanInfo info = host.GetVulkanInfo();
-    std::printf("vulkan: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
-                info.bufferCount, info.modifierName.c_str(), info.planeCount,
-                info.scanout ? "" : "no ");
     const bool listed = options.modifiers.empty() ||
                         std::find(options.modifiers.begin(), options.modifiers.end(),
                                   info.modifier) != options.modifiers.end();
@@ -1675,14 +2016,14 @@ int main(int argc, char** argv)
   glDisable(GL_SCISSOR_TEST);
   CReader reader;
   CQtUiGlImport import(display);
-  if (vulkan)
+  if (buffers)
     reader.Attach(host, import);
   else
     reader.Attach(host.GetTexture());
 
   Pixel p = reader.At(100, 50);
   Check(p.Near(255, 0, 0, 255),
-        vulkan ? "opaque red at the top left (rows are top first)"
+        buffers ? "opaque red at the top left (rows are top first)"
                : "opaque red at the top left (rows are bottom first)",
         p.Str());
   p = reader.At(500, 50);
@@ -1811,12 +2152,14 @@ int main(int argc, char** argv)
     // filter its 8-bit texture differently, and magnification steepens the edge.
     Snapshot(reader, "text", 6);
   }
-  if (vulkan)
-    VulkanChecks(host, backend, reader, import, now, kodiDir);
+  if (buffers)
+    VulkanChecks(host, backend, reader, import, now, kodiDir, vulkan);
+  if (threaded)
+    ThreadedChecks(host, backend, reader, now);
 
   while (glGetError() != GL_NO_ERROR)
     ;
-  if (vulkan)
+  if (buffers)
   {
     host.SetRootProperty("visible", true);
     host.Frame(now += 16);
