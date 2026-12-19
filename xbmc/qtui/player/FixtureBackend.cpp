@@ -1169,6 +1169,13 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
         const MediaDirectory none;
         const MediaDirectory& d = directory != m_mediaDirectories.end() ? directory->second : none;
         state.path = list.path;
+        state.directory = list.path;
+        state.history.clear();
+        for (const auto& [parent, row] : list.history)
+        {
+          if (parent != list.path)
+            state.history.push_back(parent);
+        }
         state.label = d.label;
         state.content = d.content;
         state.art = d.art;

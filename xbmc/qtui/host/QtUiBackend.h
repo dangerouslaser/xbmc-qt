@@ -320,6 +320,9 @@ struct MediaWindowState
 {
   ListState list; //!< the rows: those of the items the window's view was last given
   std::string path;
+  std::string directory; //!< path without its options
+  //! The directories Back goes up through, without options, the nearest last: Kodi's history
+  std::vector<std::string> history;
   std::string label; //!< the folder's name, as Container.FolderName
   std::string content; //!< as Container.Content: "movies", "tvshows", ... or empty
   ItemArt art;

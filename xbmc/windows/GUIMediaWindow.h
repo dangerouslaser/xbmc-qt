@@ -53,6 +53,7 @@ public:
   virtual std::string GetRootPath() { return ""; }
 
   const CFileItemList &CurrentDirectory() const;
+  const CDirectoryHistory& GetHistory() const { return m_history; }
   const CGUIViewState *GetViewState() const;
   virtual bool UseFileDirectories() { return true; }
 

@@ -67,6 +67,9 @@ public:
    */
   bool IsInHistory(const std::string &path) const;
 
+  //! The directories traversed, the most recent last.
+  const std::vector<CPathHistoryItem>& GetPathHistory() const { return m_vecPathHistory; }
+
 private:
   static std::string preparePath(const std::string &strDirectory, bool tolower = true);
 

@@ -108,19 +108,6 @@ void ReadViews(SView& entry, const CGUIViewControl& view, int windowId)
   }
 }
 
-void ReadDirectory(SView& entry, const CFileItemList& items)
-{
-  MediaWindowState& state = entry.state;
-  state.path = items.GetPath();
-  state.label = items.GetLabel();
-  state.content = items.GetContent();
-  const auto& art = items.GetArt();
-  state.art.assign(art.begin(), art.end());
-  state.properties.clear();
-  for (const auto& [name, value] : items.GetProperties())
-    state.properties.emplace_back(name, value.asString());
-}
-
 //! The path without its options (a filter, ...), to compare where the window went.
 std::string Directory(const std::string& path)
 {
@@ -129,6 +116,34 @@ std::string Directory(const std::string& path)
   std::string directory = url.Get();
   URIUtils::AddSlashAtEnd(directory);
   return directory;
+}
+
+void ReadDirectory(SView& entry, const CFileItemList& items, int windowId)
+{
+  MediaWindowState& state = entry.state;
+  state.path = items.GetPath();
+  state.directory = Directory(state.path);
+  state.history.clear();
+  // as GoParentFolder() goes up: past the directory shown, and past node files
+  if (const auto* window = dynamic_cast<const CGUIMediaWindow*>(Window(windowId)))
+  {
+    for (const auto& item : window->GetHistory().GetPathHistory())
+    {
+      if (item.m_strPath.ends_with(".xml/") || item.m_strPath.ends_with(".xml"))
+        continue;
+      std::string directory = Directory(item.m_strPath);
+      if (directory != state.directory &&
+          (state.history.empty() || state.history.back() != directory))
+        state.history.push_back(std::move(directory));
+    }
+  }
+  state.label = items.GetLabel();
+  state.content = items.GetContent();
+  const auto& art = items.GetArt();
+  state.art.assign(art.begin(), art.end());
+  state.properties.clear();
+  for (const auto& [name, value] : items.GetProperties())
+    state.properties.emplace_back(name, value.asString());
 }
 
 //! As CGUIBaseContainer::UpdateScrollByLetter() makes its letter offsets.
@@ -267,7 +282,7 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
       entry.state.navigation = NavigationOf(from, to);
       ++entry.state.navigationSequence;
     }
-    ReadDirectory(entry, *items);
+    ReadDirectory(entry, *items, windowId);
     ReadLetters(entry);
   }
   if (change & (VIEW_BOUND | VIEW_SHOWN))
