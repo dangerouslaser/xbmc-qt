@@ -10,6 +10,7 @@
 
 #include "ServiceBroker.h"
 #include "cores/EdlEdit.h"
+#include "qtui/StateHooks.h"
 
 #include <chrono>
 #include <mutex>
@@ -564,6 +565,7 @@ void CDataCacheCore::SetPlayTimes(time_t start, int64_t current, int64_t min, in
   m_timeInfo.m_time = current;
   m_timeInfo.m_timeMin = min;
   m_timeInfo.m_timeMax = max;
+  QTUI_STATE_CHANGED(PLAYBACK_CLOCK);
 }
 
 void CDataCacheCore::GetPlayTimes(time_t &start, int64_t &current, int64_t &min, int64_t &max)

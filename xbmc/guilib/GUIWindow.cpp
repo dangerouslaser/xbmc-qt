@@ -25,6 +25,7 @@
 #include "input/actions/ActionIDs.h"
 #include "input/mouse/MouseEvent.h"
 #include "messaging/ApplicationMessenger.h"
+#include "qtui/StateHooks.h"
 #include "settings/AdvancedSettings.h"
 #include "settings/SettingsComponent.h"
 #include "threads/SingleLock.h"
@@ -1114,6 +1115,7 @@ void CGUIWindow::SetProperty(const std::string &strKey, const CVariant &value)
 {
   std::unique_lock<CCriticalSection> lock(*this);
   m_mapProperties[strKey] = value;
+  QTUI_STATE_CHANGED(WINDOW_PROPERTIES);
 }
 
 CVariant CGUIWindow::GetProperty(const std::string &strKey) const
@@ -1130,6 +1132,7 @@ void CGUIWindow::ClearProperties()
 {
   std::unique_lock<CCriticalSection> lock(*this);
   m_mapProperties.clear();
+  QTUI_STATE_CHANGED(WINDOW_PROPERTIES);
 }
 
 std::vector<std::string> CGUIWindow::GetPropertyNames() const

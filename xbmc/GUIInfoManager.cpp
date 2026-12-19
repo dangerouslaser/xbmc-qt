@@ -25,6 +25,7 @@
 #include "interfaces/info/InfoExpression.h"
 #include "messaging/ApplicationMessenger.h"
 #include "playlists/PlayListTypes.h"
+#include "qtui/StateHooks.h"
 #include "settings/SkinSettings.h"
 #include "utils/ArtUtils.h"
 #include "utils/CharsetConverter.h"
@@ -12391,11 +12392,13 @@ void CGUIInfoManager::ResetCurrentItem()
 {
   m_currentFile = std::make_unique<CFileItem>();
   m_infoProviders.InitCurrentItem(nullptr);
+  QTUI_STATE_CHANGED(PLAYING_ITEM);
 }
 
 void CGUIInfoManager::UpdateCurrentItem(const CFileItem& item, bool replaceLabels /* = true */)
 {
   m_currentFile->UpdateInfo(item, replaceLabels);
+  QTUI_STATE_CHANGED(PLAYING_ITEM);
 }
 
 void CGUIInfoManager::SetCurrentItem(const CFileItem& item)
@@ -12417,6 +12420,7 @@ void CGUIInfoManager::SetCurrentAlbumThumb(const std::string& thumbFileName)
     m_currentFile->SetArt("thumb", "");
     ART::FillInDefaultIcon(*m_currentFile);
   }
+  QTUI_STATE_CHANGED(PLAYING_ITEM);
 }
 
 void CGUIInfoManager::Clear()

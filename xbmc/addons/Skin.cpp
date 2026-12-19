@@ -22,6 +22,7 @@
 #include "guilib/WindowIDs.h"
 #include "messaging/ApplicationMessenger.h"
 #include "messaging/helpers/DialogHelper.h"
+#include "qtui/StateHooks.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "settings/Settings.h"
@@ -977,6 +978,7 @@ void CSkinSettingUpdateHandler::OnTimeout()
 
 void CSkinSettingUpdateHandler::TriggerSave()
 {
+  QTUI_STATE_CHANGED(SKIN);
   std::unique_lock lock(m_critical);
   if (m_timer.IsRunning())
     m_timer.Restart();
