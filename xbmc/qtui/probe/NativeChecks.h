@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -86,6 +87,17 @@ public:
   void SendMediaAction(int handle, int action, const std::string& text);
   void SendMediaCommand(int handle, KODI::QTUI::MediaCommand command, int value,
                         const std::string& text);
+  //! From any thread, as Kodi's.
+  void SendPlayerCommand(const KODI::QTUI::PlayerCommand& command)
+  {
+    std::lock_guard lock(m_commandMutex);
+    m_playerCommands.push_back(command);
+  }
+  std::vector<KODI::QTUI::PlayerCommand> PlayerCommands()
+  {
+    std::lock_guard lock(m_commandMutex);
+    return m_playerCommands;
+  }
 
 private:
   std::map<int, std::string> m_handles;
@@ -94,6 +106,8 @@ private:
   std::map<int, KODI::QTUI::MediaWindowState> m_mediaSent;
   std::vector<std::pair<int, KODI::QTUI::ItemDetails>> m_answers;
   int m_next{1};
+  std::mutex m_commandMutex;
+  std::vector<KODI::QTUI::PlayerCommand> m_playerCommands;
 };
 
 struct SRgba

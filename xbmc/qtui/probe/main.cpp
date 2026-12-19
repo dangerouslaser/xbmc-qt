@@ -623,6 +623,11 @@ public:
     native.SelectMediaItem(handle, row);
   }
   void CancelMediaLoad(int handle) override { OnDriver(); native.CancelMediaLoad(handle); }
+  // not OnDriver(): called on any thread
+  void SendPlayerCommand(const PlayerCommand& command) override
+  {
+    native.SendPlayerCommand(command);
+  }
   void SendMediaAction(int handle, int action, const std::string& text) override
   {
     OnDriver();
@@ -1636,6 +1641,23 @@ Item {
 }
 )";
 
+// Playback time as a position, 10 ms a pixel, and a seek an animation asks for.
+const char* PLAYBACK_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    property bool go: false
+    Rectangle { y: 1000; width: 8; height: 40; color: "white"; x: Kodi.player.position / 10 }
+    SequentialAnimation {
+        running: root.go
+        PauseAnimation { duration: 200 }
+        ScriptAction { script: Kodi.player.seekTo(4000) }
+    }
+}
+)";
+
 constexpr int64_t PERIOD_NS = 1000000000 / 60;
 
 int64_t SteadyNs()
@@ -1990,6 +2012,56 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "for it",
         std::to_string(closedEarly) + " closed before it, " + std::to_string(closed) +
             " after; " + std::to_string(closeWaits) + " calls waited");
+
+  // Playback time moves on the pages drawn while the driver stalls, and a seek asked for then
+  // reaches the backend without waiting for it.
+  Check(host.LoadData(PLAYBACK_QML, "playback.qml"), "the playback scene loads", host.GetError());
+  CStateStore& store = backend.native.state;
+  store.Set("player.active", "true", now);
+  store.Set("player.canSeek", "true", now);
+  store.Set("playback.total", "600000", now);
+  store.Set("playback.time", "1000", now);
+  store.Set("playback.rate", "1", now);
+  for (int i = 0; i < 6; ++i)
+  {
+    host.Frame(now += 16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+  }
+  uint64_t playBefore = 0;
+  const int p0 = PageX(playBefore);
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  uint64_t playAfter = 0;
+  const int p1 = PageX(playAfter);
+  int64_t pt0 = 0;
+  int64_t pt1 = 0;
+  for (const auto& page : presenter.Pages())
+  {
+    if (page.serial == playBefore)
+      pt0 = page.targetNs;
+    if (page.serial == playAfter)
+      pt1 = page.targetNs;
+  }
+  const double playExpected = (pt1 - pt0) / 1e7;
+  Check(pt0 != 0 && pt1 != 0 && pt1 - pt0 > 400000000 && std::abs(p1 - p0 - playExpected) <= 2,
+        "with the driver stalled 500 ms, playback time moves on every page",
+        "moved " + std::to_string(p1 - p0) + " px, expected " + std::to_string(playExpected));
+  const size_t commandsBefore = backend.native.PlayerCommands().size();
+  host.SetRootProperty("go", true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  const std::vector<PlayerCommand> stalledCommands = backend.native.PlayerCommands();
+  uint64_t seekPage = 0;
+  const int p2 = PageX(seekPage);
+  Check(stalledCommands.size() == commandsBefore + 1 &&
+            stalledCommands.back().kind == PlayerCommandKind::SeekTo &&
+            stalledCommands.back().value == 4000 && p2 == 400,
+        "a seek QML asks for while the driver stalls reaches the backend then, and its target "
+        "shows",
+        std::to_string(stalledCommands.size() - commandsBefore) + " commands, playhead at " +
+            std::to_string(p2));
+  store.state.player = {};
+  store.state.playback = {};
+  store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK);
+  host.Frame(now += 16);
 
   host.StopPresenting();
   const PresentInfo info = host.GetPresentInfo();

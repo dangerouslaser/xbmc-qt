@@ -10,6 +10,7 @@
 #include "QtUiHost.h"
 #include "QtUiState.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <sys/stat.h>
@@ -40,6 +41,12 @@ FocusScope {
         function onActiveChanged() { root.log("active", Kodi.player.active) }
         function onPlayingChanged() { root.log("playing", Kodi.player.playing) }
         function onHasVideoChanged() { root.log("hasVideo", Kodi.player.hasVideo) }
+        function onDetailsChanged() {
+            const p = Kodi.player, c = p.chapters
+            root.log("details", [c.length, c.length > 1 ? c[1].name + "@" + c[1].start + "-" + c[1].end : "",
+                                 p.audioStreams.length, p.audioStream, p.subtitleStreams.length,
+                                 p.video.hdrType].join("|"))
+        }
     }
     Connections {
         target: Kodi.player.item
@@ -70,6 +77,8 @@ FocusScope {
     // Bindings subscribe what they use.
     readonly property int position: follow ? Kodi.player.position : -1
     onPositionChanged: log("position", position)
+    readonly property int chapter: follow ? Kodi.player.chapter : -2
+    onChapterChanged: log("chapter", chapter)
     readonly property int seconds: follow ? Kodi.clock.seconds : -1
     readonly property string temperature: follow ? Kodi.weather.temperature : ""
 
@@ -115,6 +124,12 @@ FocusScope {
             Kodi.settings.set("probe.level", 7)
         } else if (event.key === Qt.Key_End) {
             root.follow = false
+        } else if (event.key === Qt.Key_PageUp) {
+            Kodi.player.seekTo(30000)
+        } else if (event.key === Qt.Key_PageDown) {
+            Kodi.player.playChapter(2)
+            Kodi.player.setAudioStream(2)
+            Kodi.player.setSubtitle(-1)
         }
         event.accepted = true
     }
@@ -139,6 +154,12 @@ std::string Join(const std::vector<std::string>& values)
   for (const std::string& v : values)
     joined += (joined.empty() ? "" : ",") + v;
   return "[" + joined + "]";
+}
+
+int LastPosition(const CNativeBackend& backend)
+{
+  const std::vector<std::string> positions = Logs(backend, "position");
+  return positions.empty() ? -1 : std::atoi(positions.back().c_str());
 }
 
 bool Contains(const CNativeBackend& backend, const std::string& builtin)
@@ -277,14 +298,86 @@ void RunState(SProbe& probe)
   probe.advance(500);
   check(Logs(backend, "position").empty(), "paused playback time stays", "");
 
+  // A sample a little off what was shown is eased into, not jumped to.
+  set("player.canSeek", "true");
+  set("playback.rate", "1");
+  frame();
+  const int shown = LastPosition(backend);
+  backend.builtins.clear();
+  set("playback.time", std::to_string(shown + 400).c_str());
+  const int64_t resampled = probe.now();
+  probe.advance(700);
+  positions = Logs(backend, "position");
+  int largest = 0;
+  for (size_t i = 1; i < positions.size(); ++i)
+    largest = std::max(largest,
+                       std::atoi(positions[i].c_str()) - std::atoi(positions[i - 1].c_str()));
+  const int eased = shown + 400 + static_cast<int>(probe.now() - resampled);
+  check(shown > 0 && largest < 60 && LastPosition(backend) == eased,
+        "a sample off by 400 ms is eased into over half a second",
+        "largest step " + std::to_string(largest) + " ms, last " +
+            std::to_string(LastPosition(backend)) + ", expected " + std::to_string(eased));
+
+  // A seek from QML shows its target at once and holds it until Kodi reports the seek made.
+  backend.builtins.clear();
+  host.SendAction(NavKey::PageUp, 5, "pageup");
+  frame();
+  std::vector<PlayerCommand> commands = backend.PlayerCommands();
+  const bool sent = commands.size() == 1 && commands[0].kind == PlayerCommandKind::SeekTo &&
+                    commands[0].value == 30000;
+  probe.advance(300);
+  check(sent && LastPosition(backend) == 30000,
+        "Kodi.player.seekTo() queues a command and holds the position at its target",
+        std::to_string(commands.size()) + " commands, position " +
+            std::to_string(LastPosition(backend)));
+  store.state.player.command = commands.empty() ? 0 : commands[0].id;
+  store.Touch(STATE_PLAYER);
+  set("playback.time", "30000");
+  set("playback.jump", "1");
+  const int64_t landed = probe.now();
+  probe.advance(300);
+  const int following = 30000 + static_cast<int>(probe.now() - landed);
+  check(LastPosition(backend) == following,
+        "once Kodi applied the seek and jumped, the position follows its samples again",
+        std::to_string(LastPosition(backend)) + ", expected " + std::to_string(following));
+
+  // Chapters, streams and video facts arrive; the chapter follows the position.
+  backend.builtins.clear();
+  PlayerDetails& details = store.state.playerDetails;
+  details.chapters = {{"Opening", 0}, {"Middle", 20000}, {"End", 50000}};
+  details.audioStreams = {{0, "TrueHD 7.1"}, {1, "AC3 5.1"}, {2, "Commentary"}};
+  details.audioStream = 1;
+  details.subtitleStreams = {{0, "English"}, {1, "French"}};
+  details.hdrType = "hdr10";
+  store.Touch(STATE_PLAYER_DETAILS);
+  frame();
+  check(expect("details", {"3|Middle@20000-50000|3|1|2|hdr10"}) &&
+            Logs(backend, "chapter") == std::vector<std::string>{"1"},
+        "chapters, streams and video facts arrive in one frame, and the chapter follows",
+        Join(Logs(backend, "details")) + Join(Logs(backend, "chapter")));
+  host.SendAction(NavKey::PageDown, 6, "pagedown");
+  frame();
+  commands = backend.PlayerCommands();
+  check(commands.size() == 4 && commands[1].kind == PlayerCommandKind::Chapter &&
+            commands[1].value == 2 && commands[2].kind == PlayerCommandKind::AudioStream &&
+            commands[2].value == 2 && commands[3].kind == PlayerCommandKind::Subtitle &&
+            commands[3].value == -1 && commands[1].id < commands[2].id &&
+            commands[2].id < commands[3].id,
+        "chapter, audio and subtitle commands reach the backend in order",
+        std::to_string(commands.size()) + " commands");
+  set("playback.rate", "0");
+  frame();
+
   // Writes go to Kodi as built-ins, their parameters quoted.
   backend.builtins.clear();
   host.SendAction(NavKey::Home, 159, "firstpage");
   frame();
   check(Contains(backend, "Skin.SetBool(\"Probe.Flag\",true)") &&
             Contains(backend, "SetProperty(\"Probe.Prop\",\"x y\\\"z\",\"Home\")") &&
-            Contains(backend, "SetVolume(25)") && Contains(backend, "PlayerControl(Play)"),
-        "SkinSetting, WindowProperty, Kodi.volume and Kodi.player write through built-ins",
+            Contains(backend, "SetVolume(25)") &&
+            backend.PlayerCommands().back().kind == PlayerCommandKind::PlayPause,
+        "SkinSetting, WindowProperty and Kodi.volume write through built-ins, Kodi.player "
+        "through its command queue",
         std::to_string(backend.builtins.size()) + " built-ins");
   check(backend.settings ==
             std::vector<std::pair<std::string, std::string>>{{"probe.setting", "false"},
@@ -361,8 +454,10 @@ void RunState(SProbe& probe)
   store.state.player = {};
   store.state.playback = {};
   store.state.playingItem = {};
+  store.state.playerDetails = {};
   store.state.clock = {};
-  store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM | STATE_CLOCK);
+  store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM | STATE_PLAYER_DETAILS |
+              STATE_CLOCK);
 }
 
 } // namespace NATIVE_PROBE
