@@ -2,8 +2,10 @@ import QtQuick
 import Kodi
 import "HomeData.js" as Data
 
-// Home: the main menu on the left on frosted glass, the selected section's
-// widgets to the right of it, over the focused item's fanart.
+// Home: the main menu on the left on frosted glass; to the right of it the
+// hero, the focused item large over its fanart, and the selected section's
+// widget rows below it. While the menu has focus the hero shows the item
+// focus would go to in the section's rows.
 FocusScope {
     id: home
 
@@ -45,9 +47,19 @@ FocusScope {
         onFinished: home.busy = false
     }
 
+    // Where the hero's item came from: along the menu, or within the rows.
+    property point heroDirection: Qt.point(1, 0)
+
+    Connections {
+        target: home.section
+        function onHeroDirectionChanged() { home.heroDirection = home.section.heroDirection }
+    }
+
     function show(id) {
         if (!id || id === sectionId)
             return
+        const order = Data.menu.map(entry => entry.id)
+        heroDirection = Qt.point(0, order.indexOf(id) > order.indexOf(sectionId) ? 1 : -1)
         sectionId = id
         loaded = [id].concat(loaded.filter(other => other !== id)).slice(0, 4)
     }
@@ -69,8 +81,17 @@ FocusScope {
         id: backdrop
         anchors.fill: parent
         fanart: home.section ? home.section.fanart : ""
-        level: 0.5
         opacity: 0.35 + 0.65 * home.reveal
+    }
+
+    Hero {
+        x: content.x
+        width: Math.min(940, home.width - x - 540)
+        height: Style.rowsTop - 52
+        opacity: home.reveal
+        item: home.section ? home.section.heroItem : null
+        direction: home.heroDirection
+        repeating: home.section !== null && home.section.repeating
     }
 
     Item {
@@ -107,7 +128,6 @@ FocusScope {
         id: content
 
         x: menu.x + menu.width + 64 + (1 - home.reveal) * 260
-        y: 150
         width: home.width - x
         height: home.height - y
         opacity: home.reveal

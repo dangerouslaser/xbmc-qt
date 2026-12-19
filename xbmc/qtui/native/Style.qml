@@ -19,6 +19,8 @@ QtObject {
 
     readonly property real radius: 12
     readonly property real gap: 28
+    // Where the focused row starts; the hero is above it.
+    readonly property real rowsTop: 588
 
     // Durations in ms.
     readonly property int quick: 180

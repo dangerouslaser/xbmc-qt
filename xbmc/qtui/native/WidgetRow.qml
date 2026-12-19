@@ -2,8 +2,7 @@ import QtQuick
 import Kodi
 
 // A widget: a header over a horizontal list of a DirectoryModel's items.
-// Holding a direction glides the list; resting on a poster opens its details
-// in place.
+// Holding a direction glides the list. The hero shows the focused item.
 FocusScope {
     id: row
 
@@ -14,22 +13,42 @@ FocusScope {
     property real enter: 1
     readonly property alias list: list
     readonly property bool lit: activeFocus
-    // Focus has rested on the current item.
-    property bool rested: false
     // A key is held: focus changes show at once instead of fading.
     property bool repeating: false
+    // The focused item, for the hero.
+    readonly property var current: describe(list.currentIndex, list.count)
+
+    signal stepped(int step)
 
     readonly property var tileSizes: ({
-        poster: Qt.size(230, 345),
-        episode: Qt.size(384, 216),
-        square: Qt.size(250, 250),
-        category: Qt.size(300, 170),
-        channel: Qt.size(380, 214),
+        poster: Qt.size(200, 300),
+        episode: Qt.size(368, 207),
+        square: Qt.size(224, 224),
+        category: Qt.size(280, 158),
+        channel: Qt.size(368, 207),
     })
     readonly property size tileSize: tileSizes[spec.kind] || tileSizes.square
     // Room under the card for labels.
-    readonly property real captionHeight: spec.kind === "episode" || spec.kind === "square" ? 76 : 0
-    readonly property real headerHeight: 58
+    readonly property real captionHeight: spec.kind === "episode" || spec.kind === "square" ? 72 : 0
+    readonly property real headerHeight: 52
+
+    // An item's roles, with what the hero needs besides: its kind and the
+    // labels the roles do not carry.
+    function describe(index, count) {
+        if (!items || index < 0 || index >= count)
+            return null
+        const item = items.get(index)
+        item.key = spec.path + "#" + index + "#" + item.path
+        item.kind = spec.kind
+        if (item.mediaType === "movie" || item.mediaType === "tvshow")
+            item.genre = items.info(index, "ListItem.Genre")
+        if (spec.kind === "channel") {
+            item.now = items.info(index, "ListItem.EpgEventTitle")
+            item.next = items.info(index, "ListItem.NextTitle")
+            item.progress = Number(items.info(index, "ListItem.Progress")) || 0
+        }
+        return item
+    }
 
     // Entrance of the tile at visible position i, 0..1.
     function tileEnter(i) {
@@ -43,14 +62,14 @@ FocusScope {
         return past <= 0 ? 1 : Math.max(0, 1 - past / (width * 0.6))
     }
 
-    implicitHeight: headerHeight + tileSize.height + captionHeight + 52
+    implicitHeight: headerHeight + tileSize.height + captionHeight + 44
 
     Text {
         id: header
         y: 6
         text: Kodi.localize(row.spec.header)
         font.family: Style.font
-        font.pixelSize: 30
+        font.pixelSize: 28
         color: Style.text
         opacity: (row.lit ? 1 : 0.75) * row.enter
         transform: Translate { x: (1 - row.enter) * 60 }
@@ -98,8 +117,10 @@ FocusScope {
             }
         }
 
+        property int previousIndex: 0
         onCurrentIndexChanged: {
-            row.rested = false
+            row.stepped(currentIndex - previousIndex)
+            previousIndex = currentIndex
             rest.restart()
         }
 
@@ -166,11 +187,8 @@ FocusScope {
 
     Delay {
         id: rest
-        interval: 700
-        onTriggered: {
-            row.rested = true
-            row.repeating = false
-        }
+        interval: 300
+        onTriggered: row.repeating = false
     }
 
     Component { id: posterTile; PosterTile {} }
