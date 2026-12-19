@@ -48,7 +48,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: row.lit ? Style.accent : "#b3101a1e"
+        color: row.lit ? Style.accent : "#cc101a1e"
     }
 
     Artwork {

@@ -318,6 +318,9 @@ FocusScope {
                 return Qt.rect(0, 0, right / width, (heroLoader.y + heroLoader.height) / height)
             }
             clockArea: Qt.rect(clock.x / width, clock.y / height, clock.width / width, clock.height / height)
+            // the episodes' rows
+            headerArea: nav.episodes ? Qt.rect(wall.x / width, wall.y / height, wall.width / width, 1 - wall.y / height)
+                                     : Qt.rect(0, 0, 0, 0)
         }
     }
 
@@ -1390,7 +1393,7 @@ FocusScope {
                 const child = wall.itemAtIndex(media.currentIndex)
                 if (child && nav.shownImage(child)) {
                     target = drill.rectOf(wall.x + child.x - wall.contentX, wall.y + child.y - wall.contentY,
-                                    child.width, child.height, child.image, child.lit)
+                                    child.width, child.height, nav.shownImage(child), child.lit)
                     target.key = child.key
                 }
             }
