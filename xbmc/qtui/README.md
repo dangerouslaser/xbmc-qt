@@ -362,6 +362,9 @@ the one chosen.
 the XML) shows `CGUIDialogSelect`'s list from container 3, or 6 with
 details, starts on the row Kodi selected, and gives it `act(row,
 "select")` and the clicks of buttons 5, 8 and 7.
+`native/DialogConfirm.qml` (`yesnodialog` and `okdialog`; the progress
+dialog keeps its converted QML) shows heading 1 and text 9 and clicks
+buttons 11, 10 and 12.
 
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the

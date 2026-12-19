@@ -1,0 +1,214 @@
+// qtui-when: Window.Is(yesnodialog) | Window.Is(okdialog)
+import QtQuick
+import Kodi
+
+// The yes/no and OK dialogs. CGUIDialogYesNo and CGUIDialogOK give their
+// heading (1), text (9) and the labels of the buttons they offer (11 yes
+// or OK, 10 no, 12 a third choice) to the controls; this shows them and
+// clicks the one chosen.
+FocusScope {
+    id: dialog
+
+    property bool open
+    property bool busy
+    // Hidden, not destroyed, when the window closes.
+    property bool keepAlive: true
+
+    width: 1920
+    height: 1080
+    focus: true
+
+    WindowItems {
+        id: window
+        active: false
+    }
+    ControlState { id: heading; controlId: 1 }
+    ControlState { id: textbox; controlId: 9 }
+    ControlState { id: yes; controlId: 11 }
+    ControlState { id: no; controlId: 10 }
+    ControlState { id: custom; controlId: 12 }
+    readonly property var buttons: [yes, no, custom].filter(b => b.exists && b.visible)
+
+    // Kodi's label markup taken out: [CR] a new line, the others dropped
+    function plain(label) {
+        return label.replace(/\[CR\]/g, "\n")
+                    .replace(/\[\/?(B|I|LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|TABS)\]|\[COLOR [^\]]*\]|\[\/COLOR\]/g, "")
+    }
+
+    property int button: 0
+    // the button Kodi focuses, until a key moves
+    property bool moved: false
+
+    function place() {
+        if (open && !moved)
+            button = Math.max(buttons.findIndex(b => b.focused), 0)
+    }
+    onButtonsChanged: place()
+    Connections {
+        target: yes
+        function onFocusedChanged() { dialog.place() }
+    }
+    Connections {
+        target: no
+        function onFocusedChanged() { dialog.place() }
+    }
+    Connections {
+        target: custom
+        function onFocusedChanged() { dialog.place() }
+    }
+
+    property real appear: 0
+
+    onOpenChanged: {
+        busy = true
+        if (open) {
+            moved = false
+            text.scroll = 0
+            place()
+            leaving.stop()
+            arrival.restart()
+        } else {
+            arrival.stop()
+            leaving.restart()
+        }
+    }
+
+    NumberAnimation {
+        id: arrival
+        target: dialog
+        property: "appear"
+        to: 1
+        duration: Style.quick
+        easing.type: Easing.OutCubic
+        onFinished: dialog.busy = false
+    }
+    NumberAnimation {
+        id: leaving
+        target: dialog
+        property: "appear"
+        to: 0
+        duration: 120
+        easing.type: Easing.InCubic
+        onFinished: dialog.busy = false
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#99000000"
+        opacity: dialog.appear
+    }
+
+    Rectangle {
+        id: panel
+        anchors.centerIn: parent
+        width: 1000
+        height: header.height + text.height + 80 + row.height + 40
+        color: Style.dialog
+        opacity: dialog.appear
+        scale: 0.96 + 0.04 * dialog.appear
+
+        Rectangle {
+            id: header
+            width: parent.width
+            height: 84
+            color: "#e6101418"
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 40
+                width: parent.width - 80
+                text: heading.label
+                elide: Text.ElideRight
+                font.family: Style.font
+                font.pixelSize: 34
+                color: Style.text
+            }
+        }
+
+        // Kodi's text, scrolled by Up and Down when it is longer than this
+        Item {
+            id: text
+            property real scroll: 0
+            readonly property real overflow: Math.max(body.implicitHeight - height, 0)
+
+            x: 40
+            y: header.height + 40
+            width: parent.width - 80
+            height: Math.min(Math.max(body.implicitHeight, 2 * body.font.pixelSize), 440)
+            clip: true
+
+            Text {
+                id: body
+                y: -text.scroll
+                width: parent.width
+                text: dialog.plain(textbox.label)
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.family: Style.font
+                font.pixelSize: 28
+                lineHeight: 1.1
+                color: Style.text
+            }
+        }
+
+        Row {
+            id: row
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: text.y + text.height + 40
+
+            Repeater {
+                model: dialog.buttons
+
+                delegate: Rectangle {
+                    required property int index
+                    required property var modelData
+                    readonly property bool lit: index === dialog.button
+
+                    width: 280
+                    height: 70
+                    color: lit ? Style.accent : "#1fffffff"
+
+                    Text {
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        horizontalAlignment: Text.AlignHCenter
+                        text: modelData.label
+                        elide: Text.ElideRight
+                        font.family: Style.font
+                        font.pixelSize: 28
+                        color: Style.text
+                    }
+                }
+            }
+        }
+    }
+
+    Keys.onPressed: event => {
+        if (!open) {
+            event.accepted = event.key !== Qt.Key_Back
+            return
+        }
+        switch (event.key) {
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            moved = true
+            button = Math.min(Math.max(button + (event.key === Qt.Key_Right ? 1 : -1), 0), buttons.length - 1)
+            event.accepted = true
+            break
+        case Qt.Key_Up:
+        case Qt.Key_Down:
+            text.scroll = Math.min(Math.max(text.scroll + (event.key === Qt.Key_Down ? 3 : -3) * body.font.pixelSize * body.lineHeight, 0), text.overflow)
+            event.accepted = true
+            break
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            moved = true
+            if (button < buttons.length)
+                window.click(buttons[button].controlId)
+            event.accepted = true
+            break
+        default:
+            event.accepted = false
+        }
+    }
+}
