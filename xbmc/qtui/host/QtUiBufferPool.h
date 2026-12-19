@@ -67,6 +67,12 @@ public:
 
   std::shared_ptr<SBufferMemory> Memory(int index) const;
   int Count() const;
+  //! Whether BeginDraw() would find a buffer.
+  bool HasFree() const;
+
+  //! Called on the releasing thread whenever a hold is released; once this returns with
+  //! nullptr, no more.
+  void SetOnRelease(std::function<void()> onRelease);
 
 private:
   friend struct SBufferHold;
@@ -74,6 +80,8 @@ private:
   mutable std::mutex m_mutex;
   std::vector<std::shared_ptr<SBufferSlot>> m_slots;
   uint64_t m_serial{0};
+  std::mutex m_releaseMutex;
+  std::function<void()> m_onRelease;
 };
 
 struct SBufferHold

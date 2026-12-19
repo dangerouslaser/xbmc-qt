@@ -44,12 +44,14 @@ public:
     uint32_t planeCount{0};
     Plane planes[4];
     int fenceFd{-1}; //!< signals once the page is drawn, or -1; the sink closes it
+    //! The vertical blank it is drawn for (CLOCK_MONOTONIC ns): it is not shown before it.
+    int64_t targetNs{0};
     //! Released once the page cannot be scanned out any more.
     std::shared_ptr<void> hold;
     //! The page is being shown: the next one can be published. Any thread.
     std::function<void()> taken;
-    //! Whether the page was shown or dropped. Any thread.
-    std::function<void(bool shown)> decided;
+    //! Whether the page was shown, at the vertical blank \p shownNs, or dropped. Any thread.
+    std::function<void(bool shown, int64_t shownNs)> decided;
   };
 
   virtual ~IGuiPageSink() = default;
@@ -68,13 +70,14 @@ public:
   virtual bool PagesOpen() = 0;
 
   /*!
-   * \brief Any thread: show \p page from the next vertical blank on.
+   * \brief Any thread: show \p page after the pages published before it, at its target or as
+   * soon after as possible; a late page is dropped when the one after it is due and drawn.
    * \return false if it is not taken (closed): then none of its callbacks is called
    */
   virtual bool PublishPage(Page page) = 0;
 
   /*!
-   * \brief Main thread: the main loop presents again. A page not yet taken is dropped; once this
+   * \brief Main thread: the main loop presents again. Pages not yet taken are dropped; once this
    * returns, no callback of a published page is called any more.
    */
   virtual void ClosePages() = 0;

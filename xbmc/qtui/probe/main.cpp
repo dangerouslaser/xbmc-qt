@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1493,7 +1494,9 @@ void VulkanChecks(CQtUiHost& host,
     slow.Read(k, import.Texture(held[k]), quads);
   held.clear();
   waits = host.GetVulkanInfo().readerWaits;
-  Show(host, 3);
+  // a colour none of the held pages has
+  const int fresh = count % 4;
+  Show(host, fresh);
   const auto t0 = std::chrono::steady_clock::now();
   drew = host.Frame(now += 16);
   const double blocked = Ms(std::chrono::steady_clock::now() - t0);
@@ -1501,7 +1504,7 @@ void VulkanChecks(CQtUiHost& host,
             std::set<uint64_t>(reads.begin(), reads.end()).size() == static_cast<size_t>(count),
         "with every buffer being read the frame waits for its readers on the GPU",
         "read: " + Join(reads) + "; Frame() took " + std::to_string(blocked) + " ms");
-  bool readersSaw = Shows(reader.At(200, 200), 3);
+  bool readersSaw = Shows(reader.At(200, 200), fresh);
   std::string saw;
   for (int k = 0; k < count; ++k)
   {
@@ -1563,9 +1566,18 @@ import QtQuick
 Item {
     id: root
     property bool moving: false
+    property int slowMs: 0
+    property int frames: 0
     Rectangle {
         y: 1000; width: 8; height: 40; color: "white"
         NumberAnimation on x { running: root.moving; from: 0; to: 3600; duration: 3600 }
+        // every fourth frame takes longer than a refresh
+        onXChanged: {
+            if (root.slowMs > 0 && ++root.frames % 4 == 0) {
+                const end = Date.now() + root.slowMs;
+                while (Date.now() < end) {}
+            }
+        }
     }
 }
 )";
@@ -1580,8 +1592,9 @@ int64_t SteadyNs()
 }
 
 /*!
- * \brief Shows pages at 60 Hz as a display would: at each refresh it takes the page published for
- * it, waits for its fence and keeps it on screen until the next one replaces it.
+ * \brief Shows pages at 60 Hz as a display would: at each refresh it takes the next page queued
+ * for it, dropping one it is late for when the next is due, waits for its fence and keeps it on
+ * screen until the next one replaces it.
  */
 class CFakePresenter : public IPagePresenter
 {
@@ -1592,6 +1605,7 @@ public:
     uint64_t id;
     int64_t targetNs;
     int64_t publishedNs;
+    int64_t shownNs{0};
   };
 
   explicit CFakePresenter(CQtUiHost& host) : m_host(host), m_start(SteadyNs())
@@ -1610,17 +1624,18 @@ public:
     timeNs = m_start + ((SteadyNs() - m_start) / PERIOD_NS + 1) * PERIOD_NS;
   }
 
-  void Publish(CQtUiBuffer page, int64_t timeNs) override
+  void Publish(CQtUiBuffer page, int64_t timeNs, int64_t /*startNs*/) override
   {
     std::lock_guard lock(m_mutex);
     const uint64_t id = page.Info().id;
-    if ((m_shown && m_shown.Info().id == id) || (m_pending && m_pending.Info().id == id))
+    bool held = m_shown && m_shown.Info().id == id;
+    for (const SQueued& queued : m_queue)
+      held = held || queued.page.Info().id == id;
+    if (held)
       ++drawnOverHeld;
-    if (m_pending)
-      m_host.PageShown(false);
     pages.push_back({page.Serial(), id, timeNs, SteadyNs()});
-    m_pending = std::move(page);
-    m_pendingTarget = timeNs;
+    m_queue.push_back({std::move(page), timeNs, pages.size() - 1});
+    maxQueued = std::max(maxQueued.load(), static_cast<int>(m_queue.size()));
   }
 
   std::vector<SPage> Pages()
@@ -1631,22 +1646,50 @@ public:
 
   std::atomic<int> drawnOverHeld{0};
   std::atomic<int> fenceTimeouts{0};
+  std::atomic<int> maxQueued{0};
 
 private:
+  struct SQueued
+  {
+    CQtUiBuffer page;
+    int64_t targetNs;
+    size_t index;
+  };
+
   void Run()
   {
     for (int64_t k = 1; !m_stop; ++k)
     {
       const int64_t vblank = m_start + k * PERIOD_NS;
       std::this_thread::sleep_for(std::chrono::nanoseconds(vblank - SteadyNs()));
-      CQtUiBuffer page;
+      SQueued next;
+      int late = 0;
       {
         std::lock_guard lock(m_mutex);
-        if (!m_pending || m_pendingTarget > vblank)
-          continue;
-        page = m_pending;
+        const auto due = [&](const SQueued& queued)
+        { return queued.targetNs <= vblank + PERIOD_NS / 2; };
+        while (m_queue.size() > 1 && due(m_queue[1]))
+        {
+          m_queue.pop_front();
+          ++late;
+        }
+        if (m_queue.empty() || !due(m_queue.front()))
+          next.page.Reset();
+        else
+        {
+          next = std::move(m_queue.front());
+          m_queue.pop_front();
+        }
       }
-      const int fence = page.DupFence();
+      for (; late > 0; --late)
+      {
+        m_host.PageTaken();
+        m_host.PageShown(false);
+      }
+      if (!next.page)
+        continue;
+      m_host.PageTaken();
+      const int fence = next.page.DupFence();
       pollfd p{fence, POLLIN, 0};
       if (fence >= 0 && poll(&p, 1, 1000) != 1)
         ++fenceTimeouts;
@@ -1654,11 +1697,10 @@ private:
         close(fence);
       {
         std::lock_guard lock(m_mutex);
-        m_shown = std::move(m_pending);
-        m_pending.Reset();
+        m_shown = std::move(next.page);
+        pages[next.index].shownNs = vblank;
       }
-      m_host.PageTaken();
-      m_host.PageShown(true);
+      m_host.PageShown(true, vblank - next.targetNs > PERIOD_NS / 2);
     }
   }
 
@@ -1667,8 +1709,7 @@ private:
   std::atomic<bool> m_stop{false};
   std::mutex m_mutex;
   CQtUiBuffer m_shown;
-  CQtUiBuffer m_pending;
-  int64_t m_pendingTarget{0};
+  std::deque<SQueued> m_queue;
   std::vector<SPage> pages;
   std::thread m_thread;
 };
@@ -1759,6 +1800,43 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "the animation advances by the presentation times",
         "moved " + std::to_string(x1 - x0) + " px in " + std::to_string(expected) + " ms");
 
+  // Drawn ahead, a frame longer than a refresh is made up for by the shorter ones around it.
+  host.SetRootProperty("slowMs", 25);
+  const int64_t slowStart = SteadyNs();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+  const int64_t slowEnd = SteadyNs();
+  host.SetRootProperty("slowMs", 0);
+  int slowShown = 0;
+  int slowLate = 0;
+  for (const auto& page : presenter.Pages())
+  {
+    if (page.shownNs < slowStart || page.shownNs > slowEnd)
+      continue;
+    ++slowShown;
+    if (page.shownNs - page.targetNs > PERIOD_NS / 2)
+      ++slowLate;
+  }
+  const int slowRefreshes = static_cast<int>((slowEnd - slowStart) / PERIOD_NS);
+  Check(slowShown >= slowRefreshes - 1 && slowLate == 0,
+        "with every fourth frame taking 25 ms, a page is shown at every refresh, each at the "
+        "one it was drawn for",
+        std::to_string(slowShown) + " pages in " + std::to_string(slowRefreshes) +
+            " refreshes, " + std::to_string(slowLate) + " late; up to " +
+            std::to_string(presenter.maxQueued.load()) + " queued");
+  const CQtUiBuffer slowPage = host.AcquireBuffer();
+  uint64_t slowSerial = slowPage.Serial();
+  const int x2 = reader.FirstCovered(slowPage, 1020);
+  int64_t t2 = 0;
+  for (const auto& page : presenter.Pages())
+  {
+    if (page.serial == slowSerial)
+      t2 = page.targetNs;
+  }
+  const double expectedSlow = (t2 - t1) / 1e6;
+  Check(t2 != 0 && std::abs(x2 - x1 - expectedSlow) <= 2,
+        "with slow frames too the animation advances by the presentation times",
+        "moved " + std::to_string(x2 - x1) + " px in " + std::to_string(expectedSlow) + " ms");
+
   // A method while presenting runs between pages.
   host.SetRootProperty("moving", false);
   host.Frame(now += 16);
@@ -1796,11 +1874,11 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   const PresentInfo info = host.GetPresentInfo();
   Check(presenter.drawnOverHeld == 0 && presenter.fenceTimeouts == 0,
         "no page is drawn into a buffer the presenter holds, and every page's fence signals");
-  std::printf("pages: %llu published, %llu shown, %llu dropped; %llu unscheduled calls\n",
-              static_cast<unsigned long long>(info.published),
-              static_cast<unsigned long long>(info.shown),
-              static_cast<unsigned long long>(info.dropped),
-              static_cast<unsigned long long>(info.unscheduled));
+  std::printf(
+      "pages: %llu published, %llu shown (%llu late), %llu dropped; %llu unscheduled calls\n",
+      static_cast<unsigned long long>(info.published), static_cast<unsigned long long>(info.shown),
+      static_cast<unsigned long long>(info.late), static_cast<unsigned long long>(info.dropped),
+      static_cast<unsigned long long>(info.unscheduled));
   Check(info.published == presenter.Pages().size() && info.shown + info.dropped <= info.published,
         "the host counts the pages and their fates");
   Check(backend.offThread == 0, "every backend call came on the driver thread",

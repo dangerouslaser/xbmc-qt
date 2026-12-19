@@ -337,6 +337,7 @@ private:
   unsigned m_guiPageShownFlips{0};
   std::atomic<bool> m_guiPagesFailed{false};
   void DropGuiPage(CGuiPageMailbox::External page);
+  void DropGuiPages(std::vector<CGuiPageMailbox::External> pages);
   void ReleaseShownGuiPage();
   uint64_t m_guiPageSerial{0};
   CDVGuiMailbox m_guiMailbox;

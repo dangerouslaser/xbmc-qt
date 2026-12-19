@@ -613,7 +613,7 @@ void CWinSystemGbmGLESContext::HoldPresenter(const char* reason)
   if (auto* source = m_presenterSource.load())
     source->SetPresenterEngaged(false);
   if (!m_presenter->OnPresenterThread())
-    DropGuiPage(m_guiPages.CloseExternal());
+    DropGuiPages(m_guiPages.CloseExternal());
 }
 
 void CWinSystemGbmGLESContext::ResumeFromPresenter()
@@ -819,16 +819,32 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   if (!drm)
     return false;
   CDVPresenter::Refreshed refreshed;
-  auto page = m_guiPages.Take();
-  if (!page)
+  // For the vertical blank after the last: committed now, a page is shown then.
+  bool early = false;
+  const auto take = [&]
+  {
+    uint64_t sequence = 0, vblank = 0;
+    drm->VBlank(sequence, vblank);
+    std::vector<CGuiPageMailbox::External> late;
+    auto page = m_guiPages.Take(static_cast<int64_t>(vblank) + m_presenterPeriodNs,
+                                m_presenterPeriodNs, late, early);
+    DropGuiPages(std::move(late));
+    return page;
+  };
+  auto page = take();
+  if (!page && !early)
   {
     const auto start = clock::now();
     if (!m_presenter->WaitMain())
       return true;
     refreshed.waitMainMs = ms(clock::now() - start);
-    page = m_guiPages.Take();
-    if (!page)
-      return true;
+    page = take();
+  }
+  if (!page)
+  {
+    if (early)
+      drm->WaitVBlank();
+    return true;
   }
   refreshed.guiNew = true;
 
@@ -858,7 +874,7 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   if (page->external)
   {
     if (page->external->decided)
-      page->external->decided(shown);
+      page->external->decided(shown, static_cast<int64_t>(vblank));
     // Shown, the page before it is off the screen.
     if (shown)
       m_guiPageShown = std::move(page->external);
@@ -910,21 +926,25 @@ bool CWinSystemGbmGLESContext::PublishPage(Page page)
   if (page.format == DRM_FORMAT_ABGR8888)
     page.format = DRM_FORMAT_XBGR8888;
   auto external = std::make_shared<Page>(std::move(page));
-  CGuiPageMailbox::External replaced;
-  if (!m_guiPages.PublishExternal(external, replaced))
+  if (!m_guiPages.PublishExternal(external))
   {
     if (external->fenceFd >= 0)
       close(external->fenceFd);
     return false;
   }
-  DropGuiPage(std::move(replaced));
   m_presenter->MainDone();
   return true;
 }
 
 void CWinSystemGbmGLESContext::ClosePages()
 {
-  DropGuiPage(m_guiPages.CloseExternal());
+  DropGuiPages(m_guiPages.CloseExternal());
+}
+
+void CWinSystemGbmGLESContext::DropGuiPages(std::vector<CGuiPageMailbox::External> pages)
+{
+  for (auto& page : pages)
+    DropGuiPage(std::move(page));
 }
 
 void CWinSystemGbmGLESContext::DropGuiPage(CGuiPageMailbox::External page)
@@ -934,7 +954,7 @@ void CWinSystemGbmGLESContext::DropGuiPage(CGuiPageMailbox::External page)
   if (page->fenceFd >= 0)
     close(std::exchange(page->fenceFd, -1));
   if (page->decided)
-    page->decided(false);
+    page->decided(false, 0);
 }
 
 void CWinSystemGbmGLESContext::ReleaseShownGuiPage()

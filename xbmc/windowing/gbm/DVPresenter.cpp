@@ -15,9 +15,12 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
+#include <poll.h>
 #include <pthread.h>
 #include <time.h>
+#include <unistd.h>
 
 using namespace KODI::WINDOWING::GBM;
 
@@ -287,17 +290,21 @@ CDVGuiMailbox::Frame CDVGuiMailbox::Latest() const
 
 void CGuiPageMailbox::Publish(const Page& page)
 {
-  External replaced;
+  std::deque<External> replaced;
   {
     std::unique_lock lock(m_lock);
-    if (m_pending && m_pending->external)
-      replaced = std::move(m_pending->external);
-    else if (m_pending)
+    if (m_pending)
       m_fates.push_back({m_pending->serial, false, 0});
     m_pending = page;
+    replaced.swap(m_external);
   }
-  if (replaced && replaced->decided)
-    replaced->decided(false);
+  for (const External& external : replaced)
+  {
+    if (external->fenceFd >= 0)
+      close(std::exchange(external->fenceFd, -1));
+    if (external->decided)
+      external->decided(false, 0);
+  }
 }
 
 bool CGuiPageMailbox::WaitTaken(uint64_t serial, std::chrono::milliseconds timeout)
@@ -319,7 +326,7 @@ bool CGuiPageMailbox::TakeFate(Fate& fate)
 bool CGuiPageMailbox::Undecided() const
 {
   std::unique_lock lock(m_lock);
-  return m_pending || m_committing;
+  return m_pending || !m_external.empty() || m_committing;
 }
 
 std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Withdraw()
@@ -328,16 +335,45 @@ std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Withdraw()
   return std::exchange(m_pending, std::nullopt);
 }
 
-std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take()
+std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take(int64_t showNs,
+                                                           int64_t periodNs,
+                                                           std::vector<External>& late,
+                                                           bool& early)
 {
+  early = false;
   std::optional<Page> page;
   {
     std::unique_lock lock(m_lock);
-    page = std::exchange(m_pending, std::nullopt);
-    if (!page)
-      return page;
-    if (!page->external)
+    const auto due = [&](const External& external)
+    { return external->targetNs <= showNs + periodNs / 2; };
+    // Drawn: a page whose drawing is still under way would be shown later than the one before.
+    const auto drawn = [](const External& external)
+    {
+      pollfd fence{external->fenceFd, POLLIN, 0};
+      return external->fenceFd < 0 || poll(&fence, 1, 0) == 1;
+    };
+    if (m_pending)
+    {
+      page = std::exchange(m_pending, std::nullopt);
       m_takenSerial = page->serial;
+    }
+    else
+    {
+      while (m_external.size() > 1 && due(m_external[1]) && drawn(m_external[1]))
+      {
+        late.push_back(std::move(m_external.front()));
+        m_external.pop_front();
+      }
+      if (m_external.empty())
+        return page;
+      if (!due(m_external.front()))
+      {
+        early = true;
+        return page;
+      }
+      page = Page{nullptr, 0, std::move(m_external.front())};
+      m_external.pop_front();
+    }
     m_committing = true;
   }
   m_taken.notify_all();
@@ -367,36 +403,32 @@ bool CGuiPageMailbox::ExternalOpen() const
   return m_externalOpen;
 }
 
-bool CGuiPageMailbox::PublishExternal(External page, External& replaced)
+bool CGuiPageMailbox::PublishExternal(External page)
 {
   {
     std::unique_lock lock(m_lock);
     if (!m_externalOpen)
       return false;
-    if (m_pending && m_pending->external)
-      replaced = std::move(m_pending->external);
-    else if (m_pending)
+    if (m_pending)
     {
       // The main loop waits for its page to be taken, or to be gone.
       m_fates.push_back({m_pending->serial, false, 0});
       m_takenSerial = std::max(m_takenSerial, m_pending->serial);
+      m_pending.reset();
     }
-    m_pending = Page{nullptr, 0, std::move(page)};
+    m_external.push_back(std::move(page));
   }
   m_taken.notify_all();
   return true;
 }
 
-CGuiPageMailbox::External CGuiPageMailbox::CloseExternal()
+std::vector<CGuiPageMailbox::External> CGuiPageMailbox::CloseExternal()
 {
   std::unique_lock lock(m_lock);
   m_externalOpen = false;
-  External left;
-  if (m_pending && m_pending->external)
-  {
-    left = std::move(m_pending->external);
-    m_pending.reset();
-  }
+  std::vector<External> left(std::make_move_iterator(m_external.begin()),
+                             std::make_move_iterator(m_external.end()));
+  m_external.clear();
   // The presenter calls a page's callbacks before it is decided.
   m_decided.wait(lock, [this] { return !m_committing; });
   return left;

@@ -8,6 +8,7 @@
 
 #include "QtUiBufferPool.h"
 
+#include <algorithm>
 #include <tuple>
 
 #include <fcntl.h>
@@ -46,6 +47,9 @@ SBufferHold::~SBufferHold()
   }
   if (fence >= 0)
     close(fence);
+  std::lock_guard lock(pool->m_releaseMutex);
+  if (pool->m_onRelease)
+    pool->m_onRelease();
 }
 
 CBufferPool::~CBufferPool()
@@ -161,6 +165,19 @@ int CBufferPool::Count() const
 {
   std::lock_guard lock(m_mutex);
   return static_cast<int>(m_slots.size());
+}
+
+bool CBufferPool::HasFree() const
+{
+  std::lock_guard lock(m_mutex);
+  return std::ranges::any_of(m_slots, [](const auto& slot)
+                             { return slot->holds == 0 && !slot->drawing; });
+}
+
+void CBufferPool::SetOnRelease(std::function<void()> onRelease)
+{
+  std::lock_guard lock(m_releaseMutex);
+  m_onRelease = std::move(onRelease);
 }
 
 // CQtUiBuffer

@@ -177,8 +177,8 @@ private:
  * shown. Each page's fate (shown at a vertical blank, or not) goes back to the publisher, in
  * publishing order.
  *
- * While open to them (OpenExternal()), pages drawn outside the main loop come in the same way;
- * their fates go to their own callbacks.
+ * While open to them (OpenExternal()), pages drawn outside the main loop are queued, each for
+ * the vertical blank it was drawn for; their fates go to their own callbacks.
  */
 class CGuiPageMailbox
 {
@@ -206,26 +206,33 @@ public:
   bool Undecided() const;
   //! Publisher, the presenter parked: the page it did not take
   std::optional<Page> Withdraw();
-  //! Presenter: the newest page
-  std::optional<Page> Take();
+  /*!
+   * \brief Presenter: the main loop's newest page, else the next page from outside for the
+   * vertical blank at \p showNs. Queued pages it is late for go to \p late while the one after
+   * them is due and drawn; with \p early set, the next page is for a later vertical blank.
+   */
+  std::optional<Page> Take(int64_t showNs,
+                           int64_t periodNs,
+                           std::vector<External>& late,
+                           bool& early);
   void Decided(const Fate& fate);
 
   void OpenExternal();
   bool ExternalOpen() const;
-  //! False when closed. A page of the main loop's it replaces is not shown; one from outside is
-  //! returned in \p replaced.
-  bool PublishExternal(External page, External& replaced);
+  //! False when closed. A page of the main loop's waiting is not shown.
+  bool PublishExternal(External page);
   /*!
-   * \brief Pages from outside are refused from now on. Returns the one not taken, once one
+   * \brief Pages from outside are refused from now on. Returns those not taken, once one
    * being committed is decided.
    */
-  External CloseExternal();
+  std::vector<External> CloseExternal();
 
 private:
   mutable std::mutex m_lock;
   std::condition_variable m_taken;
   std::condition_variable m_decided;
   std::optional<Page> m_pending;
+  std::deque<External> m_external;
   uint64_t m_takenSerial{0};
   bool m_committing{false};
   bool m_externalOpen{false};

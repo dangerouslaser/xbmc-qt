@@ -10,6 +10,7 @@
 
 #include "QtUiBufferPool.h"
 #include "QtUiContext.h"
+#include "QtUiDmabuf.h"
 #include "QtUiEglCurrent.h"
 #include "QtUiNative.h"
 #include "QtUiPlatform.h"
@@ -30,11 +31,14 @@
 #include <type_traits>
 #include <utility>
 
+#include <unistd.h>
+
 #include <QtCore/QAbstractEventDispatcher>
 #include <QtCore/QAnimationDriver>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSocketNotifier>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtCore/QtPlugin>
@@ -271,8 +275,8 @@ struct CQtUiHost::Impl
   std::string error;
 
   bool threaded{false};
-  //! Threaded OpenGL ES: one buffer shown, one published, one drawn.
-  VulkanOptions bufferOptions{.bufferCount = 3};
+  //! Threaded OpenGL ES: one buffer shown, one being committed, one queued, one drawn.
+  VulkanOptions bufferOptions{.bufferCount = 4};
   CQtUiThread* thread{nullptr};
   QObject* pixmapCache{nullptr};
   int64_t lastMs{0}; //!< the last Frame()'s time
@@ -280,10 +284,15 @@ struct CQtUiHost::Impl
   std::unique_ptr<QTimer> presentation;
   int64_t presentOffsetMs{0}; //!< from presentation times to animation times
   int64_t pageMs{0}; //!< the last page's animation time
-  std::atomic<bool> pageOut{false}; //!< a published page the presenter has not taken
+  int64_t pageTargetNs{0}; //!< the presentation the last page was drawn for
+  std::atomic<int> untaken{0}; //!< published pages the presenter has not taken
+  //! Render-done fences of the last two pages published, the older first.
+  int pageFences[2]{-1, -1};
+  std::unique_ptr<QSocketNotifier> gpuWait;
   std::atomic<bool> pagesSinceFrame{false};
   std::atomic<uint64_t> published{0};
   std::atomic<uint64_t> shown{0};
+  std::atomic<uint64_t> late{0};
   std::atomic<uint64_t> dropped{0};
 
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
@@ -307,6 +316,8 @@ struct CQtUiHost::Impl
   void Update(int64_t nowMs, SFrameTimes& t);
   bool Draw(int64_t nowMs, SFrameTimes& t);
   void Present();
+  bool GpuCaughtUp();
+  void EndPresenting();
   void RecoverDevice(int64_t nowMs);
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
@@ -341,11 +352,7 @@ CQtUiHost::~CQtUiHost()
 void CQtUiHost::Impl::Stop()
 {
   if (presenter)
-  {
-    thread->SetIdle(nullptr, nullptr);
-    presenter = nullptr;
-    presentation.reset();
-  }
+    EndPresenting();
   if (!renderControl)
     return;
 
@@ -1166,12 +1173,15 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
   d.presenter = presenter;
   d.presentOffsetMs = d.lastMs - SteadyNs() / 1000000;
   d.pageMs = d.lastMs;
-  d.pageOut = false;
+  d.pageTargetNs = 0;
+  d.untaken = 0;
   d.presentation = std::make_unique<QTimer>();
   d.presentation->setSingleShot(true);
   d.presentation->setTimerType(Qt::PreciseTimer);
   QAbstractEventDispatcher* dispatcher = QAbstractEventDispatcher::instance();
   d.thread->SetIdle([&d] { d.Present(); }, [dispatcher] { dispatcher->wakeUp(); });
+  // A buffer the presenter lets go of can take the next page.
+  d.buffers->SetOnRelease([thread = d.thread] { thread->Wake(); });
   return true;
 }
 
@@ -1180,24 +1190,36 @@ void CQtUiHost::StopPresenting()
   Impl& d = *m_impl;
   if (d.Away())
     return d.OnQt([&] { StopPresenting(); });
-  if (!d.presenter)
-    return;
-  d.thread->SetIdle(nullptr, nullptr);
-  d.presenter = nullptr;
-  d.presentation.reset();
-  d.pageOut = false;
+  if (d.presenter)
+    d.EndPresenting();
+}
+
+void CQtUiHost::Impl::EndPresenting()
+{
+  thread->SetIdle(nullptr, nullptr);
+  buffers->SetOnRelease(nullptr);
+  presenter = nullptr;
+  presentation.reset();
+  gpuWait.reset();
+  for (int& fence : pageFences)
+  {
+    if (fence >= 0)
+      close(std::exchange(fence, -1));
+  }
 }
 
 void CQtUiHost::PageTaken()
 {
-  m_impl->pageOut = false;
+  --m_impl->untaken;
   if (m_thread)
     m_thread->Wake();
 }
 
-void CQtUiHost::PageShown(bool shown)
+void CQtUiHost::PageShown(bool shown, bool late)
 {
   ++(shown ? m_impl->shown : m_impl->dropped);
+  if (shown && late)
+    ++m_impl->late;
 }
 
 PresentInfo CQtUiHost::GetPresentInfo() const
@@ -1205,6 +1227,7 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   PresentInfo info;
   info.published = m_impl->published;
   info.shown = m_impl->shown;
+  info.late = m_impl->late;
   info.dropped = m_impl->dropped;
   info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
   if (m_thread)
@@ -1213,6 +1236,8 @@ PresentInfo CQtUiHost::GetPresentInfo() const
 }
 
 // Qt thread, while presenting: draw a page when one is due, else wait for what makes one due.
+// Pages are drawn ahead, each for the presentation after the last one's: with two queued, a
+// frame that takes longer than a refresh is not missed as long as the next ones take less.
 void CQtUiHost::Impl::Present()
 {
   QCoreApplication::sendPostedEvents();
@@ -1220,19 +1245,15 @@ void CQtUiHost::Impl::Present()
   if (thread->CallPending())
     return;
   const bool animating = driver->isRunning() || QueuedImages() > 0;
-  if (!pageOut && (sceneChanged || renderRequested || animating || deviceMissing))
+  if ((sceneChanged || renderRequested || animating || deviceMissing) && untaken < 2 &&
+      buffers->HasFree() && GpuCaughtUp())
   {
     int64_t timeNs = 0;
     int64_t periodNs = 0;
     presenter->NextPresentation(timeNs, periodNs);
-    int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
-    // The page drawn for this presentation was taken already: draw the one after it now,
-    // not once the presentation has passed.
-    if (nowMs == pageMs)
-    {
-      nowMs += periodNs / 1000000;
-      timeNs += periodNs;
-    }
+    if (timeNs < pageTargetNs + periodNs / 2)
+      timeNs = pageTargetNs + periodNs;
+    const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
     if (nowMs > pageMs)
     {
       pageMs = nowMs;
@@ -1241,12 +1262,18 @@ void CQtUiHost::Impl::Present()
       t.split = SplitEnabled();
       t.stats = PollStatsEnabled() || t.split;
       t.start = t.events = t.polled = std::chrono::steady_clock::now();
+      const int64_t startNs = SteadyNs();
       if (Draw(nowMs, t))
       {
-        pageOut = true;
+        pageTargetNs = timeNs;
+        ++untaken;
         pagesSinceFrame = true;
         ++published;
-        presenter->Publish(buffers->Acquire(), timeNs);
+        CQtUiBuffer page = buffers->Acquire();
+        if (pageFences[0] >= 0)
+          close(pageFences[0]);
+        pageFences[0] = std::exchange(pageFences[1], page.DupFence());
+        presenter->Publish(std::move(page), timeNs, startNs);
         return;
       }
     }
@@ -1258,4 +1285,26 @@ void CQtUiHost::Impl::Present()
     }
   }
   QAbstractEventDispatcher::instance()->processEvents(QEventLoop::WaitForMoreEvents);
+}
+
+// Whether the GPU has drawn the page before last. A frame begun before would wait for it in Qt
+// (Vulkan), and a call from the application with it; meanwhile the GPU has the last page to draw.
+bool CQtUiHost::Impl::GpuCaughtUp()
+{
+  int& fence = pageFences[0];
+  if (Signalled(fence))
+  {
+    gpuWait.reset();
+    if (fence >= 0)
+      close(std::exchange(fence, -1));
+    return true;
+  }
+  if (!gpuWait)
+  {
+    gpuWait = std::make_unique<QSocketNotifier>(fence, QSocketNotifier::Read);
+    // Readable from now on: once is enough to look again.
+    QObject::connect(gpuWait.get(), &QSocketNotifier::activated, gpuWait.get(),
+                     [this] { gpuWait->setEnabled(false); });
+  }
+  return false;
 }

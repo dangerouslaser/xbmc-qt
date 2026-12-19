@@ -62,7 +62,8 @@ struct VulkanOptions
   std::vector<uint64_t> modifiers;
   //! At most this many planes; 1 restricts to layouts without compression metadata.
   int maxPlanes{4};
-  //! 2, or 3 for a mailbox a presentation thread takes from while the host draws.
+  //! 2 to 8: 3 for a mailbox a presentation thread takes from while the host draws, 4 for
+  //! a presenter that queues a page (CQtUiHost::StartPresenting()).
   int bufferCount{2};
   //! Buffers must be allocated for scanout; otherwise scanout is asked for where it costs
   //! nothing (VulkanInfo::scanout says whether it was granted).
@@ -104,10 +105,11 @@ public:
   virtual void NextPresentation(int64_t& timeNs, int64_t& periodNs) = 0;
 
   /*!
-   * \brief A page drawn for \p timeNs, held while the handle lives. The host draws its next page
-   * once CQtUiHost::PageTaken() is called.
+   * \brief A page drawn for \p timeNs from \p startNs on, held while the handle lives. The host
+   * publishes up to two pages the presenter has not taken (CQtUiHost::PageTaken()), each for a
+   * later presentation than the one before.
    */
-  virtual void Publish(CQtUiBuffer page, int64_t timeNs) = 0;
+  virtual void Publish(CQtUiBuffer page, int64_t timeNs, int64_t startNs) = 0;
 };
 
 //! Counters of a threaded host since initialisation.
@@ -115,7 +117,8 @@ struct PresentInfo
 {
   uint64_t published{0}; //!< pages handed to the presenter
   uint64_t shown{0};
-  uint64_t dropped{0}; //!< replaced before they were shown
+  uint64_t late{0}; //!< shown, after the presentation they were drawn for
+  uint64_t dropped{0}; //!< not shown
   //! The scene asked the application for something while the driver was not in a host
   //! method; each such call waited for the next one.
   uint64_t unscheduled{0};
@@ -311,10 +314,10 @@ public:
    */
   bool StartPresenting(IPagePresenter* presenter);
   void StopPresenting();
-  //! Any thread: the presenter has taken the page published last.
+  //! Any thread: the presenter has taken, or dropped untaken, the oldest page it holds.
   void PageTaken();
-  //! Any thread: whether a published page was shown or dropped.
-  void PageShown(bool shown);
+  //! Any thread: whether a published page was shown, \p late or not, or dropped.
+  void PageShown(bool shown, bool late = false);
   PresentInfo GetPresentInfo() const;
 
 private:

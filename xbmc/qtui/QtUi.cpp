@@ -176,13 +176,15 @@ public:
 
   void NextPresentation(int64_t& timeNs, int64_t& periodNs) override
   {
-    if (CServiceBroker::GetWinSystem()->GetNextPresentation(timeNs, periodNs))
-      return;
-    periodNs = 16'666'667;
-    timeNs = SteadyNs() + periodNs;
+    if (!CServiceBroker::GetWinSystem()->GetNextPresentation(timeNs, periodNs))
+    {
+      periodNs = 16'666'667;
+      timeNs = SteadyNs() + periodNs;
+    }
+    m_periodNs = periodNs;
   }
 
-  void Publish(CQtUiBuffer buffer, int64_t timeNs) override
+  void Publish(CQtUiBuffer buffer, int64_t timeNs, int64_t startNs) override
   {
     const BufferInfo& info = buffer.Info();
     KODI::WINDOWING::IGuiPageSink::Page page;
@@ -195,25 +197,54 @@ public:
     for (uint32_t i = 0; i < info.planeCount && i < 4; ++i)
       page.planes[i] = {info.planes[i].fd, info.planes[i].offset, info.planes[i].stride};
     page.fenceFd = buffer.DupFence();
+    page.targetNs = timeNs;
     page.hold = std::make_shared<CQtUiBuffer>(std::move(buffer));
-    page.taken = [this] { m_host.PageTaken(); };
-    page.decided = [this, keyNs = m_keyNs.exchange(0)](bool shown)
+    auto times = std::make_shared<STimes>();
+    times->key = m_keyNs.exchange(0);
+    times->start = startNs;
+    times->published = SteadyNs();
+    page.taken = [this, times]
     {
-      m_host.PageShown(shown);
-      if (shown && keyNs)
-        CLog::Log(LOGINFO, "QtUi: key to page shown {:.1f} ms", (SteadyNs() - keyNs) / 1e6);
+      times->taken = SteadyNs();
+      m_host.PageTaken();
+    };
+    page.decided = [this, times, timeNs, periodNs = m_periodNs](bool shown, int64_t shownNs)
+    {
+      if (!times->taken)
+        m_host.PageTaken();
+      m_host.PageShown(shown, shown && shownNs - timeNs > periodNs / 2);
+      if (shown && times->key)
+        CLog::Log(LOGINFO,
+                  "QtUi: key to page shown {:.1f} ms: drawn from {:.1f}, published {:.1f}, taken "
+                  "{:.1f}, committed {:.1f}, vertical blank {:.1f}",
+                  (SteadyNs() - times->key) / 1e6, (times->start - times->key) / 1e6,
+                  (times->published - times->key) / 1e6, (times->taken - times->key) / 1e6,
+                  (SteadyNs() - times->key) / 1e6, (shownNs - times->key) / 1e6);
     };
     if (!m_sink.PublishPage(std::move(page)))
+    {
+      m_host.PageTaken();
       m_host.PageShown(false);
+    }
   }
 
   //! KODI_FRAME_STATS: the scene took a key pressed at \p ns; the next page shows it.
   void KeyTaken(int64_t ns) { m_keyNs = ns; }
 
 private:
+  //! Of a page, from SteadyNs()
+  struct STimes
+  {
+    int64_t key{0}; //!< of the key it shows first, if any
+    int64_t start{0};
+    int64_t published{0};
+    std::atomic<int64_t> taken{0};
+  };
+
   CQtUiHost& m_host;
   KODI::WINDOWING::IGuiPageSink& m_sink;
   std::atomic<int64_t> m_keyNs{0};
+  int64_t m_periodNs{16'666'667};
 };
 
 CQtUi::CQtUi(CGUIWindowManager& windowManager)
@@ -344,8 +375,8 @@ bool CQtUi::InitializeThreaded(int width, int height)
 {
   VulkanOptions options;
   options.eglDisplay = eglGetCurrentDisplay();
-  // one buffer on screen, one published, one drawn into
-  options.bufferCount = 3;
+  // one buffer on screen, one being committed, one queued, one drawn into
+  options.bufferCount = 4;
   m_sink = CServiceBroker::GetWinSystem()->GetGuiPageSink();
   if (m_sink)
   {
@@ -825,9 +856,10 @@ void CQtUi::LogStatistics()
     std::string calls;
     for (const auto& [name, count] : info.unscheduledByName)
       calls += StringUtils::Format(" {}={}", name, count);
-    CLog::Log(LOGINFO, "QtUi: pages published={} shown={} dropped={}, publishing={}; calls "
-              "outside a rendezvous={}{}",
-              info.published, info.shown, info.dropped, m_publishing, info.unscheduled, calls);
+    CLog::Log(LOGINFO, "QtUi: pages published={} shown={} late={} dropped={}, publishing={}; "
+              "calls outside a rendezvous={}{}",
+              info.published, info.shown, info.late, info.dropped, m_publishing, info.unscheduled,
+              calls);
   }
   m_frames = 0;
   m_draws = 0;

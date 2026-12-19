@@ -60,9 +60,9 @@ public:
 
   bool PrepareApplication(std::string& error) override
   {
-    if (m_options.bufferCount < 2 || m_options.bufferCount > 3)
+    if (m_options.bufferCount < 2 || m_options.bufferCount > 8)
     {
-      error = "bufferCount must be 2 or 3";
+      error = "bufferCount must be 2 to 8";
       return false;
     }
     m_constraints.useEgl = m_options.eglDisplay != nullptr;
