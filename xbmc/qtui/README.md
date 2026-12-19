@@ -453,7 +453,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
 | `addons` | | `status(id)` |
 | `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
-| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters`, `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSpeed(speed)`, `next()`, `previous()` |
+| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters`, `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSpeed(speed)`, `next()`, `previous()` |
 | `player.item` | a `MediaItem`: the item field table, `key`, `art` (map) | `loadDetails()` |
 | `settings` | | `setting(id)`, `set(id, value)` |
 
@@ -486,7 +486,9 @@ what is shown, at the same rate, is eased into over half a second; one
 after a jump (a seek, a start) is taken as it is. `cached` is the end of
 what is buffered (ms, at least `position`); `seekTarget` is where Kodi's
 seek handler will land while it collects steps (`seeking`, `seekStep`),
-and `chapter` the index in `chapters` that `position` is in.
+and `chapter` the index in `chapters` that `position` is in. `endTime` is
+when playback will end at the speed it goes, in the regional time format,
+to the minute.
 
 The player's details come in a domain of their own, read when playback
 changes and once a second while something plays: `chapters` (`{name,

@@ -554,6 +554,9 @@ struct PlayerState
   bool seeking{false};
   int seekStep{0}; //!< Player.SeekStepSize: seconds the gathered step goes, signed
   int cacheLevel{0}; //!< Player.CacheLevel: percent of the cache filled, while caching
+  //! When playback will end at the speed it goes now (in real time while paused or
+  //! rewinding), in the regional time format; to the minute
+  std::string endTime;
   //! The id of the last PlayerCommand applied; kept while nothing plays
   uint32_t command{0};
 

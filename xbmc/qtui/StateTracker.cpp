@@ -629,6 +629,13 @@ void CStateTracker::ReadPlayer(StateBatch& batch)
     state.seeking = seek.InProgress();
     state.seekStep = seek.GetSeekSize();
     state.cacheLevel = state.caching ? std::max(player->GetCacheLevel(), 0) : 0;
+    const double rate = state.speed > 1.0f    ? double(state.speed)
+                        : state.speed == 1.0f ? double(state.tempo)
+                                              : 1.0;
+    const double left = std::max(g_application.GetTotalTime() - g_application.GetTime(), 0.0);
+    CDateTime end = CDateTime::GetCurrentDateTime();
+    end += CDateTimeSpan(0, 0, 0, static_cast<int>(left / rate));
+    state.endTime = end.GetAsLocalizedTime(TIME_FORMAT_GUESS, false);
     // caching and what the player can do change without an event
     m_playerDue = m_frameTime + PLAYER_INTERVAL;
   }

@@ -307,7 +307,7 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
              QTUI_B(PlayerState, canSeek), QTUI_B(PlayerState, canPause),
              QTUI_F(PlayerState, speed), QTUI_F(PlayerState, tempo),
              QTUI_B(PlayerState, seeking), QTUI_I(PlayerState, seekStep),
-             QTUI_I(PlayerState, cacheLevel)},
+             QTUI_I(PlayerState, cacheLevel), QTUI_T(PlayerState, endTime)},
             state.player, field, value))
       return false;
     m_dirty |= STATE_PLAYER;
