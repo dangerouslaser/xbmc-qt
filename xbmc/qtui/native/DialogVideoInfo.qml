@@ -382,13 +382,14 @@ FocusScope {
             // Up from the actions; select shows all of it.
             Item {
                 width: parent.width
-                height: plot.height + 20
+                height: plot.height
                 visible: plot.text !== ""
 
                 Rectangle {
                     x: -14
+                    y: -10
                     width: parent.width + 28
-                    height: parent.height
+                    height: parent.height + 20
                     color: "transparent"
                     border.width: 3
                     border.color: Style.accent
@@ -396,7 +397,6 @@ FocusScope {
                 }
                 Text {
                     id: plot
-                    y: 10
                     width: parent.width
                     text: dialog.stage >= 2 ? dialog.item.plot || "" : ""
                     wrapMode: Text.WordWrap
@@ -576,14 +576,15 @@ FocusScope {
             color: Style.dimText
         }
 
-        // The cast, or a set's films.
+        // The cast, or a set's films: the picture, and under it the name in
+        // up to two lines.
         ListView {
             id: cast
 
             x: 96
-            y: actions.y + actions.height + 60
+            y: actions.y + actions.height + 56
             width: dialog.width - 96
-            height: 210
+            height: 242
             orientation: ListView.Horizontal
             spacing: 16
             interactive: false
@@ -624,57 +625,84 @@ FocusScope {
                 Component.onCompleted: if (image) images.request(member)
                 Component.onDestruction: images.release(member)
 
-                width: 140
-                height: 210
+                // A film's whole poster; an actor's photo from the top.
+                width: dialog.isSet ? 120 : 140
+                height: cast.height
 
+                Item {
+                    id: picture
+                    width: parent.width
+                    height: dialog.isSet ? 180 : 152
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "#26ffffff"
+                    }
+                    Image {
+                        anchors.centerIn: parent
+                        width: 64
+                        height: 64
+                        visible: !photo.visible
+                        opacity: 0.5
+                        sourceSize: Qt.size(64, 64)
+                        source: visible ? Kodi.image(dialog.isSet ? "DefaultMovies.png" : "DefaultActor.png") : ""
+                    }
+                    Image {
+                        id: photo
+                        anchors.fill: parent
+                        visible: status === Image.Ready
+                        fillMode: Image.PreserveAspectCrop
+                        verticalAlignment: Image.AlignTop
+                        sourceSize: Qt.size(width, height)
+                        source: member.image && member.admits() ? Kodi.image(member.image) : ""
+                    }
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        width: yearText.implicitWidth + 12
+                        height: yearText.implicitHeight + 2
+                        visible: dialog.isSet && member.year > 0
+                        color: "#e6101418"
+                        Text {
+                            id: yearText
+                            anchors.centerIn: parent
+                            text: member.year > 0 ? String(member.year) : ""
+                            font.family: Style.font
+                            font.pixelSize: 17
+                            color: Style.text
+                        }
+                    }
+                }
                 Rectangle {
-                    anchors.fill: parent
-                    color: "#26ffffff"
-                }
-                Image {
-                    anchors.centerIn: parent
-                    width: 64
-                    height: 64
-                    visible: !photo.visible
-                    opacity: 0.5
-                    sourceSize: Qt.size(64, 64)
-                    source: visible ? Kodi.image(dialog.isSet ? "DefaultMovies.png" : "DefaultActor.png") : ""
-                }
-                Image {
-                    id: photo
-                    anchors.fill: parent
-                    visible: status === Image.Ready
-                    fillMode: Image.PreserveAspectCrop
-                    verticalAlignment: Image.AlignTop
-                    sourceSize: Qt.size(140, 210)
-                    source: member.image && member.admits() ? Kodi.image(member.image) : ""
-                }
-                Rectangle {
+                    anchors.top: picture.bottom
                     anchors.bottom: parent.bottom
                     width: parent.width
-                    height: 62
                     color: member.lit ? Style.accent : "#e6101418"
 
                     Column {
-                        anchors.centerIn: parent
+                        x: 7
+                        y: 5
                         width: parent.width - 14
                         Text {
                             width: parent.width
                             text: dialog.isSet ? member.title || member.label : member.label
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             font.family: Style.font
-                            font.pixelSize: 21
+                            font.pixelSize: 20
+                            lineHeight: 0.95
                             color: Style.text
                         }
                         Text {
                             width: parent.width
-                            text: dialog.isSet ? (member.year > 0 ? String(member.year) : "") : member.label2
+                            text: dialog.isSet ? "" : member.label2
                             visible: text !== ""
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             font.family: Style.font
-                            font.pixelSize: 18
+                            font.pixelSize: 17
                             color: member.lit ? Style.text : Style.dimText
                         }
                     }
@@ -716,8 +744,8 @@ FocusScope {
         if (stage < 2)
             return 2
         const parts = [overlineText, titleBox, factsRow, genreText, taglineText, creditsGrid].filter(p => p.visible)
-        const used = parts.reduce((sum, p) => sum + p.height, 0) + parts.length * textColumn.spacing + 20
-        const room = actions.y - 32 - textColumn.y - used
+        const used = parts.reduce((sum, p) => sum + p.height, 0) + parts.length * textColumn.spacing
+        const room = actions.y - 24 - textColumn.y - used
         return Math.max(2, Math.min(7, Math.floor(room / (plotMetrics.height * plot.lineHeight))))
     }
 
