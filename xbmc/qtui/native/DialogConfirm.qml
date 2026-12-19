@@ -63,7 +63,7 @@ FocusScope {
         busy = true
         if (open) {
             moved = false
-            text.scroll = 0
+            text.first = 0
             place()
             leaving.stop()
             arrival.restart()
@@ -125,21 +125,25 @@ FocusScope {
             }
         }
 
-        // Kodi's text, scrolled by Up and Down when it is longer than this
+        // Kodi's text, whole lines of it: scrolled by Up and Down, three lines
+        // at a time, when there are more than fit
         Item {
             id: text
-            property real scroll: 0
-            readonly property real overflow: Math.max(body.implicitHeight - height, 0)
+            // the first line shown
+            property int first: 0
+            readonly property real line: body.lineCount > 0 ? body.implicitHeight / body.lineCount : 0
+            readonly property int rows: Math.min(body.lineCount, 12)
+            readonly property int lastFirst: Math.max(body.lineCount - rows, 0)
 
             x: 40
             y: header.height + 40
             width: parent.width - 80
-            height: Math.min(Math.max(body.implicitHeight, 2 * body.font.pixelSize), 440)
+            height: Math.max(rows, 2) * line
             clip: true
 
             Text {
                 id: body
-                y: -text.scroll
+                y: -text.first * text.line
                 width: parent.width
                 text: dialog.plain(textbox.label)
                 textFormat: Text.PlainText
@@ -197,7 +201,7 @@ FocusScope {
             break
         case Qt.Key_Up:
         case Qt.Key_Down:
-            text.scroll = Math.min(Math.max(text.scroll + (event.key === Qt.Key_Down ? 3 : -3) * body.font.pixelSize * body.lineHeight, 0), text.overflow)
+            text.first = Math.min(Math.max(text.first + (event.key === Qt.Key_Down ? 3 : -3), 0), text.lastFirst)
             event.accepted = true
             break
         case Qt.Key_Return:
