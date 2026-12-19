@@ -279,22 +279,26 @@ bool CWinSystemGbmGLESContext::GetNextPresentation(int64_t& timeNs, int64_t& per
 #ifdef HAVE_DVBRIDGE
   if (m_presenter && m_presenter->Engaged() && m_presenterGui)
   {
-    // A page waiting or being committed is shown first: the next one a refresh later.
-    for (int attempt = 0; attempt < 2; ++attempt)
+    // From the vertical blank the presenter read last: the driver would answer only after the
+    // commit in progress. The presenter has been idle when that is older than a second.
+    periodNs = m_presenterPeriodNs;
+    if (periodNs <= 0)
+      return false;
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    int64_t vblank = m_guiVBlankNs;
+    if (now - vblank > 1'000'000'000)
     {
-      uint64_t sequence = 0, ns = 0, again = 0, againNs = 0;
+      uint64_t sequence = 0, ns = 0;
       if (!m_DRM->VBlank(sequence, ns))
         return false;
-      const bool queued = m_guiPages.Undecided();
-      if (!m_DRM->VBlank(again, againNs))
-        return false;
-      if (again != sequence)
-        continue;
-      periodNs = m_presenterPeriodNs;
-      timeNs = static_cast<int64_t>(ns) + (queued ? 2 : 1) * periodNs;
-      return true;
+      vblank = static_cast<int64_t>(ns);
     }
-    return false;
+    vblank += std::max<int64_t>(now - vblank, 0) / periodNs * periodNs;
+    // A page waiting or being committed is shown first: the next one a refresh later.
+    timeNs = vblank + (m_guiPages.Undecided() ? 2 : 1) * periodNs;
+    return true;
   }
   if (m_presenter && m_presenter->Engaged())
     return m_presenter->NextPresentation(timeNs, periodNs);
@@ -824,7 +828,8 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   const auto take = [&]
   {
     uint64_t sequence = 0, vblank = 0;
-    drm->VBlank(sequence, vblank);
+    if (drm->VBlank(sequence, vblank))
+      m_guiVBlankNs = static_cast<int64_t>(vblank);
     std::vector<CGuiPageMailbox::External> late;
     auto page = m_guiPages.Take(static_cast<int64_t>(vblank) + m_presenterPeriodNs,
                                 m_presenterPeriodNs, late, early);
@@ -870,7 +875,8 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
     shown = drm->CommitPage(page->bo, true, false, false);
   refreshed.commitMs = ms(clock::now() - commit);
   uint64_t sequence = 0, vblank = 0;
-  drm->VBlank(sequence, vblank);
+  if (drm->VBlank(sequence, vblank))
+    m_guiVBlankNs = static_cast<int64_t>(vblank);
   if (page->external)
   {
     if (page->external->decided)
