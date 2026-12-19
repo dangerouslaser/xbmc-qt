@@ -464,6 +464,8 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
     CFrameStats::Enter(CFrameStats::Phase::PRESENT_COMMIT);
     CWinSystemGbm::FlipPage(rendered, videoLayer, async);
 #ifdef HAVE_DVBRIDGE
+    if (rendered)
+      ReleaseShownGuiPage();
     if (m_presenter && rendered && m_presenterRetry.IsTimePast() && PresenterGuiSteady(videoLayer))
       EngageGuiPresenter();
 #endif
@@ -610,6 +612,8 @@ void CWinSystemGbmGLESContext::HoldPresenter(const char* reason)
   m_presenter->Park(reason);
   if (auto* source = m_presenterSource.load())
     source->SetPresenterEngaged(false);
+  if (!m_presenter->OnPresenterThread())
+    DropGuiPage(m_guiPages.CloseExternal());
 }
 
 void CWinSystemGbmGLESContext::ResumeFromPresenter()
@@ -619,8 +623,12 @@ void CWinSystemGbmGLESContext::ResumeFromPresenter()
   {
     SettleGuiPages();
     // A page the presenter did not take is drawn again and committed here.
-    if (m_guiPages.Withdraw())
+    if (auto page = m_guiPages.Withdraw())
+    {
+      DropGuiPage(std::move(page->external));
       GuiPageNotShown();
+    }
+    m_guiPageShownFlips = 0;
   }
   // The newest complete GUI: one drawn this frame and not yet published, else the last published.
   else if (m_guiSlotDrawn)
@@ -774,7 +782,7 @@ void CWinSystemGbmGLESContext::PresentGuiWithPresenter(bool rendered)
   m_DRM->VBlank(sequence, ns);
   CFrameStats::Committed(sequence);
   const uint64_t serial = ++m_guiPageSerial;
-  m_guiPages.Publish({bo, serial});
+  m_guiPages.Publish({bo, serial, nullptr});
   m_presenter->MainDone();
   // Taken, it is committed after the page before it was shown: the next page is drawn meanwhile.
   CFrameStats::CScope stats(CFrameStats::Phase::PRESENT_WAIT);
@@ -825,10 +833,38 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   refreshed.guiNew = true;
 
   const auto commit = clock::now();
-  const bool shown = drm->CommitPage(page->bo, true, false, false);
+  bool shown = false;
+  if (IGuiPageSink::Page* external = page->external.get())
+  {
+    if (external->taken)
+      external->taken();
+    const uint32_t fb =
+        m_guiPageFramebuffers->Get(*external, m_guiPageShown ? m_guiPageShown->bufferId : 0);
+    const int fence = std::exchange(external->fenceFd, -1);
+    if (fb)
+      shown = drm->CommitFramebuffer(fb, fence);
+    else
+    {
+      if (fence >= 0)
+        close(fence);
+      m_guiPagesFailed = true;
+    }
+  }
+  else
+    shown = drm->CommitPage(page->bo, true, false, false);
   refreshed.commitMs = ms(clock::now() - commit);
   uint64_t sequence = 0, vblank = 0;
   drm->VBlank(sequence, vblank);
+  if (page->external)
+  {
+    if (page->external->decided)
+      page->external->decided(shown);
+    // Shown, the page before it is off the screen.
+    if (shown)
+      m_guiPageShown = std::move(page->external);
+  }
+  else if (shown)
+    m_guiPageShown.reset();
   m_guiPages.Decided({page->serial, shown, sequence});
   if (!shown)
   {
@@ -841,6 +877,72 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
                      refreshed.waitMainMs * 1e6 < 1.5 * m_presenterPeriodNs);
   m_presenter->Account(refreshed);
   return true;
+}
+
+std::vector<uint64_t> CWinSystemGbmGLESContext::ScanoutModifiers(uint32_t format)
+{
+  CDRMPlane* plane = m_DRM->GetGuiPlane() ? m_DRM->GetGuiPlane() : m_DRM->GetVideoPlane();
+  if (!plane)
+    return {};
+  // Pages are shown without blending: their alpha is ignored.
+  return plane->GetModifiersForFormat(format == DRM_FORMAT_ABGR8888 ? DRM_FORMAT_XBGR8888
+                                                                    : format);
+}
+
+bool CWinSystemGbmGLESContext::OpenPages(uint32_t width, uint32_t height)
+{
+  if (!m_presenter || !m_presenter->Engaged() || !m_presenterGui || m_guiPagesFailed ||
+      width != static_cast<uint32_t>(m_nWidth) || height != static_cast<uint32_t>(m_nHeight))
+    return false;
+  if (!m_guiPageFramebuffers)
+    m_guiPageFramebuffers = std::make_unique<CGuiPageFramebuffers>(m_DRM->GetFileDescriptor());
+  m_guiPages.OpenExternal();
+  return true;
+}
+
+bool CWinSystemGbmGLESContext::PagesOpen()
+{
+  return m_guiPages.ExternalOpen();
+}
+
+bool CWinSystemGbmGLESContext::PublishPage(Page page)
+{
+  if (page.format == DRM_FORMAT_ABGR8888)
+    page.format = DRM_FORMAT_XBGR8888;
+  auto external = std::make_shared<Page>(std::move(page));
+  CGuiPageMailbox::External replaced;
+  if (!m_guiPages.PublishExternal(external, replaced))
+  {
+    if (external->fenceFd >= 0)
+      close(external->fenceFd);
+    return false;
+  }
+  DropGuiPage(std::move(replaced));
+  m_presenter->MainDone();
+  return true;
+}
+
+void CWinSystemGbmGLESContext::ClosePages()
+{
+  DropGuiPage(m_guiPages.CloseExternal());
+}
+
+void CWinSystemGbmGLESContext::DropGuiPage(CGuiPageMailbox::External page)
+{
+  if (!page)
+    return;
+  if (page->fenceFd >= 0)
+    close(std::exchange(page->fenceFd, -1));
+  if (page->decided)
+    page->decided(false);
+}
+
+void CWinSystemGbmGLESContext::ReleaseShownGuiPage()
+{
+  // A page from outside stays held until the main loop's page after next has replaced it on
+  // screen: the next may not have been shown yet.
+  if (m_guiPageShown && ++m_guiPageShownFlips >= 2)
+    m_guiPageShown.reset();
 }
 
 void CWinSystemGbmGLESContext::ReleaseDVPresenterSource(IDVPresenterSource* source)
@@ -3033,6 +3135,9 @@ bool CWinSystemGbmGLESContext::DestroyWindowSystem()
   if (!EndDVBridge())
     return false;
   m_dvBridge.reset();
+  HoldPresenter("the window system ends");
+  m_guiPageShown.reset();
+  m_guiPageFramebuffers.reset();
   return CWinSystemGbmEGLContext::DestroyWindowSystem();
 }
 #endif

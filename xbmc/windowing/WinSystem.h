@@ -56,6 +56,10 @@ class CGraphicContext;
 class CRenderSystemBase;
 class IRenderLoop;
 class CVideoReferenceClock;
+namespace KODI::WINDOWING
+{
+class IGuiPageSink;
+}
 
 struct VideoPicture;
 
@@ -137,6 +141,9 @@ public:
    * \return false without a counter (or with a variable refresh rate)
    */
   virtual bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs) { return false; }
+
+  //! Shows GUI pages drawn outside the main loop, if the window system can.
+  virtual KODI::WINDOWING::IGuiPageSink* GetGuiPageSink() { return nullptr; }
 
   /*!
    * \brief Prefer the shortest time to the screen over render throughput

@@ -8,12 +8,15 @@
 
 #pragma once
 
+#include "windowing/GuiPageSink.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -173,14 +176,19 @@ private:
  * A page published before the presenter took the one before replaces it, which is then not
  * shown. Each page's fate (shown at a vertical blank, or not) goes back to the publisher, in
  * publishing order.
+ *
+ * While open to them (OpenExternal()), pages drawn outside the main loop come in the same way;
+ * their fates go to their own callbacks.
  */
 class CGuiPageMailbox
 {
 public:
+  using External = std::shared_ptr<IGuiPageSink::Page>;
   struct Page
   {
     gbm_bo* bo{nullptr};
     uint64_t serial{0};
+    External external;
   };
   struct Fate
   {
@@ -202,12 +210,25 @@ public:
   std::optional<Page> Take();
   void Decided(const Fate& fate);
 
+  void OpenExternal();
+  bool ExternalOpen() const;
+  //! False when closed. A page of the main loop's it replaces is not shown; one from outside is
+  //! returned in \p replaced.
+  bool PublishExternal(External page, External& replaced);
+  /*!
+   * \brief Pages from outside are refused from now on. Returns the one not taken, once one
+   * being committed is decided.
+   */
+  External CloseExternal();
+
 private:
   mutable std::mutex m_lock;
   std::condition_variable m_taken;
+  std::condition_variable m_decided;
   std::optional<Page> m_pending;
   uint64_t m_takenSerial{0};
   bool m_committing{false};
+  bool m_externalOpen{false};
   std::deque<Fate> m_fates;
 };
 

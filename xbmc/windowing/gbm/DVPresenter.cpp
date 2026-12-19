@@ -287,10 +287,17 @@ CDVGuiMailbox::Frame CDVGuiMailbox::Latest() const
 
 void CGuiPageMailbox::Publish(const Page& page)
 {
-  std::unique_lock lock(m_lock);
-  if (m_pending)
-    m_fates.push_back({m_pending->serial, false, 0});
-  m_pending = page;
+  External replaced;
+  {
+    std::unique_lock lock(m_lock);
+    if (m_pending && m_pending->external)
+      replaced = std::move(m_pending->external);
+    else if (m_pending)
+      m_fates.push_back({m_pending->serial, false, 0});
+    m_pending = page;
+  }
+  if (replaced && replaced->decided)
+    replaced->decided(false);
 }
 
 bool CGuiPageMailbox::WaitTaken(uint64_t serial, std::chrono::milliseconds timeout)
@@ -329,7 +336,8 @@ std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take()
     page = std::exchange(m_pending, std::nullopt);
     if (!page)
       return page;
-    m_takenSerial = page->serial;
+    if (!page->external)
+      m_takenSerial = page->serial;
     m_committing = true;
   }
   m_taken.notify_all();
@@ -338,7 +346,58 @@ std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take()
 
 void CGuiPageMailbox::Decided(const Fate& fate)
 {
+  {
+    std::unique_lock lock(m_lock);
+    m_committing = false;
+    if (fate.serial)
+      m_fates.push_back(fate);
+  }
+  m_decided.notify_all();
+}
+
+void CGuiPageMailbox::OpenExternal()
+{
   std::unique_lock lock(m_lock);
-  m_committing = false;
-  m_fates.push_back(fate);
+  m_externalOpen = true;
+}
+
+bool CGuiPageMailbox::ExternalOpen() const
+{
+  std::unique_lock lock(m_lock);
+  return m_externalOpen;
+}
+
+bool CGuiPageMailbox::PublishExternal(External page, External& replaced)
+{
+  {
+    std::unique_lock lock(m_lock);
+    if (!m_externalOpen)
+      return false;
+    if (m_pending && m_pending->external)
+      replaced = std::move(m_pending->external);
+    else if (m_pending)
+    {
+      // The main loop waits for its page to be taken, or to be gone.
+      m_fates.push_back({m_pending->serial, false, 0});
+      m_takenSerial = std::max(m_takenSerial, m_pending->serial);
+    }
+    m_pending = Page{nullptr, 0, std::move(page)};
+  }
+  m_taken.notify_all();
+  return true;
+}
+
+CGuiPageMailbox::External CGuiPageMailbox::CloseExternal()
+{
+  std::unique_lock lock(m_lock);
+  m_externalOpen = false;
+  External left;
+  if (m_pending && m_pending->external)
+  {
+    left = std::move(m_pending->external);
+    m_pending.reset();
+  }
+  // The presenter calls a page's callbacks before it is decided.
+  m_decided.wait(lock, [this] { return !m_committing; });
+  return left;
 }

@@ -2,6 +2,7 @@ add_subdirectory(drm)
 
 set(SOURCES OptionalsReg.cpp
             DVPresenter.cpp
+            GuiPageFramebuffers.cpp
             WinSystemGbm.cpp
             VideoSyncGbm.cpp
             GBMUtils.cpp
@@ -10,6 +11,7 @@ set(SOURCES OptionalsReg.cpp
 
 set(HEADERS OptionalsReg.h
             DVPresenter.h
+            GuiPageFramebuffers.h
             WinSystemGbm.h
             VideoSyncGbm.h
             GBMUtils.h

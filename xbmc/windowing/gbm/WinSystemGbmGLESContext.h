@@ -9,6 +9,7 @@
 #pragma once
 
 #include "DVPresenter.h"
+#include "GuiPageFramebuffers.h"
 #include "WinSystemGbmEGLContext.h"
 #include "cores/VideoPlayer/VideoRenderers/FrameBufferObject.h"
 #include "rendering/gles/RenderSystemGLES.h"
@@ -45,7 +46,11 @@ namespace WINDOWING
 namespace GBM
 {
 
-class CWinSystemGbmGLESContext : public CWinSystemGbmEGLContext, public CRenderSystemGLES
+class CWinSystemGbmGLESContext : public CWinSystemGbmEGLContext,
+                                 public CRenderSystemGLES
+#ifdef HAVE_DVBRIDGE
+                                 , public IGuiPageSink
+#endif
 {
 public:
   CWinSystemGbmGLESContext();
@@ -75,6 +80,14 @@ public:
   void SetScissors(const CRect& rect) override;
   bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs) override;
 #ifdef HAVE_DVBRIDGE
+  // KODI_PRESENT_THREAD=1: with no video, the presenter shows pages drawn outside the main loop.
+  IGuiPageSink* GetGuiPageSink() override { return m_presenter ? this : nullptr; }
+  std::vector<uint64_t> ScanoutModifiers(uint32_t format) override;
+  bool OpenPages(uint32_t width, uint32_t height) override;
+  bool PagesOpen() override;
+  bool PublishPage(Page page) override;
+  void ClosePages() override;
+
   static bool DVBridgeRequested(const VideoPicture* picture);
   bool BeginDVBridge();
   /* HDR10 through the tunnel (OutputMode HDR10): the Vulkan engine's HDR10
@@ -316,15 +329,22 @@ private:
   // Presenter thread: one GUI page.
   bool PresenterGuiRefresh();
   std::unique_ptr<CDVPresenter> m_presenter;
-  bool m_presenterGui{false};
+  std::atomic<bool> m_presenterGui{false};
   CGuiPageMailbox m_guiPages;
+  // IGuiPageSink: the presenter's while it is engaged, the main thread's otherwise.
+  std::unique_ptr<CGuiPageFramebuffers> m_guiPageFramebuffers;
+  CGuiPageMailbox::External m_guiPageShown;
+  unsigned m_guiPageShownFlips{0};
+  std::atomic<bool> m_guiPagesFailed{false};
+  void DropGuiPage(CGuiPageMailbox::External page);
+  void ReleaseShownGuiPage();
   uint64_t m_guiPageSerial{0};
   CDVGuiMailbox m_guiMailbox;
   std::atomic<IDVPresenterSource*> m_presenterSource{nullptr};
   std::mutex m_presenterPlacement;
   dvbridge_geometry m_presenterGeometry{};
   bool m_presenterPlaced{false};
-  int64_t m_presenterPeriodNs{0};
+  std::atomic<int64_t> m_presenterPeriodNs{0};
   bool m_presenterWasEngaged{false};
   std::atomic<bool> m_presenterRefused{false};
   unsigned m_presenterUnprepared{0};

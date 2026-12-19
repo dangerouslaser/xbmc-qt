@@ -249,6 +249,8 @@ bool CDRMAtomic::DrmAtomicCommit(int fb_id, int flags, bool rendered, bool video
       AddProperty(m_crtc, "OUT_FENCE_PTR", reinterpret_cast<uint64_t>(&m_outFenceFd));
       AddProperty(outputPlane, "IN_FENCE_FD", m_inFenceFd);
     }
+    else if (m_pageInFenceFd != -1)
+      AddProperty(outputPlane, "IN_FENCE_FD", m_pageInFenceFd);
     // A queued flip is known to have completed by its out-fence. The buffer's own fence is
     // the engine's implicit one, which the kernel waits for as in a blocking commit.
     if (m_dvQueue)
@@ -372,6 +374,11 @@ void CDRMAtomic::FinishRequest(bool accepted)
   {
     close(m_inFenceFd);
     m_inFenceFd = -1;
+  }
+  if (m_pageInFenceFd != -1)
+  {
+    close(m_pageInFenceFd);
+    m_pageInFenceFd = -1;
   }
 
   m_atomicRequestQueue.emplace_back(std::make_unique<CDRMAtomicRequest>());
@@ -631,6 +638,22 @@ bool CDRMAtomic::CommitPage(struct gbm_bo* bo, bool rendered, bool videoLayer, b
   if (m_dvFlipFence >= 0)
     WaitDVFlip(1000);
   return DrmAtomicCommit(!drm_fb ? 0 : drm_fb->fb_id, flags, rendered, videoLayer);
+}
+
+bool CDRMAtomic::CommitFramebuffer(uint32_t fbId, int inFenceFd)
+{
+  Claim();
+  uint32_t flags = 0;
+  if (m_need_modeset)
+  {
+    flags |= DRM_MODE_ATOMIC_ALLOW_MODESET;
+    m_need_modeset = false;
+  }
+  m_dvScanoutStable = false;
+  if (m_dvFlipFence >= 0)
+    WaitDVFlip(1000);
+  m_pageInFenceFd = inFenceFd;
+  return DrmAtomicCommit(static_cast<int>(fbId), flags, true, false);
 }
 
 bool CDRMAtomic::InitDrm()
