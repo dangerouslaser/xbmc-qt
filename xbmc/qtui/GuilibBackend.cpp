@@ -8,7 +8,9 @@
 
 #include "GuilibBackend.h"
 
+#include "FileItem.h"
 #include "GUIInfoManager.h"
+#include "GUIUserMessages.h"
 #include "ServiceBroker.h"
 #include "TextureCache.h"
 #include "URL.h"
@@ -30,6 +32,7 @@
 #include "guilib/GUISpinControlEx.h"
 #include "guilib/GUITextBox.h"
 #include "guilib/GUIToggleButtonControl.h"
+#include "guilib/GUIUtils.h"
 #include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
 #include "guilib/Texture.h"
@@ -38,12 +41,16 @@
 #include "guilib/TextureManager.h"
 #include "guilib/XBTF.h"
 #include "guilib/XBTFReader.h"
+#include "guilib/listproviders/DirectoryProvider.h"
+#include "music/tags/MusicInfoTag.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/CharsetConverter.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
+#include "utils/XBMCTinyXML.h"
 #include "utils/log.h"
+#include "video/VideoInfoTag.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
 
@@ -201,6 +208,53 @@ bool FromTexture(const CTexture* texture, KODI::QTUI::Image& image)
   return true;
 }
 
+//! Runs one task the backend posted to the GUI thread.
+constexpr int GUI_MSG_QTUI_TASK = GUI_MSG_USER + 0x5154;
+
+ListItem Snapshot(const CGUIListItem& listItem)
+{
+  ListItem out;
+  out.label = listItem.GetLabel();
+  out.label2 = listItem.GetLabel2();
+  out.isFolder = listItem.IsFolder();
+  for (const auto& [type, url] : listItem.GetArt())
+    out.art.emplace_back(type, url);
+  if (!listItem.IsFileItem())
+    return out;
+
+  const auto& item = static_cast<const CFileItem&>(listItem);
+  out.path = item.GetPath();
+  if (item.HasVideoInfoTag())
+  {
+    const CVideoInfoTag& tag = *item.GetVideoInfoTag();
+    out.mediaType = tag.m_type;
+    out.title = tag.GetTitle();
+    out.showTitle = tag.m_strShowTitle;
+    out.plot = tag.m_strPlot;
+    out.year = tag.GetYear();
+    out.rating = tag.GetRating().rating;
+    out.duration = static_cast<int>(tag.GetDuration());
+    out.playCount = tag.GetPlayCount();
+    const CBookmark resume = tag.GetResumePoint();
+    if (resume.IsPartWay())
+      out.resumePercent =
+          static_cast<float>(100.0 * resume.timeInSeconds / resume.totalTimeInSeconds);
+    out.season = tag.m_iSeason;
+    out.episode = tag.m_iEpisode;
+  }
+  else if (item.HasMusicInfoTag())
+  {
+    const MUSIC_INFO::CMusicInfoTag& tag = *item.GetMusicInfoTag();
+    out.mediaType = tag.GetType();
+    out.title = tag.GetTitle();
+    out.year = tag.GetYear();
+    out.rating = tag.GetRating();
+    out.duration = tag.GetDuration();
+    out.playCount = tag.GetPlayCount();
+  }
+  return out;
+}
+
 uint64_t KeyOf(int windowId, int controlId)
 {
   return (static_cast<uint64_t>(static_cast<uint32_t>(windowId)) << 32) |
@@ -217,6 +271,9 @@ CGuilibBackend::~CGuilibBackend() = default;
 
 void CGuilibBackend::LoadSkin()
 {
+  m_windowManager.RemoveMsgTarget(this);
+  m_windowManager.AddMsgTarget(this);
+
   // as CTextureBundleXBT::OpenBundle() finds them
   const std::string media = CServiceBroker::GetWinSystem()->GetGfxContext().GetMediaDir();
   std::string theme = CServiceBroker::GetSettingsComponent()->GetSettings()->GetString(
@@ -236,6 +293,10 @@ void CGuilibBackend::LoadSkin()
 
 void CGuilibBackend::UnloadSkin()
 {
+  m_windowManager.RemoveMsgTarget(this);
+  m_posted.clear();
+  m_lists.clear();
+  m_itemLabels.clear();
   m_bools.clear();
   m_boolHandles.clear();
   m_labels.clear();
@@ -701,4 +762,161 @@ bool CGuilibBackend::LoadImage(const std::string& url, int maxWidth, int maxHeig
   std::unique_ptr<CTexture> texture;
   cache->CacheImage(url, &texture, nullptr, width, height, CAspectRatio::KEEP);
   return FromTexture(texture.get(), image);
+}
+
+// Native windows
+
+CGuilibBackend::List* CGuilibBackend::FindList(int handle)
+{
+  const auto it = m_lists.find(handle);
+  return it != m_lists.end() ? &it->second : nullptr;
+}
+
+int CGuilibBackend::OpenList(int windowId, const ListSpec& spec)
+{
+  if (spec.path.empty())
+    return -1;
+
+  // as the skin writes it for a container: <content target=... >path</content>
+  TiXmlElement content("content");
+  if (!spec.target.empty())
+    content.SetAttribute("target", spec.target);
+  if (!spec.sortBy.empty())
+    content.SetAttribute("sortby", spec.sortBy);
+  if (!spec.sortOrder.empty())
+    content.SetAttribute("sortorder", spec.sortOrder);
+  if (!spec.browse.empty())
+    content.SetAttribute("browse", spec.browse);
+  if (spec.limit > 0)
+    content.SetAttribute("limit", spec.limit);
+  content.InsertEndChild(TiXmlText(spec.path));
+
+  // The window gives the context its labels and its items' visibility conditions are evaluated
+  // in, as a container's window does; the provider needs no control.
+  const int handle = m_nextList++;
+  m_lists.emplace(handle,
+                  List{windowId, std::make_shared<CDirectoryProvider>(&content, windowId), {}, {}});
+  return handle;
+}
+
+void CGuilibBackend::CloseList(int handle)
+{
+  // a posted item action keeps the provider until it has run
+  m_lists.erase(handle);
+}
+
+ListState CGuilibBackend::GetListState(int handle)
+{
+  List* list = FindList(handle);
+  if (!list)
+    return {};
+
+  // as a container does every frame it is processed: starts and collects the directory jobs
+  if (list->provider->Update(false))
+  {
+    std::vector<std::shared_ptr<CGUIListItem>> items;
+    list->provider->Fetch(items);
+    if (items != list->items || list->generation == 0)
+    {
+      list->items = std::move(items);
+      if (++list->generation == 0)
+        list->generation = 1;
+    }
+  }
+  return {list->generation, list->provider->IsUpdating()};
+}
+
+std::vector<ListItem> CGuilibBackend::GetListItems(int handle)
+{
+  std::vector<ListItem> items;
+  List* list = FindList(handle);
+  if (!list)
+    return items;
+
+  list->rows = list->items;
+  items.reserve(list->rows.size());
+  for (const auto& item : list->rows)
+    items.push_back(Snapshot(*item));
+  return items;
+}
+
+std::string CGuilibBackend::GetListItemLabel(int handle, int row, const std::string& label)
+{
+  List* list = FindList(handle);
+  if (!list || row < 0 || row >= static_cast<int>(list->rows.size()))
+    return {};
+
+  const std::string text = label.find('$') == std::string::npos ? "$INFO[" + label + "]" : label;
+  auto it = m_itemLabels.find({list->windowId, text});
+  if (it == m_itemLabels.end())
+    it = m_itemLabels
+             .try_emplace({list->windowId, text}, text, std::string(), list->windowId)
+             .first;
+  return it->second.GetItemLabel(list->rows[row].get());
+}
+
+bool CGuilibBackend::DoListItemAction(int handle, int row, ItemAction action)
+{
+  List* list = FindList(handle);
+  if (!list || row < 0 || row >= static_cast<int>(list->rows.size()))
+    return false;
+
+  // what a container does with its provider for a click, play, info or context menu action
+  Post(
+      [provider = list->provider, item = list->rows[row], action]
+      {
+        switch (action)
+        {
+          case ItemAction::Activate:
+            provider->OnClick(item);
+            break;
+          case ItemAction::Play:
+            provider->OnPlay(item);
+            break;
+          case ItemAction::Info:
+            provider->OnInfo(item);
+            break;
+          case ItemAction::ContextMenu:
+            provider->OnContextMenu(item);
+            break;
+        }
+      });
+  return true;
+}
+
+bool CGuilibBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
+{
+  if (builtin.empty())
+    return false;
+  // as a skin's <onclick> runs it
+  CGUIMessage message(GUI_MSG_EXECUTE, 0, windowId);
+  message.SetStringParam(builtin);
+  m_windowManager.SendThreadMessage(message);
+  return true;
+}
+
+std::string CGuilibBackend::Localize(int id)
+{
+  // skin strings are the skin add-on's
+  return CGUIUtils::GetLocalizedString(static_cast<uint32_t>(id));
+}
+
+void CGuilibBackend::Post(std::function<void()> task)
+{
+  m_posted.push_back(std::move(task));
+  // a message per task keeps them in order with the built-ins posted around them
+  m_windowManager.SendThreadMessage(CGUIMessage(GUI_MSG_QTUI_TASK, 0, 0));
+}
+
+bool CGuilibBackend::OnMessage(CGUIMessage& message)
+{
+  if (message.GetMessage() != GUI_MSG_QTUI_TASK)
+    return false;
+  // dropped with the skin that posted them
+  if (m_posted.empty())
+    return true;
+  const std::function<void()> task = std::move(m_posted.front());
+  m_posted.pop_front();
+  task();
+  return true;
 }

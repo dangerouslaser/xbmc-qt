@@ -8,10 +8,13 @@
 
 #pragma once
 
+#include "guilib/IMsgTargetCallback.h"
 #include "guilib/guiinfo/GUIInfoLabel.h"
 #include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiBackend.h"
 
+#include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+class CDirectoryProvider;
 class CGUIBaseContainer;
 class CGUIControl;
 class CGUIListItem;
@@ -34,9 +38,12 @@ namespace KODI::QTUI
 /*!
  * \brief Answers the Qt Quick scene's questions from guilib's control trees.
  *
- * Everything but LoadImage() runs on the GUI thread, from CQtUiHost::Frame().
+ * Everything but LoadImage() runs on the GUI thread, from CQtUiHost::Frame() or
+ * CQtUiHost::SendAction(). What the scene asks to be done (built-ins, item actions) is
+ * posted to the GUI thread's message queue: it may open modal dialogs, which must not run
+ * inside the scene's event handling.
  */
-class CGuilibBackend : public IBackend
+class CGuilibBackend : public IBackend, public IMsgTargetCallback
 {
 public:
   explicit CGuilibBackend(CGUIWindowManager& windowManager);
@@ -64,6 +71,17 @@ public:
   std::vector<ChildInfo> GetChildren(int windowId, int groupId) override;
   uint32_t GetColor(const std::string& name) override;
   bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) override;
+
+  int OpenList(int windowId, const ListSpec& spec) override;
+  void CloseList(int handle) override;
+  ListState GetListState(int handle) override;
+  std::vector<ListItem> GetListItems(int handle) override;
+  std::string GetListItemLabel(int handle, int row, const std::string& label) override;
+  bool DoListItemAction(int handle, int row, ItemAction action) override;
+  bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
+  std::string Localize(int id) override;
+
+  bool OnMessage(CGUIMessage& message) override;
 
 private:
   // Item layouts create their controls with parent 0, so what they show is evaluated with context
@@ -100,6 +118,16 @@ private:
     uint32_t generation{0};
   };
 
+  //! A directory a native window shows, filled as a guilib container's <content> fills it.
+  struct List
+  {
+    int windowId;
+    std::shared_ptr<CDirectoryProvider> provider;
+    std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
+    std::vector<std::shared_ptr<CGUIListItem>> rows; //!< as GetListItems() last returned them
+    uint32_t generation{0};
+  };
+
   struct Bundle
   {
     std::string path;
@@ -116,6 +144,8 @@ private:
   CGUIBaseContainer* FindContainer(int windowId, int containerId);
   const CGUIListItem* FindItem(int windowId, const ItemRef& item);
   bool LoadBundled(const std::string& name, Image& image);
+  List* FindList(int handle);
+  void Post(std::function<void()> task);
 
   CGUIWindowManager& m_windowManager;
 
@@ -125,6 +155,11 @@ private:
   std::map<std::pair<int, std::string>, int> m_labelHandles;
   std::unordered_map<uint64_t, Container> m_containers;
   std::unordered_map<uint64_t, Lookup> m_lookups;
+
+  std::unordered_map<int, List> m_lists;
+  int m_nextList{0};
+  std::map<std::pair<int, std::string>, KODI::GUILIB::GUIINFO::CGUIInfoLabel> m_itemLabels;
+  std::deque<std::function<void()>> m_posted;
 
   // lookups of the current frame
   int m_windowId{-1};
