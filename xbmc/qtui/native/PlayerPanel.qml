@@ -12,7 +12,7 @@ Item {
     // A seek the owner is choosing, in ms, or -1: shown in place of Kodi's.
     property real scrubTarget: -1
     property bool barLit: false
-    // Something is open over the facts and times (a stream list): they step back.
+    // Something is open over the panel (a stream list): it steps back.
     property bool quiet: false
     readonly property alias bar: bar
 
@@ -94,6 +94,8 @@ Item {
         id: heading
         width: Math.min(720, parent.width)
         height: 130
+        opacity: panel.quiet ? 0.4 : 1
+        Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
         Image {
             id: logoImage

@@ -403,6 +403,10 @@ runs, and a key its QML takes restarts it, as `CGUIDialog::OnAction`
 does. `VideoFullScreen` stays converted: guilib
 renders the video from that window's `Render()` and marks its dirty
 regions in `Process()`, which a native window skips.
+`native/Custom_1109_TopBarOverlay.qml` is an empty stand-in for the
+yblod skin's bar over the top of the video (title, chapter, clock, end
+time), which opens with the seek bar: the native OSD and seek bar carry
+all of it at the bottom.
 
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
