@@ -201,6 +201,7 @@ QTUI_STATE_OBJECT(system, System)
 QTUI_STATE_OBJECT(addons, Addons)
 QTUI_STATE_OBJECT(volume, Volume)
 QTUI_STATE_OBJECT(player, Player)
+QTUI_STATE_OBJECT(settings, Settings)
 #undef QTUI_STATE_OBJECT
 
 bool CKodiNative::TriggerAction(int id, const QString& name)

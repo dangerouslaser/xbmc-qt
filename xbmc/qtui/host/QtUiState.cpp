@@ -54,6 +54,7 @@ StateKey Normalize(StateKey key)
       break;
     case StateKeyKind::Addon:
     case StateKeyKind::WeatherData:
+    case StateKeyKind::Setting:
       break;
   }
   return key;
@@ -484,29 +485,55 @@ QVariant CStateEntry::value() const
 {
   if (m_value.key.kind == StateKeyKind::SkinBool)
     return m_value.boolValue;
+  if (m_value.key.kind == StateKeyKind::Setting)
+  {
+    switch (m_value.setting.kind)
+    {
+      case SettingKind::Bool:
+        return m_value.boolValue;
+      case SettingKind::Int:
+        return Q(m_value.stringValue).toInt();
+      case SettingKind::Number:
+        return Q(m_value.stringValue).toDouble();
+      case SettingKind::None:
+        return {};
+      default:
+        break;
+    }
+  }
   return Q(m_value.stringValue);
 }
 
 bool CStateEntry::Apply(const StateValue& value)
 {
-  const bool changed = value.boolValue != m_value.boolValue ||
-                       value.stringValue != m_value.stringValue || value.exists != m_value.exists;
-  m_value.boolValue = value.boolValue;
-  m_value.stringValue = value.stringValue;
-  m_value.exists = value.exists;
+  StateValue next = value;
+  if (next.key.kind == StateKeyKind::Setting)
+    next.exists = next.setting.kind != SettingKind::None;
+  const bool changed = next.boolValue != m_value.boolValue ||
+                       next.stringValue != m_value.stringValue || next.exists != m_value.exists ||
+                       !(next.setting == m_value.setting);
+  m_value.boolValue = next.boolValue;
+  m_value.stringValue = next.stringValue;
+  m_value.exists = next.exists;
+  m_value.setting = next.setting;
   return changed;
 }
 
 void CStateEntry::Notify()
 {
-  const bool valueChange =
-      m_old.boolValue != m_value.boolValue || m_old.stringValue != m_value.stringValue;
+  const bool valueChange = m_old.boolValue != m_value.boolValue ||
+                           m_old.stringValue != m_value.stringValue ||
+                           m_old.setting.kind != m_value.setting.kind;
   const bool existsChange = m_old.exists != m_value.exists;
+  const bool settingChange = m_old.setting.enabled != m_value.setting.enabled ||
+                             m_old.setting.visible != m_value.setting.visible;
   m_old = m_value;
   if (valueChange)
     Q_EMIT valueChanged();
   if (existsChange)
     Q_EMIT existsChanged();
+  if (settingChange)
+    Q_EMIT settingChanged();
 }
 
 void CStateEntry::connectNotify(const QMetaMethod& signal)
@@ -576,6 +603,7 @@ CStateHub::CStateHub(IBackend* backend)
     m_addons(Owned(new CKodiAddons(*this, this))),
     m_volume(Owned(new CKodiVolume(*this, this))),
     m_player(Owned(new CKodiPlayer(*this, this))),
+    m_settings(Owned(new CKodiSettings(*this, this))),
     m_objects{m_windows, m_skin,   m_library, m_clock,          m_weather,
               m_system,  m_volume, m_player,  m_player->Item()},
     m_statsEnabled(PollStatsEnabled())
@@ -792,6 +820,32 @@ void CStateHub::Execute(const std::string& builtin)
 {
   if (m_backend)
     m_backend->ExecuteBuiltin(InputWindowId(), builtin);
+}
+
+void CStateHub::SetSetting(const std::string& id, const std::string& value)
+{
+  if (m_backend)
+    m_backend->SetSetting(id, value);
+}
+
+std::string CStateHub::ExpandCondition(const std::string& condition) const
+{
+  return m_backend ? m_backend->ExpandCondition(condition) : condition;
+}
+
+// Kodi.settings
+
+QObject* CKodiSettings::setting(const QString& id)
+{
+  return m_hub.Entry({StateKeyKind::Setting, {}, id.toStdString()});
+}
+
+void CKodiSettings::set(const QString& id, const QVariant& value)
+{
+  // as the settings write their values
+  const QString text = value.typeId() == QMetaType::Bool ? (value.toBool() ? "true" : "false")
+                                                          : value.toString();
+  m_hub.SetSetting(id.toStdString(), text.toStdString());
 }
 
 SStateStats CStateHub::Stats() const
@@ -1046,8 +1100,56 @@ void CWindowStatusElement::Attach()
     Q_EMIT topmostChanged();
 }
 
+// Setting
+
+void CSettingElement::setSettingId(const QString& id)
+{
+  if (m_id == id)
+    return;
+  m_id = id;
+  Q_EMIT settingIdChanged();
+  KeyChanged();
+}
+
+void CSettingElement::setValue(const QVariant& value)
+{
+  if (CStateHub* hub = CStateHub::Instance(); hub && !m_id.isEmpty())
+    hub->Settings()->set(m_id, value);
+}
+
+void CSettingElement::Attach()
+{
+  const QVariant oldValue = value();
+  const bool oldExists = exists();
+  const bool oldEnabled = enabled();
+  const bool oldVisible = visible();
+  Disconnect();
+  CStateHub* hub = CStateHub::Instance();
+  m_entry = hub ? hub->Entry({StateKeyKind::Setting, {}, m_id.toStdString()}) : nullptr;
+  if (m_entry)
+  {
+    m_connections[0] =
+        connect(m_entry, &CStateEntry::valueChanged, this, &CSettingElement::valueChanged);
+    m_connections[1] =
+        connect(m_entry, &CStateEntry::existsChanged, this, &CSettingElement::existsChanged);
+    m_connections[2] =
+        connect(m_entry, &CStateEntry::settingChanged, this, &CSettingElement::enabledChanged);
+    m_connections[3] =
+        connect(m_entry, &CStateEntry::settingChanged, this, &CSettingElement::visibleChanged);
+  }
+  if (value() != oldValue)
+    Q_EMIT valueChanged();
+  if (exists() != oldExists)
+    Q_EMIT existsChanged();
+  if (enabled() != oldEnabled)
+    Q_EMIT enabledChanged();
+  if (visible() != oldVisible)
+    Q_EMIT visibleChanged();
+}
+
 void KODI::QTUI::RegisterStateTypes(const char* uri)
 {
+  qmlRegisterType<CSettingElement>(uri, 1, 0, "Setting");
   qmlRegisterType<CSkinSettingElement>(uri, 1, 0, "SkinSetting");
   qmlRegisterType<CWindowPropertyElement>(uri, 1, 0, "WindowProperty");
   qmlRegisterType<CAddonStatusElement>(uri, 1, 0, "AddonStatus");

@@ -66,6 +66,8 @@ public:
                 const std::string& message,
                 const CVariant& data) override;
   void OnSettingChanged(const std::shared_ptr<const CSetting>& setting) override;
+  void OnSettingPropertyChanged(const std::shared_ptr<const CSetting>& setting,
+                                const char* propertyName) override;
 
 private:
   struct SWatched

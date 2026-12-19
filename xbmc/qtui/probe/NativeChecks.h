@@ -43,6 +43,8 @@ public:
   std::vector<std::tuple<std::string, int, KODI::QTUI::ItemAction>> actions; //!< path, row, action
   std::vector<std::pair<int, std::string>> builtins; //!< window, built-in
   std::vector<int> localized;
+  std::map<std::string, std::string> expressions; //!< $EXP[name] -> its condition
+  std::vector<std::pair<std::string, std::string>> settings; //!< written: id, value
   int opened{0};
   int closed{0};
 
@@ -56,6 +58,8 @@ public:
   bool DoListItemAction(int handle, int row, KODI::QTUI::ItemAction action);
   bool ExecuteBuiltin(int windowId, const std::string& builtin);
   std::string Localize(int id);
+  std::string ExpandCondition(const std::string& condition);
+  bool SetSetting(const std::string& id, const std::string& value);
 
 private:
   std::map<int, std::string> m_handles;

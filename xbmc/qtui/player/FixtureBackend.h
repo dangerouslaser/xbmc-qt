@@ -52,6 +52,8 @@ public:
   std::string GetListItemLabel(int handle, int row, const std::string& label) override;
   bool DoListItemAction(int handle, int row, ItemAction action) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
+  std::string ExpandCondition(const std::string& condition) override;
+  bool SetSetting(const std::string& id, const std::string& value) override;
   std::string Localize(int id) override;
 
   void SubscribeState(uint32_t domains) override { m_state.Subscribe(domains); }
@@ -124,6 +126,7 @@ private:
   std::string m_skinRoot;
   std::unordered_map<std::string, uint32_t> m_colors; //!< lower-case names
   std::unordered_map<std::string, std::string> m_strings;
+  std::unordered_map<std::string, std::string> m_expressions; //!< $EXP[name] -> condition
   std::unordered_map<std::string, std::vector<VariableValue>> m_variables; //!< lower-case
   std::unordered_map<std::string, bool> m_bools; //!< lower-case, trimmed
   std::unordered_map<std::string, std::string> m_labels; //!< lower-case

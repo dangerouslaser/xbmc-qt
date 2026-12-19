@@ -518,6 +518,14 @@ public:
     return native.ExecuteBuiltin(windowId, builtin);
   }
   std::string Localize(int id) override { return native.Localize(id); }
+  std::string ExpandCondition(const std::string& condition) override
+  {
+    return native.ExpandCondition(condition);
+  }
+  bool SetSetting(const std::string& id, const std::string& value) override
+  {
+    return native.SetSetting(id, value);
+  }
 
 private:
   static int Handle(std::vector<std::string>& names, const std::string& name)

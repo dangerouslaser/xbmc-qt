@@ -73,6 +73,7 @@ class CKodiNative : public CKodiSingleton
   Q_PROPERTY(QObject* addons READ addons CONSTANT)
   Q_PROPERTY(QObject* volume READ volume CONSTANT)
   Q_PROPERTY(QObject* player READ player CONSTANT)
+  Q_PROPERTY(QObject* settings READ settings CONSTANT)
 
 public:
   explicit CKodiNative(QObject* parent = nullptr);
@@ -98,6 +99,7 @@ public:
   QObject* addons() const;
   QObject* volume() const;
   QObject* player() const;
+  QObject* settings() const;
 
   //! \return whether a handler accepted the action
   bool TriggerAction(int id, const QString& name);

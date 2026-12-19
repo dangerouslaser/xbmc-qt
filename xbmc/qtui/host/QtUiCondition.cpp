@@ -266,6 +266,8 @@ Node Atom(const QString& atom, CStateHub& hub)
     return Value(hub.AddonEntry(p[0]), "installed");
   if (path == "system.addonisenabled" && p.size() == 1)
     return Value(hub.AddonEntry(p[0]), "enabled");
+  if (path == "system.getbool" && p.size() == 1)
+    return Value(hub.Entry({StateKeyKind::Setting, {}, p[0].toStdString()}), "value");
   if (path.startsWith("window.is") && p.size() == 1)
   {
     static const std::pair<const char*, const char*> window[] = {
@@ -393,7 +395,10 @@ private:
 std::unique_ptr<CStateCondition> CStateCondition::CompileBool(const QString& expression,
                                                               CStateHub& hub)
 {
-  Node root = CParser(expression, hub).Parse();
+  const QString text = expression.contains(QLatin1String("$EXP["), Qt::CaseInsensitive)
+                           ? QString::fromStdString(hub.ExpandCondition(expression.toStdString()))
+                           : expression;
+  Node root = CParser(text, hub).Parse();
   if (!root)
     return nullptr;
   std::unique_ptr<CStateCondition> condition(new CStateCondition);

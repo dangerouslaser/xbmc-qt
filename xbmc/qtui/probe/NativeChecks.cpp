@@ -82,6 +82,25 @@ std::string CNativeBackend::Localize(int id)
   return id == 42 ? "forty-two" : std::string();
 }
 
+std::string CNativeBackend::ExpandCondition(const std::string& condition)
+{
+  std::string expanded = condition;
+  for (const auto& [name, value] : expressions)
+  {
+    const std::string reference = "$EXP[" + name + "]";
+    for (size_t at = expanded.find(reference); at != std::string::npos;
+         at = expanded.find(reference, at))
+      expanded.replace(at, reference.size(), "[" + value + "]");
+  }
+  return expanded;
+}
+
+bool CNativeBackend::SetSetting(const std::string& id, const std::string& value)
+{
+  settings.emplace_back(id, value);
+  return true;
+}
+
 namespace
 {
 
@@ -414,6 +433,9 @@ void Run(SProbe& probe)
   for (const char* condition :
        {"!Skin.HasSetting(HomeMenuNoMovieButton)", "!Skin.HasSetting(HomeMenuNoTVShowButton)"})
     probe.setBool(condition, true);
+  // as Estuary defines it
+  backend.expressions["setup_lg"] =
+      "Skin.HasSetting(setup_tv_lg) + System.AddonIsEnabled(service.webostv)";
   host.SetSkinDir(skin);
   host.SetDevicePixelRatio(2.0);
   check(host.IsNativeWindow("Home") && host.OpenWindow(10000, "Home"), "the native Home opens",
@@ -430,9 +452,8 @@ void Run(SProbe& probe)
   check(draws == 0 && !host.IsAnimating(), "the idle native Home draws nothing",
         std::to_string(draws) + " draws in 300 frames, " + std::to_string(idleMs) +
             " ms per idle frame");
-  // 300 frames are 4.8 s: what the state model does not cover is asked for once a second
   const int64_t asked = probe.backendCalls() - calls;
-  check(asked <= 6 * 5, "the idle native Home polls no condition or label every frame",
+  check(asked == 0, "the idle native Home polls no condition or label",
         std::to_string(asked) + " asked for in 300 frames");
   check(host.SendAction(NavKey::Down, 4, "down") && host.SendAction(NavKey::Up, 3, "up") &&
             !host.SendAction(NavKey::Back, 92, "back") && !host.SendAction(NavKey::Left, 1, "left"),

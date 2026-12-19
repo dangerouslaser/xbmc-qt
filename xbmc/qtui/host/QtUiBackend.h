@@ -167,6 +167,7 @@ enum StateDomain : uint32_t
   STATE_PLAYBACK_CLOCK = 1u << 11, //!< subscribed: playback time is sampled
   STATE_PLAYING_ITEM = 1u << 12,
   STATE_LISTS = 1u << 13, //!< open lists
+  STATE_SETTINGS = 1u << 14, //!< watched settings
 };
 
 //! Keyed state a native window asks for; followed by the backend once watched.
@@ -178,6 +179,7 @@ enum class StateKeyKind
   Addon, //!< add-on id
   Window, //!< window name or id, as Window.IsActive() takes it
   WeatherData, //!< Weather.Data(key)
+  Setting, //!< a setting of the application by id, as System.GetBool(id) takes it
 };
 
 struct StateKey
@@ -220,15 +222,37 @@ struct AddonStatus
   bool operator==(const AddonStatus&) const = default;
 };
 
+enum class SettingKind
+{
+  None, //!< no such setting
+  Bool,
+  Int,
+  Number,
+  String,
+  List,
+  Action,
+};
+
+struct SettingInfo
+{
+  SettingKind kind{SettingKind::None};
+  bool enabled{false};
+  bool visible{false};
+
+  bool operator==(const SettingInfo&) const = default;
+};
+
 //! A watched value; the variant that applies to its kind is set.
 struct StateValue
 {
   StateKey key;
-  bool boolValue{false}; //!< SkinBool
-  std::string stringValue; //!< SkinString, WindowProperty, WeatherData
+  bool boolValue{false}; //!< SkinBool; Setting of type Bool
+  //! SkinString, WindowProperty, WeatherData; Setting: its value as the settings write it
+  std::string stringValue;
   bool exists{false}; //!< WindowProperty: set on the window
   WindowStatus window; //!< Window
   AddonStatus addon; //!< Addon
+  SettingInfo setting; //!< Setting
 };
 
 struct SkinState
@@ -460,6 +484,10 @@ public:
 
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }
+  //! A condition with the skin's expressions ($EXP[name]) put in, as the skin's XML gets them.
+  virtual std::string ExpandCondition(const std::string& condition) { return condition; }
+  //! Set a setting of the application from its value as text, as StateValue carries it.
+  virtual bool SetSetting(const std::string& id, const std::string& value) { return false; }
   virtual std::string Localize(int id) { return {}; }
 
   // State model. The backend reads the application's state only where it changed, and

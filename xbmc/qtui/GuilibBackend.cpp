@@ -16,6 +16,7 @@
 #include "ServiceBroker.h"
 #include "TextureCache.h"
 #include "URL.h"
+#include "addons/Skin.h"
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIBaseContainer.h"
 #include "guilib/GUIButtonControl.h"
@@ -47,6 +48,7 @@
 #include "music/tags/MusicInfoTag.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "settings/lib/Setting.h"
 #include "utils/CharsetConverter.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
@@ -429,9 +431,10 @@ int CGuilibBackend::RegisterBool(int windowId, const std::string& expression)
   const auto [it, inserted] =
       m_boolHandles.try_emplace({windowId, expression}, static_cast<int>(m_bools.size()));
   if (inserted)
-    m_bools.push_back({windowId, expression,
-                       CServiceBroker::GetGUI()->GetInfoManager().Register(expression, windowId),
-                       {}});
+    m_bools.push_back(
+        {windowId, expression,
+         CServiceBroker::GetGUI()->GetInfoManager().Register(ExpandCondition(expression), windowId),
+         {}});
   return it->second;
 }
 
@@ -448,7 +451,8 @@ bool CGuilibBackend::GetBool(int handle, const ItemRef& item)
     return entry.info->Get(entry.windowId);
 
   if (!entry.itemInfo)
-    entry.itemInfo = CServiceBroker::GetGUI()->GetInfoManager().Register(entry.expression, 0);
+    entry.itemInfo =
+        CServiceBroker::GetGUI()->GetInfoManager().Register(ExpandCondition(entry.expression), 0);
   if (item.index < 0)
     return entry.itemInfo->Get(0);
   const CGUIListItem* listItem = FindItem(entry.windowId, item);
@@ -951,6 +955,34 @@ bool CGuilibBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
   CGUIMessage message(GUI_MSG_EXECUTE, 0, windowId);
   message.SetStringParam(builtin);
   m_windowManager.SendThreadMessage(message);
+  return true;
+}
+
+std::string CGuilibBackend::ExpandCondition(const std::string& condition)
+{
+  const auto skin = CServiceBroker::GetGUI()->GetSkinInfo();
+  if (condition.find("$EXP[") == std::string::npos || !skin)
+    return condition;
+  // as the skin's includes resolve a <visible> condition
+  TiXmlElement visible("visible");
+  visible.InsertEndChild(TiXmlText(condition));
+  skin->ResolveIncludes(&visible);
+  const TiXmlNode* text = visible.FirstChild();
+  return text ? text->ValueStr() : condition;
+}
+
+bool CGuilibBackend::SetSetting(const std::string& id, const std::string& value)
+{
+  const auto settings = CServiceBroker::GetSettingsComponent();
+  if (!settings || !settings->GetSettings()->GetSetting(id))
+    return false;
+  // its callbacks may ask the user
+  Post(
+      [id, value]
+      {
+        if (const auto setting = CServiceBroker::GetSettingsComponent()->GetSettings()->GetSetting(id))
+          setting->FromString(value);
+      });
   return true;
 }
 

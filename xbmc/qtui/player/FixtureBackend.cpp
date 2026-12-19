@@ -369,6 +369,10 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     }
   }
 
+  const QJsonObject expressions = fixture.value("expressions").toObject();
+  for (auto it = expressions.begin(); it != expressions.end(); ++it)
+    m_expressions[it.key().toStdString()] = it.value().toString().toStdString();
+
   const QJsonObject images = fixture.value("images").toObject();
   for (auto it = images.begin(); it != images.end(); ++it)
     m_images[it.key().toStdString()] = it.value().toString().toStdString();
@@ -485,7 +489,7 @@ int CFixtureBackend::RegisterBool(int, const std::string& expression)
   if (it != m_boolIndex.end())
     return it->second;
   const int handle = static_cast<int>(m_boolHandles.size());
-  m_boolHandles.push_back(Trim(expression).empty() ? nullptr : Parse(expression));
+  m_boolHandles.push_back(Trim(expression).empty() ? nullptr : Parse(ExpandCondition(expression)));
   m_boolIndex.emplace(expression, handle);
   return handle;
 }
@@ -866,6 +870,25 @@ bool CFixtureBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
 {
   Log("execute " + std::to_string(windowId) + " " + builtin);
   return true;
+}
+
+std::string CFixtureBackend::ExpandCondition(const std::string& condition)
+{
+  std::string expanded = condition;
+  for (const auto& [name, value] : m_expressions)
+  {
+    const std::string reference = "$EXP[" + name + "]";
+    for (size_t at = expanded.find(reference); at != std::string::npos;
+         at = expanded.find(reference, at))
+      expanded.replace(at, reference.size(), "[" + value + "]");
+  }
+  return expanded;
+}
+
+bool CFixtureBackend::SetSetting(const std::string& id, const std::string& value)
+{
+  Log("setting " + id + " " + value);
+  return m_state.Set("setting." + id, value, static_cast<int64_t>(m_clock));
 }
 
 std::string CFixtureBackend::Localize(int id)

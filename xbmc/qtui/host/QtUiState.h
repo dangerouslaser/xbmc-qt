@@ -530,18 +530,39 @@ private:
   CKodiPlayingItem* m_item;
 };
 
-//! A watched value: a skin setting, a window property or a weather datum.
+class CKodiSettings : public CStateObject
+{
+  Q_OBJECT
+
+public:
+  using CStateObject::CStateObject;
+
+  //! A setting by id, as System.GetBool(id) takes it: value, enabled, visible.
+  Q_INVOKABLE QObject* setting(const QString& id);
+  //! Sets the setting in Kodi; its value follows once Kodi has it.
+  Q_INVOKABLE void set(const QString& id, const QVariant& value);
+
+  void Notify() override {}
+};
+
+//! A watched value: a skin setting, a window property, a weather datum or a setting.
 class CStateEntry : public QObject
 {
   Q_OBJECT
   Q_PROPERTY(QVariant value READ value NOTIFY valueChanged)
   Q_PROPERTY(bool exists READ exists NOTIFY existsChanged)
+  //! Settings only
+  Q_PROPERTY(bool enabled READ enabled NOTIFY settingChanged)
+  Q_PROPERTY(bool visible READ visible NOTIFY settingChanged)
 
 public:
   CStateEntry(CStateHub& hub, const StateKey& key, QObject* parent);
 
+  //! A setting's value is of its type: bool, int, real or string.
   QVariant value() const;
   bool exists() const { return m_value.exists; }
+  bool enabled() const { return m_value.setting.enabled; }
+  bool visible() const { return m_value.setting.visible; }
   bool BoolValue() const { return m_value.boolValue; }
   const std::string& StringValue() const { return m_value.stringValue; }
   const StateKey& Key() const { return m_value.key; }
@@ -552,6 +573,7 @@ public:
 Q_SIGNALS:
   void valueChanged();
   void existsChanged();
+  void settingChanged();
 
 protected:
   void connectNotify(const QMetaMethod& signal) override;
@@ -671,6 +693,7 @@ public:
   CKodiAddons* Addons() const { return m_addons; }
   CKodiVolume* Volume() const { return m_volume; }
   CKodiPlayer* Player() const { return m_player; }
+  CKodiSettings* Settings() const { return m_settings; }
 
   //! The entry of a watched value, made and watched on first use.
   CStateEntry* Entry(const StateKey& key);
@@ -688,6 +711,9 @@ public:
 
   //! Run a built-in for the input window.
   void Execute(const std::string& builtin);
+  void SetSetting(const std::string& id, const std::string& value);
+  //! The condition with the skin's expressions put in.
+  std::string ExpandCondition(const std::string& condition) const;
 
   void CountElement(int delta) { m_stats.elements += delta; }
   void CountCondition(int delta) { m_stats.conditions += delta; }
@@ -713,6 +739,7 @@ private:
   CKodiAddons* m_addons;
   CKodiVolume* m_volume;
   CKodiPlayer* m_player;
+  CKodiSettings* m_settings;
   std::vector<CStateObject*> m_objects;
 
   struct SKeyHash
@@ -903,6 +930,42 @@ protected:
 private:
   QString m_window;
   QPointer<CWindowEntry> m_entry;
+};
+
+class CSettingElement : public CStateElement
+{
+  Q_OBJECT
+  Q_PROPERTY(QString settingId READ settingId WRITE setSettingId NOTIFY settingIdChanged)
+  Q_PROPERTY(QVariant value READ value WRITE setValue NOTIFY valueChanged)
+  Q_PROPERTY(bool exists READ exists NOTIFY existsChanged)
+  Q_PROPERTY(bool enabled READ enabled NOTIFY enabledChanged)
+  Q_PROPERTY(bool visible READ visible NOTIFY visibleChanged)
+
+public:
+  using CStateElement::CStateElement;
+
+  QString settingId() const { return m_id; }
+  void setSettingId(const QString& id);
+  QVariant value() const { return m_entry ? m_entry->value() : QVariant(); }
+  //! Sets the setting in Kodi; the value follows once Kodi has it.
+  void setValue(const QVariant& value);
+  bool exists() const { return m_entry && m_entry->exists(); }
+  bool enabled() const { return m_entry && m_entry->enabled(); }
+  bool visible() const { return m_entry && m_entry->visible(); }
+
+Q_SIGNALS:
+  void settingIdChanged();
+  void valueChanged();
+  void existsChanged();
+  void enabledChanged();
+  void visibleChanged();
+
+protected:
+  void Attach() override;
+
+private:
+  QString m_id;
+  QPointer<CStateEntry> m_entry;
 };
 
 //! Registers the state types of the QML module Kodi.

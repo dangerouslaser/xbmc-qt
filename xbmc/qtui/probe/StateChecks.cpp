@@ -84,12 +84,26 @@ FocusScope {
         expression: "Skin.HasSetting(probe.flag) + !Player.HasMedia"
         onValueChanged: root.log("cond", value)
     }
-    InfoBool { id: tail; expression: "System.GetBool(probe.setting)" }
+    InfoBool { id: tail; expression: "System.CanReboot" }
+    InfoBool {
+        id: exp
+        expression: "$EXP[probe_exp] + System.GetBool(probe.setting)"
+        onValueChanged: root.log("exp", value)
+    }
+    Setting {
+        id: setting
+        settingId: "probe.setting"
+        onValueChanged: root.log("setting", value)
+        onEnabledChanged: root.log("settingEnabled", enabled)
+    }
+    readonly property int level: Kodi.settings.setting("probe.level").value
+    onLevelChanged: log("level", level)
     InfoLabel { id: disc; text: "$INFO[System.DVDLabel]"; onValueChanged: root.log("discLabel", value) }
 
     Component.onCompleted: log("init", [Kodi.clock.time, flag.value, prop.value, addon.enabled,
                                         videos.active, cond.value, disc.value,
-                                        Kodi.player.playing].join("|"))
+                                        Kodi.player.playing, exp.value, setting.value,
+                                        level].join("|"))
 
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Home) {
@@ -97,6 +111,8 @@ FocusScope {
             prop.set("x y\"z")
             Kodi.volume.setLevel(0.25)
             Kodi.player.playPause()
+            setting.value = false
+            Kodi.settings.set("probe.level", 7)
         } else if (event.key === Qt.Key_End) {
             root.follow = false
         }
@@ -169,17 +185,22 @@ void RunState(SProbe& probe)
   set("addon.enabled.plugin.probe", "true");
   set("system.discLabel", "DISC");
   set("library.hasMovies", "false");
+  set("setting.probe.setting", "true");
+  set("setting.probe.level", "3");
+  backend.expressions["probe_exp"] = "Skin.HasSetting(probe.flag) | Player.HasMedia";
   backend.builtins.clear();
   check(host.OpenWindow(600, "State"), "the state window opens", host.GetError());
   probe.settle();
-  check(expect("init", {"10:00|true|hello|true|false|true|DISC|false"}),
+  check(expect("init", {"10:00|true|hello|true|false|true|DISC|false|true|true|3"}),
         "a native window's objects start from the current state", Join(Logs(backend, "init")));
+  const char* covered = "$EXP[probe_exp] + System.GetBool(probe.setting)";
   check(probe.polls("Skin.HasSetting(probe.flag) + !Player.HasMedia") == 0 &&
-            probe.polls("System.DVDLabel") == 0,
-        "conditions and labels the state model covers are not polled", "");
-  check(probe.polls("System.GetBool(probe.setting)") > 0,
-        "others are evaluated by the backend",
-        std::to_string(probe.polls("System.GetBool(probe.setting)")));
+            probe.polls("System.DVDLabel") == 0 && probe.polls(covered) == 0,
+        "conditions and labels the state model covers are not polled, skin expressions and "
+        "settings included",
+        std::to_string(probe.polls(covered)));
+  check(probe.polls("System.CanReboot") > 0, "others are evaluated by the backend",
+        std::to_string(probe.polls("System.CanReboot")));
   check((store.Subscribed() & (STATE_CLOCK_SECONDS | STATE_PLAYBACK_CLOCK | STATE_WEATHER)) ==
             (STATE_CLOCK_SECONDS | STATE_PLAYBACK_CLOCK | STATE_WEATHER),
         "bindings subscribe the domains read only while used",
@@ -217,7 +238,10 @@ void RunState(SProbe& probe)
   set("skin.theme", "Dark");
   set("windows.active", "10025");
   set("clock.time", "10:01");
+  set("setting.probe.level", "4");
   frame();
+  check(expect("level", {"4"}), "a setting follows its change in one frame, as its type",
+        Join(Logs(backend, "level")));
   check(expect("flag", {"false"}) && expect("flag2", {"false"}) && expect("prop", {"world"}) &&
             expect("addon", {"false"}) && expect("videos", {"true"}) &&
             expect("discLabel", {"DISC2"}) && expect("volume", {"50"}) &&
@@ -262,11 +286,29 @@ void RunState(SProbe& probe)
             Contains(backend, "SetVolume(25)") && Contains(backend, "PlayerControl(Play)"),
         "SkinSetting, WindowProperty, Kodi.volume and Kodi.player write through built-ins",
         std::to_string(backend.builtins.size()) + " built-ins");
+  check(backend.settings ==
+            std::vector<std::pair<std::string, std::string>>{{"probe.setting", "false"},
+                                                             {"probe.level", "7"}},
+        "Setting and Kodi.settings write settings as text",
+        std::to_string(backend.settings.size()) + " writes");
+
+  // A setting's value, and a skin expression made of followed values.
+  backend.builtins.clear();
+  set("player.active", "false");
+  frame();
+  check(expect("exp", {"false"}), "a skin expression follows the values it is made of",
+        Join(Logs(backend, "exp")));
+  backend.builtins.clear();
+  set("player.active", "true");
+  set("setting.probe.setting", "false");
+  frame();
+  check(expect("setting", {"false"}) && expect("exp", {}),
+        "a setting follows its change, and conditions on it", Join(Logs(backend, "exp")));
 
   // What the state model does not cover is polled once a second.
-  const int64_t tailPolls = probe.polls("System.GetBool(probe.setting)");
+  const int64_t tailPolls = probe.polls("System.CanReboot");
   const int draws = probe.countDraws(300);
-  const int64_t tail = probe.polls("System.GetBool(probe.setting)") - tailPolls;
+  const int64_t tail = probe.polls("System.CanReboot") - tailPolls;
   check(tail >= 4 && tail <= 6, "a condition the state model does not cover is polled once a second",
         std::to_string(tail) + " polls in 4.8 s");
   check(draws == 0, "the window draws nothing while nothing changes",
@@ -282,7 +324,7 @@ void RunState(SProbe& probe)
   // Lifetime: windows come and go, the skin is reloaded; nothing stays behind.
   SStateStats stats = hub->Stats();
   const size_t entries = stats.entries;
-  check(stats.elements == 4 && stats.conditions == 2,
+  check(stats.elements == 5 && stats.conditions == 3,
         "the window's elements and evaluated conditions are counted",
         std::to_string(stats.elements) + " elements, " + std::to_string(stats.conditions) +
             " conditions");
@@ -295,7 +337,7 @@ void RunState(SProbe& probe)
     probe.settle();
   }
   stats = hub->Stats();
-  check(stats.entries == entries && stats.elements == 4 && stats.conditions == 2,
+  check(stats.entries == entries && stats.elements == 5 && stats.conditions == 3,
         "ten skin reloads leave one window's worth of objects",
         std::to_string(stats.entries) + " entries, " + std::to_string(stats.elements) +
             " elements");

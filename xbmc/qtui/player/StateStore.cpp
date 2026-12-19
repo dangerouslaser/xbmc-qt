@@ -186,6 +186,25 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
   if (domain == "weather" && field.starts_with("data."))
     return keyed(StateKeyKind::WeatherData, {}, after(5),
                  [&value](StateValue& v) { v.stringValue = value; });
+  // setting.<id>: a bool for true or false, a number for a number, else a string
+  if (domain == "setting")
+    return keyed(StateKeyKind::Setting, {}, rawField,
+                 [&value](StateValue& v)
+                 {
+                   const std::string lower = Lower(value);
+                   char* end = nullptr;
+                   std::strtod(value.c_str(), &end);
+                   const bool number = !value.empty() && end && *end == '\0';
+                   v.setting.kind = lower == "true" || lower == "false" ? SettingKind::Bool
+                                    : number && value.find('.') == std::string::npos
+                                        ? SettingKind::Int
+                                    : number ? SettingKind::Number
+                                             : SettingKind::String;
+                   v.setting.enabled = true;
+                   v.setting.visible = true;
+                   v.boolValue = lower == "true";
+                   v.stringValue = value;
+                 });
 
   if (domain == "windows")
   {

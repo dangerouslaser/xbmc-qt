@@ -75,7 +75,7 @@ bool Due(unsigned int now, unsigned int due)
 bool Same(const StateValue& a, const StateValue& b)
 {
   return a.boolValue == b.boolValue && a.stringValue == b.stringValue && a.exists == b.exists &&
-         a.window == b.window && a.addon == b.addon;
+         a.window == b.window && a.addon == b.addon && a.setting == b.setting;
 }
 
 uint32_t DomainOf(StateKeyKind kind)
@@ -93,8 +93,38 @@ uint32_t DomainOf(StateKeyKind kind)
       return STATE_WINDOWS;
     case StateKeyKind::WeatherData:
       return STATE_WEATHER;
+    case StateKeyKind::Setting:
+      return STATE_SETTINGS;
   }
   return 0;
+}
+
+// the settings the clock and the weather follow
+const SettingsContainer FOLLOWED_SETTINGS = {
+    CSettings::SETTING_LOCALE_COUNTRY,      CSettings::SETTING_LOCALE_SHORTDATEFORMAT,
+    CSettings::SETTING_LOCALE_LONGDATEFORMAT, CSettings::SETTING_LOCALE_TIMEFORMAT,
+    CSettings::SETTING_LOCALE_USE24HOURCLOCK, CSettings::SETTING_LOCALE_TEMPERATUREUNIT,
+    CSettings::SETTING_WEATHER_ADDON};
+
+SettingKind KindOf(const CSetting& setting)
+{
+  switch (setting.GetType())
+  {
+    case SettingType::Boolean:
+      return SettingKind::Bool;
+    case SettingType::Integer:
+      return SettingKind::Int;
+    case SettingType::Number:
+      return SettingKind::Number;
+    case SettingType::String:
+      return SettingKind::String;
+    case SettingType::List:
+      return SettingKind::List;
+    case SettingType::Action:
+      return SettingKind::Action;
+    default:
+      return SettingKind::None;
+  }
 }
 
 std::string MediaTypeOf(const CFileItem& item)
@@ -155,11 +185,13 @@ void CStateTracker::Start()
                                           ANNOUNCEMENT::AudioLibrary |
                                           ANNOUNCEMENT::Application | ANNOUNCEMENT::Sources);
   if (const auto settings = CServiceBroker::GetSettingsComponent())
-    settings->GetSettings()->RegisterCallback(
-        this, {CSettings::SETTING_LOCALE_COUNTRY, CSettings::SETTING_LOCALE_SHORTDATEFORMAT,
-               CSettings::SETTING_LOCALE_LONGDATEFORMAT, CSettings::SETTING_LOCALE_TIMEFORMAT,
-               CSettings::SETTING_LOCALE_USE24HOURCLOCK, CSettings::SETTING_LOCALE_TEMPERATUREUNIT,
-               CSettings::SETTING_WEATHER_ADDON});
+  {
+    SettingsContainer ids = FOLLOWED_SETTINGS;
+    for (const auto& [id, watched] : m_watched)
+      if (watched.key.kind == StateKeyKind::Setting)
+        ids.insert(watched.key.key);
+    settings->GetSettings()->RegisterCallback(this, ids);
+  }
   CServiceBroker::GetAddonMgr().Events().Subscribe(
       this, [](const ADDON::AddonEvent&) { NotifyStateChanged(STATE_ADDONS | STATE_SYSTEM); });
   m_library->recheck = true;
@@ -269,11 +301,19 @@ void CStateTracker::OnSettingChanged(const std::shared_ptr<const CSetting>& sett
 {
   if (!setting)
     return;
-  if (setting->GetId() == CSettings::SETTING_WEATHER_ADDON ||
-      setting->GetId() == CSettings::SETTING_LOCALE_TEMPERATUREUNIT)
+  const std::string& id = setting->GetId();
+  if (id == CSettings::SETTING_WEATHER_ADDON || id == CSettings::SETTING_LOCALE_TEMPERATUREUNIT)
     NotifyStateChanged(STATE_WEATHER);
-  else
+  else if (FOLLOWED_SETTINGS.contains(id))
     NotifyStateChanged(STATE_CLOCK);
+  // a watched setting may be one of those as well
+  NotifyStateChanged(STATE_SETTINGS);
+}
+
+void CStateTracker::OnSettingPropertyChanged(const std::shared_ptr<const CSetting>& setting,
+                                             const char* propertyName)
+{
+  NotifyStateChanged(STATE_SETTINGS);
 }
 
 void CStateTracker::Subscribe(uint32_t domains)
@@ -288,7 +328,12 @@ StateValue CStateTracker::Watch(const StateKey& key)
   auto [it, added] = m_watched.try_emplace({static_cast<int>(key.kind), key.window, key.key});
   SWatched& watched = it->second;
   if (added)
+  {
     watched.key = key;
+    if (key.kind == StateKeyKind::Setting && m_started)
+      if (const auto settings = CServiceBroker::GetSettingsComponent())
+        settings->GetSettings()->RegisterCallback(this, {key.key});
+  }
   if (!m_started)
     return Read(watched);
   watched.sent = Read(watched);
@@ -742,6 +787,19 @@ StateValue CStateTracker::Read(SWatched& watched)
     case StateKeyKind::WeatherData:
       value.stringValue = CServiceBroker::GetWeatherManager().GetProperty(key);
       break;
+    case StateKeyKind::Setting:
+    {
+      const auto settings = CServiceBroker::GetSettingsComponent();
+      const std::shared_ptr<const CSetting> setting =
+          settings ? settings->GetSettings()->GetSetting(key) : nullptr;
+      if (!setting)
+        break;
+      value.setting = {KindOf(*setting), setting->IsEnabled(), setting->IsVisible()};
+      value.stringValue = setting->ToString();
+      if (setting->GetType() == SettingType::Boolean)
+        value.boolValue = std::static_pointer_cast<const CSettingBool>(setting)->GetValue();
+      break;
+    }
   }
   return value;
 }

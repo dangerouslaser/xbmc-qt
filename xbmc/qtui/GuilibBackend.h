@@ -84,6 +84,8 @@ public:
   std::string GetListItemLabel(int handle, int row, const std::string& label) override;
   bool DoListItemAction(int handle, int row, ItemAction action) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
+  std::string ExpandCondition(const std::string& condition) override;
+  bool SetSetting(const std::string& id, const std::string& value) override;
   std::string Localize(int id) override;
 
   void SubscribeState(uint32_t domains) override;
