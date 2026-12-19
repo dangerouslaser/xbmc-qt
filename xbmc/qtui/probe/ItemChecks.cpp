@@ -136,6 +136,27 @@ FocusScope {
         onRearranging: root.log("rearranging", count + "|" + get(count - 1).title)
         onRearranged: root.log("rearranged", count + "|" + get(count - 1).title)
     }
+
+    ImageAdmission {
+        id: images
+        limit: 2
+    }
+    Repeater {
+        id: wanting
+        model: 4
+        delegate: Item {
+            required property int index
+            property bool admitted
+            readonly property real priority: 4 - index
+            readonly property string image: "poster" + index
+        }
+    }
+    function admitted() {
+        const list = []
+        for (let i = 0; i < 4; ++i)
+            list.push(wanting.itemAt(i).admitted)
+        return list.join(",")
+    }
     readonly property string currentTitle: media.current.title
     onCurrentTitleChanged: log("title", currentTitle)
 
@@ -172,6 +193,15 @@ FocusScope {
                 media.openFilter()
             else if (action.name === "search")
                 media.search()
+            else if (action.name === "admit") {
+                for (let i = 0; i < 4; ++i)
+                    images.request(wanting.itemAt(i))
+            } else if (action.name === "admitted")
+                root.log("admitted", root.admitted() + "|" + images.waiting)
+            else if (action.name === "release3")
+                images.release(wanting.itemAt(3))
+            else if (action.name === "request3")
+                images.request(wanting.itemAt(3))
             else if (action.id === 140 || action.id === 0xFFFE) {
                 root.log("text", action.text + "|" + action.holdTime)
                 media.sendAction(action.id, action.text)
@@ -756,6 +786,26 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
             Logs(backend, "navigating").empty(),
         "rows changed in the same directory signal rearranging, then rearranged",
         Join(Logs(backend, "rearranging")) + Join(Logs(backend, "rearranged")));
+
+  // ImageAdmission: a few a frame, by priority; an image admitted before at once.
+  backend.builtins.clear();
+  host.SendAction(NavKey::None, 1, "admit");
+  host.SendAction(NavKey::None, 1, "admitted");
+  frame();
+  host.SendAction(NavKey::None, 1, "admitted");
+  frame();
+  host.SendAction(NavKey::None, 1, "admitted");
+  host.SendAction(NavKey::None, 1, "release3");
+  host.SendAction(NavKey::None, 1, "admitted");
+  host.SendAction(NavKey::None, 1, "request3");
+  host.SendAction(NavKey::None, 1, "admitted");
+  check(Logs(backend, "admitted") ==
+            std::vector<std::string>{"false,false,false,false|4", "false,false,true,true|2",
+                                     "true,true,true,true|0", "true,true,true,false|0",
+                                     "true,true,true,true|0"},
+        "ImageAdmission admits up to limit items in flight, lowest priority first, and a known "
+        "image at once",
+        Join(Logs(backend, "admitted")));
 
   backend.builtins.clear();
   host.SendAction(NavKey::Down, 4, "down");

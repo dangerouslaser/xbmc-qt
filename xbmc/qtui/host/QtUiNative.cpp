@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <cmath>
 #include <deque>
 #include <list>
@@ -171,13 +172,17 @@ class CImageJob : public QObject, public QRunnable
   Q_OBJECT
 
 public:
-  CImageJob(IBackend* backend, const QString& url, const QSize& size)
-    : m_backend(backend), m_url(url.toStdString()), m_size(size)
+  CImageJob(IBackend* backend,
+            const QString& url,
+            const QSize& size,
+            std::shared_ptr<std::atomic<bool>> started)
+    : m_backend(backend), m_url(url.toStdString()), m_size(size), m_started(std::move(started))
   {
   }
 
   void run() override
   {
+    *m_started = true;
     QImage result;
     Image image;
     if (m_backend &&
@@ -201,6 +206,8 @@ private:
   IBackend* m_backend;
   std::string m_url;
   QSize m_size;
+  //! Once set, the pool no longer holds the job; it deletes it after run().
+  std::shared_ptr<std::atomic<bool>> m_started;
 };
 
 // Uploaded as a texture of its own: the artwork's shader and mipmaps would
@@ -236,12 +243,13 @@ class CImageResponse : public QQuickImageResponse
 {
 public:
   CImageResponse(IBackend* backend, QThreadPool* pool, const QString& url, const QSize& size)
+    : m_pool(pool)
   {
     ++g_pendingImages;
-    auto* job = new CImageJob(backend, url, size);
+    m_job = new CImageJob(backend, url, size, m_started);
     // Queued to this response's thread; dropped if the response went first.
-    connect(job, &CImageJob::Done, this, &CImageResponse::Finish, Qt::QueuedConnection);
-    pool->start(job);
+    connect(m_job, &CImageJob::Done, this, &CImageResponse::Finish, Qt::QueuedConnection);
+    pool->start(m_job);
   }
 
   ~CImageResponse() override
@@ -266,13 +274,21 @@ public:
 
   QString errorString() const override { return m_error; }
 
+  //! An image no longer wanted is not decoded, unless its decode began, nor uploaded.
   void cancel() override
   {
     std::lock_guard lock(g_admissionLock);
     m_cancelled = true;
-    if (m_state != State::QUEUED)
+    if (m_state == State::DECODING && !*m_started && m_pool->tryTake(m_job))
+    {
+      delete m_job;
+      --g_pendingImages;
+    }
+    else if (m_state == State::QUEUED)
+      g_admission.erase(std::find(g_admission.begin(), g_admission.end(), this));
+    else
       return;
-    g_admission.erase(std::find(g_admission.begin(), g_admission.end(), this));
+    m_job = nullptr;
     m_state = State::DONE;
     m_image = QImage();
     QMetaObject::invokeMethod(this, [this] { Q_EMIT finished(); }, Qt::QueuedConnection);
@@ -316,6 +332,9 @@ private:
     Q_EMIT finished();
   }
 
+  QThreadPool* m_pool;
+  CImageJob* m_job{nullptr}; //!< only while m_started is unset
+  std::shared_ptr<std::atomic<bool>> m_started{std::make_shared<std::atomic<bool>>(false)};
   QImage m_image;
   QString m_error;
   mutable State m_state{State::DECODING};
@@ -328,6 +347,7 @@ void KODI::QTUI::RegisterNativeTypes(const char* uri)
 {
   qmlRegisterType<CDirectoryModel>(uri, 1, 0, "DirectoryModel");
   qmlRegisterType<CMediaWindow>(uri, 1, 0, "MediaWindow");
+  qmlRegisterType<CImageAdmission>(uri, 1, 0, "ImageAdmission");
   qmlRegisterUncreatableType<CActionEvent>(uri, 1, 0, "ActionEvent",
                                            QStringLiteral("delivered by Kodi.actionTriggered"));
 }
@@ -368,6 +388,103 @@ SAdmitted KODI::QTUI::AdmitImages()
     response->Admit();
   }
   return admitted;
+}
+
+// ImageAdmission
+
+CImageAdmission::CImageAdmission(QQuickItem* parent) : QQuickItem(parent)
+{
+}
+
+void CImageAdmission::setLimit(int limit)
+{
+  limit = std::max(1, limit);
+  if (limit == m_limit)
+    return;
+  m_limit = limit;
+  Q_EMIT limitChanged();
+}
+
+void CImageAdmission::request(QObject* item)
+{
+  if (!item || std::find(m_waiting.begin(), m_waiting.end(), item) != m_waiting.end())
+    return;
+  if (const QString image = item->property("image").toString(); m_seen.contains(image))
+  {
+    item->setProperty("admitted", true);
+    return;
+  }
+  item->setProperty("admitted", false);
+  m_waiting.emplace_back(item);
+  if (QQuickWindow* frames = window())
+    frames->update();
+  Q_EMIT waitingChanged();
+}
+
+void CImageAdmission::release(QObject* item)
+{
+  if (!item)
+    return;
+  if (const auto it = std::find(m_waiting.begin(), m_waiting.end(), item); it != m_waiting.end())
+  {
+    m_waiting.erase(it);
+    Q_EMIT waitingChanged();
+  }
+  item->setProperty("admitted", false);
+}
+
+void CImageAdmission::itemChange(ItemChange change, const ItemChangeData& data)
+{
+  if (change == ItemSceneChange)
+  {
+    disconnect(m_frames);
+    if (data.window)
+      m_frames = connect(data.window, &QQuickWindow::afterAnimating, this, &CImageAdmission::Admit);
+  }
+  QQuickItem::itemChange(change, data);
+}
+
+void CImageAdmission::Admit()
+{
+  std::erase_if(m_waiting, [](const QPointer<QObject>& item) { return !item; });
+  if (m_waiting.empty())
+    return;
+  // the frames that bring in the images in flight admit more
+  const int room = m_limit - PendingImages() - QueuedImages();
+  if (room <= 0)
+    return;
+  const size_t count = std::min(m_waiting.size(), static_cast<size_t>(room));
+  std::vector<std::pair<double, QObject*>> order;
+  order.reserve(m_waiting.size());
+  for (const QPointer<QObject>& item : m_waiting)
+    order.emplace_back(item->property("priority").toDouble(), item.data());
+  std::ranges::partial_sort(order, order.begin() + count,
+                            [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (size_t i = 0; i < count; ++i)
+  {
+    std::erase(m_waiting, order[i].second);
+    Remember(order[i].second->property("image").toString());
+    order[i].second->setProperty("admitted", true);
+  }
+  // the next frame admits more, if the images admitted are not in flight (cached, or none)
+  if (!m_waiting.empty() && window())
+    window()->update();
+  Q_EMIT waitingChanged();
+}
+
+void CImageAdmission::Remember(const QString& image)
+{
+  // about what Qt's pixmap cache keeps of posters
+  constexpr size_t SEEN = 512;
+  if (image.isEmpty() || m_seen.contains(image))
+    return;
+  m_seen.insert(image);
+  m_seenOrder.push_back(image);
+  if (m_seenOrder.size() > SEEN)
+  {
+    m_seen.remove(m_seenOrder.front());
+    m_seenOrder.pop_front();
+  }
 }
 
 // Kodi

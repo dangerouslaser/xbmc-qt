@@ -10,11 +10,17 @@
 
 #include "QtUiTypes.h"
 
+#include <deque>
+#include <vector>
+
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QRectF>
+#include <QtCore/QSet>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 #include <QtQuick/QQuickImageProvider>
+#include <QtQuick/QQuickItem>
 
 class QThreadPool;
 
@@ -141,6 +147,52 @@ Q_SIGNALS:
 
 private:
   int m_holdTime{0};
+};
+
+/*!
+ * \brief ImageAdmission: lets items start their images while few are in flight, the most
+ * wanted first.
+ *
+ * An item asks with request(); on a coming frame its admitted property is set, in the order of
+ * its priority property (lowest first), while fewer than limit images of image://kodi/ are
+ * decoding or waiting for their upload (AdmitImages()). release() takes the admission back
+ * (admitted unset) or the request. Items that scroll past while they wait never start an image;
+ * those that come into view near the focus go first. An item whose image property names an
+ * image admitted lately is admitted at once: it is most likely still cached.
+ */
+class CImageAdmission : public QQuickItem
+{
+  Q_OBJECT
+  Q_PROPERTY(int limit READ limit WRITE setLimit NOTIFY limitChanged)
+  Q_PROPERTY(int waiting READ waiting NOTIFY waitingChanged)
+
+public:
+  explicit CImageAdmission(QQuickItem* parent = nullptr);
+
+  int limit() const { return m_limit; }
+  void setLimit(int limit);
+  int waiting() const { return static_cast<int>(m_waiting.size()); }
+
+  Q_INVOKABLE void request(QObject* item);
+  Q_INVOKABLE void release(QObject* item);
+
+Q_SIGNALS:
+  void limitChanged();
+  void waitingChanged();
+
+protected:
+  void itemChange(ItemChange change, const ItemChangeData& data) override;
+
+private:
+  void Admit();
+
+  void Remember(const QString& image);
+
+  int m_limit{4};
+  std::vector<QPointer<QObject>> m_waiting;
+  QSet<QString> m_seen;
+  std::deque<QString> m_seenOrder;
+  QMetaObject::Connection m_frames;
 };
 
 /*!

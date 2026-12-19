@@ -249,7 +249,8 @@ Singleton `Kodi`, in addition to `color()`:
 * `image(url)`: the `Image.source` of an image Kodi can load (art URLs,
   `special://`, skin media). Decoding is on worker threads, at
   `sourceSize`. Decoded images are handed to Qt a frame's upload budget at
-  a time, oldest first, each as a texture of its own (no atlas).
+  a time, oldest first, each as a texture of its own (no atlas). An image
+  no longer wanted is not decoded if its decode has not begun, nor uploaded.
 * `imageTone(url, region)`: what the image looks like in `region` (a rect in
   its coordinates, 0..1), measured on a 16 by 16 grid when it was decoded,
   for fitting what is drawn over it: `color` (the mean), `luminance` (mean
@@ -331,6 +332,13 @@ and the `Container.*` built-ins would, posted as clicks are. When the rows
 of the same directory change (a sort, a filter, items gone),
 `rearranging()` is emitted with the old rows and `rearranged()` with the
 new, so that a view can move its items from where they were.
+
+`ImageAdmission` lets items start their images while few are in flight
+(`limit`, 4: decoding or waiting for their upload), the most wanted first:
+an item calls `request(item)`, and on a coming frame its `admitted`
+property is set, in the order of its `priority` property, lowest first;
+`release(item)` takes it back. An item whose `image` property names an
+image admitted lately is admitted at once, as Qt most likely has it.
 
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
