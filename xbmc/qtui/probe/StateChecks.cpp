@@ -1,0 +1,319 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#include "NativeChecks.h"
+#include "QtUiHost.h"
+#include "QtUiState.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <sys/stat.h>
+
+using namespace KODI::QTUI;
+
+namespace NATIVE_PROBE
+{
+
+namespace
+{
+
+// Logs what it sees through Kodi.execute("log <name>=<value>"): one line per notification.
+const char* STATE_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    id: root
+    property bool open
+    property bool busy
+    property bool follow: true
+
+    function log(name, value) { Kodi.execute("log " + name + "=" + value) }
+
+    Connections {
+        target: Kodi.player
+        function onActiveChanged() { root.log("active", Kodi.player.active) }
+        function onPlayingChanged() { root.log("playing", Kodi.player.playing) }
+        function onHasVideoChanged() { root.log("hasVideo", Kodi.player.hasVideo) }
+    }
+    Connections {
+        target: Kodi.player.item
+        function onTitleChanged() { root.log("title", Kodi.player.item.title) }
+    }
+    Connections {
+        target: Kodi.clock
+        function onTimeChanged() { root.log("time", Kodi.clock.time) }
+    }
+    Connections {
+        target: Kodi.volume
+        function onPercentChanged() { root.log("volume", Kodi.volume.percent) }
+    }
+    Connections {
+        target: Kodi.library
+        function onHasMoviesChanged() { root.log("hasMovies", Kodi.library.hasMovies) }
+        function onScanningChanged() { root.log("scanning", Kodi.library.scanning) }
+    }
+    Connections {
+        target: Kodi.windows
+        function onActiveChanged() { root.log("window", Kodi.windows.active) }
+    }
+    Connections {
+        target: Kodi.skin
+        function onThemeChanged() { root.log("theme", Kodi.skin.theme) }
+    }
+
+    // Bindings subscribe what they use.
+    readonly property int position: follow ? Kodi.player.position : -1
+    onPositionChanged: log("position", position)
+    readonly property int seconds: follow ? Kodi.clock.seconds : -1
+    readonly property string temperature: follow ? Kodi.weather.temperature : ""
+
+    SkinSetting { id: flag; name: "Probe.Flag"; onValueChanged: root.log("flag", value) }
+    readonly property bool flag2: Kodi.skin.setting("probe.flag").value
+    onFlag2Changed: log("flag2", flag2)
+    WindowProperty { id: prop; window: "Home"; name: "Probe.Prop"; onValueChanged: root.log("prop", value) }
+    AddonStatus { id: addon; addonId: "plugin.probe"; onEnabledChanged: root.log("addon", enabled) }
+    WindowStatus { id: videos; window: "Videos"; onActiveChanged: root.log("videos", active) }
+    InfoBool {
+        id: cond
+        expression: "Skin.HasSetting(probe.flag) + !Player.HasMedia"
+        onValueChanged: root.log("cond", value)
+    }
+    InfoBool { id: tail; expression: "System.GetBool(probe.setting)" }
+    InfoLabel { id: disc; text: "$INFO[System.DVDLabel]"; onValueChanged: root.log("discLabel", value) }
+
+    Component.onCompleted: log("init", [Kodi.clock.time, flag.value, prop.value, addon.enabled,
+                                        videos.active, cond.value, disc.value,
+                                        Kodi.player.playing].join("|"))
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Home) {
+            flag.value = true
+            prop.set("x y\"z")
+            Kodi.volume.setLevel(0.25)
+            Kodi.player.playPause()
+        } else if (event.key === Qt.Key_End) {
+            root.follow = false
+        }
+        event.accepted = true
+    }
+
+    Rectangle { width: 10; height: 10; color: Kodi.clock.time === "" ? "red" : "green" }
+}
+)QML";
+
+std::vector<std::string> Logs(const CNativeBackend& backend, const std::string& name)
+{
+  std::vector<std::string> values;
+  const std::string prefix = "log " + name + "=";
+  for (const auto& [window, builtin] : backend.builtins)
+    if (builtin.rfind(prefix, 0) == 0)
+      values.push_back(builtin.substr(prefix.size()));
+  return values;
+}
+
+std::string Join(const std::vector<std::string>& values)
+{
+  std::string joined;
+  for (const std::string& v : values)
+    joined += (joined.empty() ? "" : ",") + v;
+  return "[" + joined + "]";
+}
+
+bool Contains(const CNativeBackend& backend, const std::string& builtin)
+{
+  for (const auto& entry : backend.builtins)
+    if (entry.second == builtin)
+      return true;
+  return false;
+}
+
+} // namespace
+
+void RunState(SProbe& probe)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  CStateStore& store = backend.state;
+  const auto check = probe.check;
+  CStateHub* hub = CStateHub::Instance();
+  const auto set = [&](const char* name, const char* value)
+  {
+    if (!store.Set(name, value, probe.now()))
+      check(false, "the probe sets a known state value", name);
+  };
+  const auto frame = [&] { probe.countDraws(1); };
+  const auto expect = [&](const char* name, const std::vector<std::string>& want)
+  { return Logs(backend, name) == want; };
+
+  char dirTemplate[] = "/tmp/qtui-state-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  mkdir((dir + "/native").c_str(), 0755);
+  if (FILE* f = std::fopen((dir + "/native/State.qml").c_str(), "w"))
+  {
+    std::fputs(STATE_QML, f);
+    std::fclose(f);
+  }
+  host.SetSkinDir(dir);
+  host.SetDevicePixelRatio(1.0);
+
+  set("clock.time", "10:00");
+  set("skin.bool.Probe.Flag", "true");
+  set("property.home.probe.prop", "hello");
+  set("addon.installed.plugin.probe", "true");
+  set("addon.enabled.plugin.probe", "true");
+  set("system.discLabel", "DISC");
+  set("library.hasMovies", "false");
+  backend.builtins.clear();
+  check(host.OpenWindow(600, "State"), "the state window opens", host.GetError());
+  probe.settle();
+  check(expect("init", {"10:00|true|hello|true|false|true|DISC|false"}),
+        "a native window's objects start from the current state", Join(Logs(backend, "init")));
+  check(probe.polls("Skin.HasSetting(probe.flag) + !Player.HasMedia") == 0 &&
+            probe.polls("System.DVDLabel") == 0,
+        "conditions and labels the state model covers are not polled", "");
+  check(probe.polls("System.GetBool(probe.setting)") > 0,
+        "others are evaluated by the backend",
+        std::to_string(probe.polls("System.GetBool(probe.setting)")));
+  check((store.Subscribed() & (STATE_CLOCK_SECONDS | STATE_PLAYBACK_CLOCK | STATE_WEATHER)) ==
+            (STATE_CLOCK_SECONDS | STATE_PLAYBACK_CLOCK | STATE_WEATHER),
+        "bindings subscribe the domains read only while used",
+        std::to_string(store.Subscribed()));
+
+  // A change reaches QML in the next frame, notified once.
+  backend.builtins.clear();
+  set("player.active", "true");
+  set("player.speed", "1");
+  set("player.hasVideo", "true");
+  set("item.title", "Movie");
+  frame();
+  check(expect("active", {"true"}) && expect("playing", {"true"}) &&
+            expect("hasVideo", {"true"}) && expect("title", {"Movie"}) &&
+            expect("cond", {"false"}) && expect("time", {}),
+        "playback starting reaches QML in one frame, each change notified once",
+        Join(Logs(backend, "active")) + Join(Logs(backend, "cond")));
+  backend.builtins.clear();
+  store.Touch(STATE_PLAYER | STATE_PLAYING_ITEM);
+  set("skin.bool.probe.flag", "true");
+  frame();
+  check(backend.builtins.empty(), "values that come again unchanged do not notify",
+        std::to_string(backend.builtins.size()) + " notifications");
+
+  // Every domain follows its changes in one frame.
+  backend.builtins.clear();
+  set("skin.bool.PROBE.FLAG", "false");
+  set("property.home.probe.prop", "world");
+  set("addon.enabled.plugin.probe", "false");
+  set("window.active.videos", "true");
+  set("system.discLabel", "DISC2");
+  set("volume.level", "0.5");
+  set("library.hasMovies", "true");
+  set("library.scanningVideo", "true");
+  set("skin.theme", "Dark");
+  set("windows.active", "10025");
+  set("clock.time", "10:01");
+  frame();
+  check(expect("flag", {"false"}) && expect("flag2", {"false"}) && expect("prop", {"world"}) &&
+            expect("addon", {"false"}) && expect("videos", {"true"}) &&
+            expect("discLabel", {"DISC2"}) && expect("volume", {"50"}) &&
+            expect("hasMovies", {"true"}) && expect("scanning", {"true"}) &&
+            expect("theme", {"Dark"}) && expect("window", {"10025"}) &&
+            expect("time", {"10:01"}),
+        "skin settings, window properties, add-ons, windows, system, volume, library, skin and "
+        "clock follow a change in one frame",
+        std::to_string(backend.builtins.size()) + " notifications");
+
+  // A batch a frame.
+  const int takes = store.Takes();
+  probe.countDraws(10);
+  check(store.Takes() - takes == 10, "the backend is asked for changes once a frame",
+        std::to_string(store.Takes() - takes));
+
+  // Playback time is derived from a sample with the frame's clock.
+  backend.builtins.clear();
+  set("playback.total", "60000");
+  set("playback.time", "10000");
+  set("playback.rate", "1");
+  const int64_t sampled = probe.now();
+  probe.advance(1000);
+  std::vector<std::string> positions = Logs(backend, "position");
+  const std::string expected = std::to_string(10000 + (probe.now() - sampled));
+  check(positions.size() >= 60 && positions.back() == expected,
+        "playback time follows the frame clock between samples",
+        std::to_string(positions.size()) + " changes, last " +
+            (positions.empty() ? "-" : positions.back()) + ", expected " + expected);
+  set("playback.rate", "0");
+  frame();
+  backend.builtins.clear();
+  probe.advance(500);
+  check(Logs(backend, "position").empty(), "paused playback time stays", "");
+
+  // Writes go to Kodi as built-ins, their parameters quoted.
+  backend.builtins.clear();
+  host.SendAction(NavKey::Home, 159, "firstpage");
+  frame();
+  check(Contains(backend, "Skin.SetBool(\"Probe.Flag\",true)") &&
+            Contains(backend, "SetProperty(\"Probe.Prop\",\"x y\\\"z\",\"Home\")") &&
+            Contains(backend, "SetVolume(25)") && Contains(backend, "PlayerControl(Play)"),
+        "SkinSetting, WindowProperty, Kodi.volume and Kodi.player write through built-ins",
+        std::to_string(backend.builtins.size()) + " built-ins");
+
+  // What the state model does not cover is polled once a second.
+  const int64_t tailPolls = probe.polls("System.GetBool(probe.setting)");
+  const int draws = probe.countDraws(300);
+  const int64_t tail = probe.polls("System.GetBool(probe.setting)") - tailPolls;
+  check(tail >= 4 && tail <= 6, "a condition the state model does not cover is polled once a second",
+        std::to_string(tail) + " polls in 4.8 s");
+  check(draws == 0, "the window draws nothing while nothing changes",
+        std::to_string(draws) + " draws in 300 frames");
+
+  // Bindings that stop using a domain unsubscribe it.
+  host.SendAction(NavKey::End, 160, "lastpage");
+  frame();
+  frame();
+  check((store.Subscribed() & (STATE_PLAYBACK_CLOCK | STATE_CLOCK_SECONDS | STATE_WEATHER)) == 0,
+        "bindings that stop using a domain unsubscribe it", std::to_string(store.Subscribed()));
+
+  // Lifetime: windows come and go, the skin is reloaded; nothing stays behind.
+  SStateStats stats = hub->Stats();
+  const size_t entries = stats.entries;
+  check(stats.elements == 4 && stats.conditions == 2,
+        "the window's elements and evaluated conditions are counted",
+        std::to_string(stats.elements) + " elements, " + std::to_string(stats.conditions) +
+            " conditions");
+  for (int i = 0; i < 10; ++i)
+  {
+    host.DestroyWindow(600);
+    frame();
+    host.SetSkinDir(dir);
+    host.OpenWindow(600, "State");
+    probe.settle();
+  }
+  stats = hub->Stats();
+  check(stats.entries == entries && stats.elements == 4 && stats.conditions == 2,
+        "ten skin reloads leave one window's worth of objects",
+        std::to_string(stats.entries) + " entries, " + std::to_string(stats.elements) +
+            " elements");
+  backend.builtins.clear();
+  set("skin.bool.probe.flag", "true");
+  frame();
+  check(expect("flag", {"true"}) && expect("flag2", {"true"}),
+        "after reloading, a change is seen once, by the new window only",
+        Join(Logs(backend, "flag")));
+  host.DestroyWindow(600);
+  frame();
+  frame();
+  stats = hub->Stats();
+  check(stats.elements == 0 && stats.conditions == 0 && stats.subscribed == 0 &&
+            store.Subscribed() == 0,
+        "closing the last window leaves nothing registered or subscribed",
+        std::to_string(stats.elements) + " elements, " + std::to_string(stats.conditions) +
+            " conditions, subscribed " + std::to_string(stats.subscribed));
+}
+
+} // namespace NATIVE_PROBE

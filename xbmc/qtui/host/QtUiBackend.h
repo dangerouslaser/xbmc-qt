@@ -148,6 +148,240 @@ enum class ItemAction
   ContextMenu,
 };
 
+// State model: application state native windows follow, sent as changes once per frame.
+
+//! Groups of state; bits of StateBatch::changed and of IBackend::SubscribeState().
+enum StateDomain : uint32_t
+{
+  STATE_WINDOWS = 1u << 0, //!< active window, dialogs, watched windows
+  STATE_WINDOW_PROPERTIES = 1u << 1, //!< watched window properties
+  STATE_SKIN = 1u << 2, //!< watched skin settings, theme
+  STATE_LIBRARY = 1u << 3,
+  STATE_CLOCK = 1u << 4, //!< wall clock, minute by minute
+  STATE_CLOCK_SECONDS = 1u << 5, //!< subscribed: the clock goes second by second
+  STATE_WEATHER = 1u << 6, //!< subscribed: weather is fetched and refreshed
+  STATE_SYSTEM = 1u << 7,
+  STATE_ADDONS = 1u << 8, //!< watched add-ons
+  STATE_VOLUME = 1u << 9,
+  STATE_PLAYER = 1u << 10,
+  STATE_PLAYBACK_CLOCK = 1u << 11, //!< subscribed: playback time is sampled
+  STATE_PLAYING_ITEM = 1u << 12,
+  STATE_LISTS = 1u << 13, //!< open lists
+};
+
+//! Keyed state a native window asks for; followed by the backend once watched.
+enum class StateKeyKind
+{
+  SkinBool, //!< Skin.HasSetting(key)
+  SkinString, //!< Skin.String(key)
+  WindowProperty, //!< Window(window).Property(key)
+  Addon, //!< add-on id
+  Window, //!< window name or id, as Window.IsActive() takes it
+  WeatherData, //!< Weather.Data(key)
+};
+
+struct StateKey
+{
+  StateKeyKind kind{StateKeyKind::SkinBool};
+  std::string window; //!< WindowProperty only: window name or id
+  std::string key;
+
+  bool operator==(const StateKey&) const = default;
+};
+
+struct WindowsState
+{
+  int active{0}; //!< the active window's id
+  std::string activeName; //!< its name, e.g. "home", as Window.IsActive() takes it
+  std::vector<int> dialogs; //!< running dialogs, in render order
+  bool modalDialog{false}; //!< System.HasActiveModalDialog
+  bool visibleModalDialog{false}; //!< System.HasVisibleModalDialog
+
+  bool operator==(const WindowsState&) const = default;
+};
+
+struct WindowStatus
+{
+  bool active{false}; //!< Window.IsActive
+  bool visible{false}; //!< Window.IsVisible
+  bool topmost{false}; //!< Window.IsDialogTopmost
+
+  bool operator==(const WindowStatus&) const = default;
+};
+
+struct AddonStatus
+{
+  bool installed{false}; //!< System.HasAddon
+  bool enabled{false}; //!< System.AddonIsEnabled
+  std::string name;
+  std::string version;
+  std::string icon;
+
+  bool operator==(const AddonStatus&) const = default;
+};
+
+//! A watched value; the variant that applies to its kind is set.
+struct StateValue
+{
+  StateKey key;
+  bool boolValue{false}; //!< SkinBool
+  std::string stringValue; //!< SkinString, WindowProperty, WeatherData
+  bool exists{false}; //!< WindowProperty: set on the window
+  WindowStatus window; //!< Window
+  AddonStatus addon; //!< Addon
+};
+
+struct SkinState
+{
+  std::string theme; //!< "SKINDEFAULT" for none
+  std::string colors;
+  std::string aspectRatio;
+
+  bool operator==(const SkinState&) const = default;
+};
+
+struct LibraryState
+{
+  bool known{false}; //!< false until the database was asked
+  bool hasMovies{false};
+  bool hasMovieSets{false};
+  bool hasTvShows{false};
+  bool hasMusicVideos{false};
+  bool hasMusic{false};
+  bool hasSingles{false};
+  bool hasCompilations{false};
+  bool hasBoxsets{false};
+  bool scanningVideo{false};
+  bool scanningMusic{false};
+
+  bool operator==(const LibraryState&) const = default;
+};
+
+struct ClockState
+{
+  int64_t epochMs{0}; //!< the wall clock, at minute or second resolution
+  std::string time; //!< System.Time: regional format, no seconds
+  std::string timeSeconds; //!< regional format with seconds; set while subscribed
+  std::string date; //!< System.Date: regional long date
+  std::string shortDate; //!< regional short date
+
+  bool operator==(const ClockState&) const = default;
+};
+
+struct WeatherState
+{
+  bool fetched{false}; //!< Weather.IsFetched
+  bool updating{false};
+  std::string provider; //!< Weather.Plugin: the weather add-on's id
+  std::string location;
+  std::string lastUpdated;
+  std::string condition;
+  std::string temperature;
+  std::string feelsLike;
+  std::string humidity;
+  std::string wind;
+  std::string icon; //!< the condition's image, as a texture source
+  std::string fanartCode;
+
+  bool operator==(const WeatherState&) const = default;
+};
+
+struct SystemState
+{
+  std::string profileName;
+  std::string profileThumb;
+  bool hasPvrClient{false}; //!< System.HasPVRAddon
+  bool discPresent{false}; //!< System.HasMediaDVD
+  std::string discLabel; //!< System.DVDLabel
+
+  bool operator==(const SystemState&) const = default;
+};
+
+struct VolumeState
+{
+  float level{1.0f}; //!< 0..1
+  bool muted{false};
+
+  bool operator==(const VolumeState&) const = default;
+};
+
+struct PlayerState
+{
+  bool active{false}; //!< Player.HasMedia
+  bool paused{false}; //!< Player.Paused
+  bool hasVideo{false};
+  bool hasAudio{false};
+  bool hasGame{false};
+  bool isRemote{false};
+  bool isLive{false};
+  bool caching{false};
+  bool canSeek{false};
+  bool canPause{false};
+  float speed{0.0f}; //!< 1 is normal; 0 while paused or stopped
+  float tempo{1.0f};
+
+  bool operator==(const PlayerState&) const = default;
+};
+
+/*!
+ * \brief A sample of playback time, from which the host derives the time of any frame:
+ * time = clamp(timeMs + (now - sampledAt) * rate, minMs, maxMs).
+ */
+struct PlaybackSample
+{
+  int64_t timeMs{0};
+  int64_t totalMs{0};
+  int64_t minMs{0};
+  int64_t maxMs{0};
+  int64_t sampledAt{0}; //!< in the clock of CQtUiHost::Frame()'s nowMs
+  double rate{0.0}; //!< playback ms per ms: speed times tempo, 0 while paused or caching
+
+  bool operator==(const PlaybackSample&) const = default;
+};
+
+//! The playing item, as Player.Title, Player.Art(...) and friends give it.
+struct PlayingItem
+{
+  std::string title;
+  std::string label;
+  std::string mediaType; //!< movie, episode, song, channel, ...
+  std::string path;
+  std::string tvShowTitle;
+  std::string artist;
+  std::string album;
+  int season{-1};
+  int episode{-1};
+  int year{0};
+  std::vector<std::pair<std::string, std::string>> art;
+
+  bool operator==(const PlayingItem&) const = default;
+};
+
+//! What changed since the last TakeStateChanges(); a domain's field is valid if its bit is set.
+struct StateBatch
+{
+  uint32_t changed{0};
+  WindowsState windows;
+  SkinState skin;
+  LibraryState library;
+  ClockState clock;
+  WeatherState weather;
+  SystemState system;
+  VolumeState volume;
+  PlayerState player;
+  PlaybackSample playback;
+  PlayingItem playingItem; //!< empty while nothing plays
+  std::vector<StateValue> values; //!< watched values that changed
+  std::vector<std::pair<int, ListState>> lists; //!< open lists whose state changed, by handle
+
+  void Clear()
+  {
+    changed = 0;
+    values.clear();
+    lists.clear();
+  }
+};
+
 /*!
  * \brief What the Qt Quick scene asks of the application it draws for.
  *
@@ -215,8 +449,7 @@ public:
   //! \return a handle, or -1 if the list cannot be shown
   virtual int OpenList(int windowId, const ListSpec& spec) { return -1; }
   virtual void CloseList(int handle) {}
-  //! Asked once per frame for every open list.
-  virtual ListState GetListState(int handle) { return {}; }
+  //! Fetches the items of the list's state that StateBatch::lists last carried.
   virtual std::vector<ListItem> GetListItems(int handle) { return {}; }
   //! \param label an info label for the row's item: "ListItem.Studio" or "$INFO[ListItem.Studio]"
   virtual std::string GetListItemLabel(int handle, int row, const std::string& label)
@@ -228,6 +461,31 @@ public:
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }
   virtual std::string Localize(int id) { return {}; }
+
+  // State model. The backend reads the application's state only where it changed, and
+  // only for domains that are always followed or subscribed, and for watched keys.
+
+  /*!
+   * \brief The domains the scene uses now, among those that are read only while used
+   * (STATE_CLOCK_SECONDS, STATE_WEATHER, STATE_PLAYBACK_CLOCK). The others are always followed.
+   */
+  virtual void SubscribeState(uint32_t domains) {}
+  /*!
+   * \brief Follow a keyed value from now on: later batches carry it when it changes.
+   * \return its value now
+   */
+  virtual StateValue WatchState(const StateKey& key)
+  {
+    StateValue value;
+    value.key = key;
+    return value;
+  }
+  /*!
+   * \brief Once per frame, before the scene is polled: what changed since the last call.
+   * The first call after the backend started (or the skin was loaded) carries every domain.
+   * \return false if nothing changed
+   */
+  virtual bool TakeStateChanges(StateBatch& batch) { return false; }
 };
 
 } // namespace KODI::QTUI

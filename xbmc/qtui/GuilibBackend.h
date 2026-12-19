@@ -24,7 +24,6 @@
 #include <utility>
 #include <vector>
 
-class CDirectoryProvider;
 class CGUIBaseContainer;
 class CGUIControl;
 class CGUIListItem;
@@ -34,6 +33,9 @@ class CXBTFReader;
 
 namespace KODI::QTUI
 {
+
+class CListProvider;
+class CStateTracker;
 
 /*!
  * \brief Answers the Qt Quick scene's questions from guilib's control trees.
@@ -55,6 +57,10 @@ public:
   void UnloadSkin();
   //! Forgets what was looked up during the previous frame.
   void BeginFrame();
+  //! Once a frame, before the scene's frame: what guilib renders, for the state model.
+  void TrackFrame(unsigned int frameTime,
+                  const CGUIWindow* activeWindow,
+                  const std::vector<CGUIWindow*>& rendered);
 
   int RegisterBool(int windowId, const std::string& expression) override;
   bool GetBool(int handle, const ItemRef& item) override;
@@ -74,12 +80,15 @@ public:
 
   int OpenList(int windowId, const ListSpec& spec) override;
   void CloseList(int handle) override;
-  ListState GetListState(int handle) override;
   std::vector<ListItem> GetListItems(int handle) override;
   std::string GetListItemLabel(int handle, int row, const std::string& label) override;
   bool DoListItemAction(int handle, int row, ItemAction action) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string Localize(int id) override;
+
+  void SubscribeState(uint32_t domains) override;
+  StateValue WatchState(const StateKey& key) override;
+  bool TakeStateChanges(StateBatch& batch) override;
 
   bool OnMessage(CGUIMessage& message) override;
 
@@ -122,10 +131,11 @@ private:
   struct List
   {
     int windowId;
-    std::shared_ptr<CDirectoryProvider> provider;
+    std::shared_ptr<CListProvider> provider;
     std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
     std::vector<std::shared_ptr<CGUIListItem>> rows; //!< as GetListItems() last returned them
     uint32_t generation{0};
+    ListState sent;
   };
 
   struct Bundle
@@ -145,6 +155,7 @@ private:
   const CGUIListItem* FindItem(int windowId, const ItemRef& item);
   bool LoadBundled(const std::string& name, Image& image);
   List* FindList(int handle);
+  void UpdateLists(StateBatch& batch, bool all);
   void Post(std::function<void()> task);
 
   CGUIWindowManager& m_windowManager;
@@ -156,8 +167,11 @@ private:
   std::unordered_map<uint64_t, Container> m_containers;
   std::unordered_map<uint64_t, Lookup> m_lookups;
 
+  std::unique_ptr<CStateTracker> m_state;
+
   std::unordered_map<int, List> m_lists;
   int m_nextList{0};
+  unsigned int m_listsDue{0};
   std::map<std::pair<int, std::string>, KODI::GUILIB::GUIINFO::CGUIInfoLabel> m_itemLabels;
   std::deque<std::function<void()>> m_posted;
 

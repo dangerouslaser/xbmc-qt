@@ -11,6 +11,7 @@
 #include "QtUiBackend.h"
 #include "QtUiContext.h"
 #include "QtUiModel.h"
+#include "QtUiState.h"
 
 #include <algorithm>
 #include <atomic>
@@ -184,6 +185,23 @@ QString CKodiNative::image(const QString& url)
     return {};
   return QStringLiteral("image://kodi/") + QString::fromLatin1(QUrl::toPercentEncoding(url));
 }
+
+#define QTUI_STATE_OBJECT(name, Getter) \
+  QObject* CKodiNative::name() const \
+  { \
+    CStateHub* hub = CStateHub::Instance(); \
+    return hub ? hub->Getter() : nullptr; \
+  }
+QTUI_STATE_OBJECT(windows, Windows)
+QTUI_STATE_OBJECT(skin, Skin)
+QTUI_STATE_OBJECT(library, Library)
+QTUI_STATE_OBJECT(clock, Clock)
+QTUI_STATE_OBJECT(weather, Weather)
+QTUI_STATE_OBJECT(system, System)
+QTUI_STATE_OBJECT(addons, Addons)
+QTUI_STATE_OBJECT(volume, Volume)
+QTUI_STATE_OBJECT(player, Player)
+#undef QTUI_STATE_OBJECT
 
 bool CKodiNative::TriggerAction(int id, const QString& name)
 {

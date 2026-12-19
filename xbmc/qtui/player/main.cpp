@@ -557,6 +557,15 @@ bool RunScript(const SOptions& o,
       clock.BeginMeasure(arg + (rest.empty() ? "" : " " + rest));
     else if (command == "end")
       clock.EndMeasure();
+    else if (command == "state")
+    {
+      if (!backend.SetState(arg, rest))
+      {
+        std::fprintf(stderr, "%s:%d: unknown state %s\n", o.script.c_str(), number, arg.c_str());
+        return false;
+      }
+      clock.Step();
+    }
     else if (command == "memory")
       PrintGpuMemory(arg + (rest.empty() ? "" : " " + rest));
     else if (command == "print")

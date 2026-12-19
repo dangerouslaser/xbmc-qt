@@ -12,7 +12,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PLAYER_GBM REQUIRED IMPORTED_TARGET gbm egl glesv2)
 
-add_library(qtuifixture STATIC FixtureBackend.cpp FixtureBackend.h)
+add_library(qtuifixture STATIC FixtureBackend.cpp FixtureBackend.h StateStore.cpp StateStore.h)
 target_include_directories(qtuifixture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(qtuifixture PUBLIC qtuihost Qt6::Core Qt6::Gui)
 

@@ -370,6 +370,7 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   }
 
   m_backend->BeginFrame();
+  m_backend->TrackFrame(currentTime, activeWindow, m_rendered);
 
   std::erase_if(m_windows,
                 [this, &changed](const Window& entry)

@@ -32,12 +32,24 @@ int CNativeBackend::OpenList(int, const ListSpec& spec)
 void CNativeBackend::CloseList(int handle)
 {
   closed += m_handles.erase(handle);
+  m_sent.erase(handle);
 }
 
-ListState CNativeBackend::GetListState(int handle)
+bool CNativeBackend::TakeStateChanges(StateBatch& batch)
 {
-  const List& list = lists[m_handles[handle]];
-  return {list.generation, list.updating};
+  bool changed = state.Take(batch);
+  for (const auto& [handle, path] : m_handles)
+  {
+    const List& list = lists[path];
+    const ListState now{list.generation, list.updating};
+    if (now == m_sent[handle])
+      continue;
+    m_sent[handle] = now;
+    batch.lists.emplace_back(handle, now);
+    batch.changed |= STATE_LISTS;
+    changed = true;
+  }
+  return changed;
 }
 
 std::vector<ListItem> CNativeBackend::GetListItems(int handle)
@@ -407,6 +419,7 @@ void Run(SProbe& probe)
   check(host.IsNativeWindow("Home") && host.OpenWindow(10000, "Home"), "the native Home opens",
         host.GetError());
   probe.settle();
+  const int64_t calls = probe.backendCalls();
   const auto t0 = std::chrono::steady_clock::now();
   const int draws = probe.countDraws(300);
   const double idleMs =
@@ -415,6 +428,10 @@ void Run(SProbe& probe)
   check(draws == 0 && !host.IsAnimating(), "the idle native Home draws nothing",
         std::to_string(draws) + " draws in 300 frames, " + std::to_string(idleMs) +
             " ms per idle frame");
+  // 300 frames are 4.8 s: what the state model does not cover is asked for once a second
+  const int64_t asked = probe.backendCalls() - calls;
+  check(asked <= 6 * 5, "the idle native Home polls no condition or label every frame",
+        std::to_string(asked) + " asked for in 300 frames");
   check(host.SendAction(NavKey::Down, 4, "down") && host.SendAction(NavKey::Up, 3, "up") &&
             !host.SendAction(NavKey::Back, 92, "back") && !host.SendAction(NavKey::Left, 1, "left"),
         "Home takes navigation and leaves Back and Left at its menu to Kodi", "");
@@ -428,6 +445,7 @@ void Run(SProbe& probe)
     probe.setBool(std::string("Library.HasContent(movies) + !Skin.HasSetting(home_no_") +
                       setting + "_widget)",
                   true);
+  backend.state.Set("library.hasMovies", "true", probe.now());
   const auto fill = [&backend](const std::string& path, std::vector<std::string> labels,
                                uint32_t generation) {
     auto& list = backend.lists[path];

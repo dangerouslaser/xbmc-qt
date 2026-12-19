@@ -1,0 +1,1068 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#include "QtUiState.h"
+
+#include "QtUiContext.h"
+#include "QtUiModel.h"
+#include "QtUiNative.h"
+
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <utility>
+
+#include <QtCore/QMetaMethod>
+#include <QtQml/QQmlEngine>
+#include <QtQml/qqml.h>
+
+using namespace KODI::QTUI;
+
+namespace
+{
+
+CStateHub* g_hub = nullptr;
+
+QString Q(const std::string& s)
+{
+  return QString::fromStdString(s);
+}
+
+// Keys as Kodi compares them: skin settings, window names and property names ignore case.
+StateKey Normalize(StateKey key)
+{
+  auto lower = [](std::string& s)
+  {
+    for (char& c : s)
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  };
+  switch (key.kind)
+  {
+    case StateKeyKind::SkinBool:
+    case StateKeyKind::SkinString:
+    case StateKeyKind::Window:
+      lower(key.key);
+      break;
+    case StateKeyKind::WindowProperty:
+      lower(key.window);
+      lower(key.key);
+      break;
+    case StateKeyKind::Addon:
+    case StateKeyKind::WeatherData:
+      break;
+  }
+  return key;
+}
+
+template<typename T>
+T* Owned(T* object)
+{
+  QQmlEngine::setObjectOwnership(object, QQmlEngine::CppOwnership);
+  return object;
+}
+
+#define QTUI_NOTIFY(field, signal) \
+  if (old.field != m_state.field) \
+  Q_EMIT signal()
+
+} // namespace
+
+// CStateObject
+
+CStateObject::CStateObject(CStateHub& hub, QObject* parent) : QObject(parent), m_hub(hub)
+{
+}
+
+void CStateObject::Subscription(const QMetaMethod& signal, uint32_t domain, int delta)
+{
+  if (signal.enclosingMetaObject() == metaObject())
+    m_hub.Subscribe(domain, delta);
+}
+
+// Kodi.windows
+
+QVariantList CKodiWindows::dialogs() const
+{
+  QVariantList list;
+  for (int id : m_state.dialogs)
+    list.append(id);
+  return list;
+}
+
+QObject* CKodiWindows::status(const QString& window)
+{
+  return m_hub.WindowEntry(window);
+}
+
+QObject* CKodiWindows::windowProperty(const QString& window, const QString& name)
+{
+  return m_hub.Entry({StateKeyKind::WindowProperty, window.toStdString(), name.toStdString()});
+}
+
+void CKodiWindows::Apply(const WindowsState& state)
+{
+  m_state = state;
+}
+
+void CKodiWindows::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const WindowsState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(active, activeChanged);
+  QTUI_NOTIFY(activeName, activeNameChanged);
+  QTUI_NOTIFY(dialogs, dialogsChanged);
+  QTUI_NOTIFY(modalDialog, modalDialogChanged);
+  QTUI_NOTIFY(visibleModalDialog, visibleModalDialogChanged);
+}
+
+// Kodi.skin
+
+QObject* CKodiSkin::setting(const QString& name)
+{
+  return m_hub.Entry({StateKeyKind::SkinBool, {}, name.toStdString()});
+}
+
+QObject* CKodiSkin::string(const QString& name)
+{
+  return m_hub.Entry({StateKeyKind::SkinString, {}, name.toStdString()});
+}
+
+void CKodiSkin::setBool(const QString& name, bool value)
+{
+  m_hub.Execute("Skin.SetBool(" + QuoteBuiltinParam(name.toStdString()) + "," +
+                (value ? "true" : "false") + ")");
+}
+
+void CKodiSkin::setString(const QString& name, const QString& value)
+{
+  m_hub.Execute("Skin.SetString(" + QuoteBuiltinParam(name.toStdString()) + "," +
+                QuoteBuiltinParam(value.toStdString()) + ")");
+}
+
+void CKodiSkin::reset(const QString& name)
+{
+  m_hub.Execute("Skin.Reset(" + QuoteBuiltinParam(name.toStdString()) + ")");
+}
+
+void CKodiSkin::Apply(const SkinState& state)
+{
+  m_state = state;
+}
+
+void CKodiSkin::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const SkinState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(theme, themeChanged);
+  QTUI_NOTIFY(colors, colorsChanged);
+  QTUI_NOTIFY(aspectRatio, aspectRatioChanged);
+}
+
+// Kodi.library
+
+void CKodiLibrary::Apply(const LibraryState& state)
+{
+  m_state = state;
+}
+
+void CKodiLibrary::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const LibraryState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(known, knownChanged);
+  QTUI_NOTIFY(hasMovies, hasMoviesChanged);
+  QTUI_NOTIFY(hasMovieSets, hasMovieSetsChanged);
+  QTUI_NOTIFY(hasTvShows, hasTvShowsChanged);
+  QTUI_NOTIFY(hasMusicVideos, hasMusicVideosChanged);
+  if (HasVideo(old) != HasVideo(m_state))
+    Q_EMIT hasVideoChanged();
+  QTUI_NOTIFY(hasMusic, hasMusicChanged);
+  QTUI_NOTIFY(hasSingles, hasSinglesChanged);
+  QTUI_NOTIFY(hasCompilations, hasCompilationsChanged);
+  QTUI_NOTIFY(hasBoxsets, hasBoxsetsChanged);
+  QTUI_NOTIFY(scanningVideo, scanningVideoChanged);
+  QTUI_NOTIFY(scanningMusic, scanningMusicChanged);
+  if ((old.scanningVideo || old.scanningMusic) != scanning())
+    Q_EMIT scanningChanged();
+}
+
+// Kodi.clock
+
+void CKodiClock::Apply(const ClockState& state)
+{
+  m_state = state;
+}
+
+void CKodiClock::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const ClockState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(epochMs, nowChanged);
+  QTUI_NOTIFY(time, timeChanged);
+  QTUI_NOTIFY(timeSeconds, timeSecondsChanged);
+  if ((old.epochMs / 1000) % 60 != seconds())
+    Q_EMIT secondsChanged();
+  QTUI_NOTIFY(date, dateChanged);
+  QTUI_NOTIFY(shortDate, shortDateChanged);
+}
+
+void CKodiClock::connectNotify(const QMetaMethod& signal)
+{
+  if (signal == QMetaMethod::fromSignal(&CKodiClock::timeSecondsChanged) ||
+      signal == QMetaMethod::fromSignal(&CKodiClock::secondsChanged))
+    Subscription(signal, STATE_CLOCK_SECONDS, 1);
+}
+
+void CKodiClock::disconnectNotify(const QMetaMethod& signal)
+{
+  if (signal == QMetaMethod::fromSignal(&CKodiClock::timeSecondsChanged) ||
+      signal == QMetaMethod::fromSignal(&CKodiClock::secondsChanged))
+    Subscription(signal, STATE_CLOCK_SECONDS, -1);
+}
+
+// Kodi.weather
+
+QObject* CKodiWeather::data(const QString& key)
+{
+  return m_hub.Entry({StateKeyKind::WeatherData, {}, key.toStdString()});
+}
+
+void CKodiWeather::Apply(const WeatherState& state)
+{
+  m_state = state;
+}
+
+void CKodiWeather::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const WeatherState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(fetched, fetchedChanged);
+  QTUI_NOTIFY(updating, updatingChanged);
+  QTUI_NOTIFY(provider, providerChanged);
+  QTUI_NOTIFY(location, locationChanged);
+  QTUI_NOTIFY(lastUpdated, lastUpdatedChanged);
+  QTUI_NOTIFY(condition, conditionChanged);
+  QTUI_NOTIFY(temperature, temperatureChanged);
+  QTUI_NOTIFY(feelsLike, feelsLikeChanged);
+  QTUI_NOTIFY(humidity, humidityChanged);
+  QTUI_NOTIFY(wind, windChanged);
+  QTUI_NOTIFY(icon, iconChanged);
+  QTUI_NOTIFY(fanartCode, fanartCodeChanged);
+}
+
+void CKodiWeather::connectNotify(const QMetaMethod& signal)
+{
+  if (signal != QMetaMethod::fromSignal(&CKodiWeather::providerChanged))
+    Subscription(signal, STATE_WEATHER, 1);
+}
+
+void CKodiWeather::disconnectNotify(const QMetaMethod& signal)
+{
+  if (signal != QMetaMethod::fromSignal(&CKodiWeather::providerChanged))
+    Subscription(signal, STATE_WEATHER, -1);
+}
+
+// Kodi.system
+
+void CKodiSystem::Apply(const SystemState& state)
+{
+  m_state = state;
+}
+
+void CKodiSystem::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const SystemState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(profileName, profileNameChanged);
+  QTUI_NOTIFY(profileThumb, profileThumbChanged);
+  QTUI_NOTIFY(hasPvrClient, hasPvrClientChanged);
+  QTUI_NOTIFY(discPresent, discPresentChanged);
+  QTUI_NOTIFY(discLabel, discLabelChanged);
+}
+
+// Kodi.addons
+
+QObject* CKodiAddons::status(const QString& addonId)
+{
+  return m_hub.AddonEntry(addonId);
+}
+
+// Kodi.volume
+
+void CKodiVolume::setLevel(qreal level)
+{
+  const int percent = qRound(std::clamp<qreal>(level, 0.0, 1.0) * 100);
+  m_hub.Execute("SetVolume(" + std::to_string(percent) + ")");
+}
+
+void CKodiVolume::toggleMute()
+{
+  m_hub.Execute("Mute");
+}
+
+void CKodiVolume::Apply(const VolumeState& state)
+{
+  m_state = state;
+}
+
+void CKodiVolume::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const VolumeState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(level, levelChanged);
+  if (Percent(old) != percent())
+    Q_EMIT percentChanged();
+  QTUI_NOTIFY(muted, mutedChanged);
+}
+
+// Kodi.player.item
+
+QVariantMap CKodiPlayingItem::art() const
+{
+  QVariantMap art;
+  for (const auto& [type, url] : m_state.art)
+    art.insert(Q(type), Q(url));
+  return art;
+}
+
+void CKodiPlayingItem::Apply(const PlayingItem& state)
+{
+  m_state = state;
+}
+
+void CKodiPlayingItem::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const PlayingItem old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(title, titleChanged);
+  QTUI_NOTIFY(label, labelChanged);
+  QTUI_NOTIFY(mediaType, mediaTypeChanged);
+  QTUI_NOTIFY(path, pathChanged);
+  QTUI_NOTIFY(tvShowTitle, tvShowTitleChanged);
+  QTUI_NOTIFY(artist, artistChanged);
+  QTUI_NOTIFY(album, albumChanged);
+  QTUI_NOTIFY(season, seasonChanged);
+  QTUI_NOTIFY(episode, episodeChanged);
+  QTUI_NOTIFY(year, yearChanged);
+  QTUI_NOTIFY(art, artChanged);
+}
+
+// Kodi.player
+
+CKodiPlayer::CKodiPlayer(CStateHub& hub, QObject* parent)
+  : CStateObject(hub, parent), m_item(Owned(new CKodiPlayingItem(hub, this)))
+{
+}
+
+qreal CKodiPlayer::progress() const
+{
+  if (m_sample.totalMs <= 0)
+    return 0.0;
+  return std::clamp(static_cast<qreal>(m_position) / m_sample.totalMs, 0.0, 1.0);
+}
+
+void CKodiPlayer::playPause()
+{
+  m_hub.Execute("PlayerControl(Play)");
+}
+
+void CKodiPlayer::stop()
+{
+  m_hub.Execute("PlayerControl(Stop)");
+}
+
+void CKodiPlayer::Apply(const PlayerState& state)
+{
+  m_state = state;
+}
+
+void CKodiPlayer::ApplySample(const PlaybackSample& sample)
+{
+  m_sample = sample;
+}
+
+int64_t CKodiPlayer::TimeAt(int64_t nowMs) const
+{
+  int64_t time = m_sample.timeMs;
+  if (m_sample.rate != 0.0)
+    time += std::llround(static_cast<double>(nowMs - m_sample.sampledAt) * m_sample.rate);
+  if (m_sample.maxMs > m_sample.minMs)
+    time = std::clamp(time, m_sample.minMs, m_sample.maxMs);
+  return std::max<int64_t>(time, 0);
+}
+
+void CKodiPlayer::Advance(int64_t nowMs)
+{
+  const int64_t position = TimeAt(nowMs);
+  const bool totalChanged = m_sample.totalMs != m_oldTotal;
+  if (position == m_position && !totalChanged)
+    return;
+  const int64_t old = std::exchange(m_position, position);
+  m_oldTotal = m_sample.totalMs;
+  if (totalChanged)
+    Q_EMIT durationChanged();
+  if (old != position)
+  {
+    Q_EMIT positionChanged();
+    if (old / 1000 != position / 1000)
+      Q_EMIT secondsChanged();
+  }
+  Q_EMIT progressChanged();
+  Q_EMIT remainingChanged();
+}
+
+void CKodiPlayer::Notify()
+{
+  if (m_old == m_state)
+    return;
+  const PlayerState old = std::exchange(m_old, m_state);
+  QTUI_NOTIFY(active, activeChanged);
+  if (Playing(old) != playing())
+    Q_EMIT playingChanged();
+  QTUI_NOTIFY(paused, pausedChanged);
+  QTUI_NOTIFY(hasVideo, hasVideoChanged);
+  QTUI_NOTIFY(hasAudio, hasAudioChanged);
+  QTUI_NOTIFY(hasGame, hasGameChanged);
+  QTUI_NOTIFY(isRemote, isRemoteChanged);
+  QTUI_NOTIFY(isLive, isLiveChanged);
+  QTUI_NOTIFY(caching, cachingChanged);
+  QTUI_NOTIFY(canSeek, canSeekChanged);
+  QTUI_NOTIFY(canPause, canPauseChanged);
+  QTUI_NOTIFY(speed, speedChanged);
+  QTUI_NOTIFY(tempo, tempoChanged);
+}
+
+namespace
+{
+bool IsTimeSignal(const QMetaMethod& signal)
+{
+  return signal == QMetaMethod::fromSignal(&CKodiPlayer::positionChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::secondsChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::durationChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::progressChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::remainingChanged);
+}
+} // namespace
+
+void CKodiPlayer::connectNotify(const QMetaMethod& signal)
+{
+  if (IsTimeSignal(signal))
+    Subscription(signal, STATE_PLAYBACK_CLOCK, 1);
+}
+
+void CKodiPlayer::disconnectNotify(const QMetaMethod& signal)
+{
+  if (IsTimeSignal(signal))
+    Subscription(signal, STATE_PLAYBACK_CLOCK, -1);
+}
+
+#undef QTUI_NOTIFY
+
+// Watched values
+
+CStateEntry::CStateEntry(CStateHub& hub, const StateKey& key, QObject* parent)
+  : QObject(parent), m_hub(hub)
+{
+  m_value.key = key;
+  m_old.key = key;
+}
+
+QVariant CStateEntry::value() const
+{
+  if (m_value.key.kind == StateKeyKind::SkinBool)
+    return m_value.boolValue;
+  return Q(m_value.stringValue);
+}
+
+bool CStateEntry::Apply(const StateValue& value)
+{
+  const bool changed = value.boolValue != m_value.boolValue ||
+                       value.stringValue != m_value.stringValue || value.exists != m_value.exists;
+  m_value.boolValue = value.boolValue;
+  m_value.stringValue = value.stringValue;
+  m_value.exists = value.exists;
+  return changed;
+}
+
+void CStateEntry::Notify()
+{
+  const bool valueChange =
+      m_old.boolValue != m_value.boolValue || m_old.stringValue != m_value.stringValue;
+  const bool existsChange = m_old.exists != m_value.exists;
+  m_old = m_value;
+  if (valueChange)
+    Q_EMIT valueChanged();
+  if (existsChange)
+    Q_EMIT existsChanged();
+}
+
+void CStateEntry::connectNotify(const QMetaMethod& signal)
+{
+  if (m_value.key.kind == StateKeyKind::WeatherData &&
+      signal.enclosingMetaObject() == &CStateEntry::staticMetaObject)
+    m_hub.Subscribe(STATE_WEATHER, 1);
+}
+
+void CStateEntry::disconnectNotify(const QMetaMethod& signal)
+{
+  if (m_value.key.kind == StateKeyKind::WeatherData &&
+      signal.enclosingMetaObject() == &CStateEntry::staticMetaObject)
+    m_hub.Subscribe(STATE_WEATHER, -1);
+}
+
+bool CWindowEntry::Apply(const StateValue& value)
+{
+  const bool changed = !(value.window == m_state);
+  m_state = value.window;
+  return changed;
+}
+
+void CWindowEntry::Notify()
+{
+  const WindowStatus old = std::exchange(m_old, m_state);
+  if (old.active != m_state.active)
+    Q_EMIT activeChanged();
+  if (old.visible != m_state.visible)
+    Q_EMIT visibleChanged();
+  if (old.topmost != m_state.topmost)
+    Q_EMIT topmostChanged();
+}
+
+bool CAddonEntry::Apply(const StateValue& value)
+{
+  const bool changed = !(value.addon == m_state);
+  m_state = value.addon;
+  return changed;
+}
+
+void CAddonEntry::Notify()
+{
+  const AddonStatus old = std::exchange(m_old, m_state);
+  if (old.installed != m_state.installed)
+    Q_EMIT installedChanged();
+  if (old.enabled != m_state.enabled)
+    Q_EMIT enabledChanged();
+  if (old.name != m_state.name)
+    Q_EMIT nameChanged();
+  if (old.version != m_state.version)
+    Q_EMIT versionChanged();
+  if (old.icon != m_state.icon)
+    Q_EMIT iconChanged();
+}
+
+// Hub
+
+CStateHub::CStateHub(IBackend* backend)
+  : m_backend(backend),
+    m_windows(Owned(new CKodiWindows(*this, this))),
+    m_skin(Owned(new CKodiSkin(*this, this))),
+    m_library(Owned(new CKodiLibrary(*this, this))),
+    m_clock(Owned(new CKodiClock(*this, this))),
+    m_weather(Owned(new CKodiWeather(*this, this))),
+    m_system(Owned(new CKodiSystem(*this, this))),
+    m_addons(Owned(new CKodiAddons(*this, this))),
+    m_volume(Owned(new CKodiVolume(*this, this))),
+    m_player(Owned(new CKodiPlayer(*this, this))),
+    m_objects{m_windows, m_skin,   m_library, m_clock,          m_weather,
+              m_system,  m_volume, m_player,  m_player->Item()},
+    m_statsEnabled(PollStatsEnabled())
+{
+  g_hub = this;
+}
+
+CStateHub::~CStateHub()
+{
+  g_hub = nullptr;
+  // children unsubscribe as they go, while the counts still exist
+  const QObjectList children = this->children();
+  for (QObject* child : children)
+    delete child;
+}
+
+CStateHub* CStateHub::Instance()
+{
+  return g_hub;
+}
+
+void CStateHub::Update(int64_t nowMs)
+{
+  if (m_inUpdate)
+    return;
+  m_inUpdate = true;
+  const auto start = m_statsEnabled ? std::chrono::steady_clock::now()
+                                    : std::chrono::steady_clock::time_point{};
+  m_now = nowMs;
+  ++m_stats.frames;
+  FlushSubscriptions();
+  if (m_backend && m_backend->TakeStateChanges(m_batch))
+  {
+    ++m_stats.batches;
+    ++m_statsBatches;
+    Apply(m_batch);
+  }
+  m_batch.Clear();
+  m_player->Advance(nowMs);
+  m_inUpdate = false;
+
+  if (m_statsEnabled)
+  {
+    m_statsTime += std::chrono::steady_clock::now() - start;
+    if (++m_statsFrames >= 600)
+    {
+      using Ms = std::chrono::duration<double, std::milli>;
+      std::fprintf(stderr,
+                   "QtUi state: frames=%d batches=%d ms/frame=%.4f entries=%zu elements=%zu "
+                   "lists=%zu conditions=%zu subscribed=0x%x\n",
+                   m_statsFrames, m_statsBatches, Ms(m_statsTime).count() / m_statsFrames,
+                   m_entries.size() + m_windowEntries.size() + m_addonEntries.size(),
+                   m_stats.elements, m_lists.size(), m_stats.conditions, m_subscribed);
+      m_statsFrames = 0;
+      m_statsBatches = 0;
+      m_statsTime = {};
+    }
+  }
+}
+
+void CStateHub::Apply(const StateBatch& batch)
+{
+  const uint32_t changed = batch.changed;
+  if (changed & STATE_WINDOWS)
+    m_windows->Apply(batch.windows);
+  if (changed & STATE_SKIN)
+    m_skin->Apply(batch.skin);
+  if (changed & STATE_LIBRARY)
+    m_library->Apply(batch.library);
+  if (changed & (STATE_CLOCK | STATE_CLOCK_SECONDS))
+    m_clock->Apply(batch.clock);
+  if (changed & STATE_WEATHER)
+    m_weather->Apply(batch.weather);
+  if (changed & STATE_SYSTEM)
+    m_system->Apply(batch.system);
+  if (changed & STATE_VOLUME)
+    m_volume->Apply(batch.volume);
+  if (changed & STATE_PLAYER)
+    m_player->Apply(batch.player);
+  if (changed & STATE_PLAYBACK_CLOCK)
+    m_player->ApplySample(batch.playback);
+  if (changed & STATE_PLAYING_ITEM)
+    m_player->Item()->Apply(batch.playingItem);
+
+  m_changedEntries.clear();
+  m_changedWindows.clear();
+  m_changedAddons.clear();
+  for (const StateValue& value : batch.values)
+  {
+    const StateKey key = Normalize(value.key);
+    switch (key.kind)
+    {
+      case StateKeyKind::Window:
+        if (auto it = m_windowEntries.find(key); it != m_windowEntries.end() && it->second->Apply(value))
+          m_changedWindows.push_back(it->second);
+        break;
+      case StateKeyKind::Addon:
+        if (auto it = m_addonEntries.find(key); it != m_addonEntries.end() && it->second->Apply(value))
+          m_changedAddons.push_back(it->second);
+        break;
+      default:
+        if (auto it = m_entries.find(key); it != m_entries.end() && it->second->Apply(value))
+          m_changedEntries.push_back(it->second);
+        break;
+    }
+  }
+
+  // Everything is stored before anything notifies: bindings see the whole frame.
+  for (CStateObject* object : m_objects)
+    object->Notify();
+  for (CStateEntry* entry : m_changedEntries)
+    entry->Notify();
+  for (CWindowEntry* entry : m_changedWindows)
+    entry->Notify();
+  for (CAddonEntry* entry : m_changedAddons)
+    entry->Notify();
+
+  for (const auto& [handle, state] : batch.lists)
+  {
+    auto it = m_lists.find(handle);
+    if (it != m_lists.end() && it->second)
+      it->second->ApplyState(state);
+  }
+
+  if (changed & ~(STATE_PLAYBACK_CLOCK | STATE_CLOCK_SECONDS | STATE_LISTS))
+    ++m_revision;
+}
+
+void CStateHub::Subscribe(uint32_t domain, int delta)
+{
+  const int bit = std::countr_zero(domain);
+  int& count = m_subscribers[bit];
+  count = std::max(0, count + delta);
+  if (count > 0)
+    m_subscribed |= domain;
+  else
+    m_subscribed &= ~domain;
+}
+
+void CStateHub::FlushSubscriptions()
+{
+  if (m_subscribed == m_sentSubscribed)
+    return;
+  m_sentSubscribed = m_subscribed;
+  if (m_backend)
+    m_backend->SubscribeState(m_subscribed);
+}
+
+StateValue CStateHub::Watch(const StateKey& key)
+{
+  if (m_backend)
+    return m_backend->WatchState(key);
+  StateValue value;
+  value.key = key;
+  return value;
+}
+
+CStateEntry* CStateHub::Entry(const StateKey& raw)
+{
+  const StateKey key = Normalize(raw);
+  if (key.key.empty())
+    return nullptr;
+  auto it = m_entries.find(key);
+  if (it != m_entries.end())
+    return it->second;
+  auto* entry = Owned(new CStateEntry(*this, key, this));
+  entry->Apply(Watch(key));
+  entry->Notify();
+  m_entries.emplace(key, entry);
+  return entry;
+}
+
+CWindowEntry* CStateHub::WindowEntry(const QString& window)
+{
+  const StateKey key = Normalize({StateKeyKind::Window, {}, window.toStdString()});
+  if (key.key.empty())
+    return nullptr;
+  auto it = m_windowEntries.find(key);
+  if (it != m_windowEntries.end())
+    return it->second;
+  auto* entry = Owned(new CWindowEntry(key, this));
+  entry->Apply(Watch(key));
+  entry->Notify();
+  m_windowEntries.emplace(key, entry);
+  return entry;
+}
+
+CAddonEntry* CStateHub::AddonEntry(const QString& addonId)
+{
+  const StateKey key{StateKeyKind::Addon, {}, addonId.toStdString()};
+  if (key.key.empty())
+    return nullptr;
+  auto it = m_addonEntries.find(key);
+  if (it != m_addonEntries.end())
+    return it->second;
+  auto* entry = Owned(new CAddonEntry(key, this));
+  entry->Apply(Watch(key));
+  entry->Notify();
+  m_addonEntries.emplace(key, entry);
+  return entry;
+}
+
+void CStateHub::AddList(int handle, CDirectoryModel* model)
+{
+  m_lists[handle] = model;
+}
+
+void CStateHub::RemoveList(int handle)
+{
+  m_lists.erase(handle);
+}
+
+void CStateHub::Execute(const std::string& builtin)
+{
+  if (m_backend)
+    m_backend->ExecuteBuiltin(InputWindowId(), builtin);
+}
+
+SStateStats CStateHub::Stats() const
+{
+  SStateStats stats = m_stats;
+  stats.entries = m_entries.size() + m_windowEntries.size() + m_addonEntries.size();
+  stats.lists = m_lists.size();
+  stats.subscribed = m_subscribed;
+  return stats;
+}
+
+size_t CStateHub::SKeyHash::operator()(const StateKey& key) const
+{
+  const size_t h = std::hash<std::string>{}(key.key);
+  return h ^ (std::hash<std::string>{}(key.window) << 1) ^ (static_cast<size_t>(key.kind) << 3);
+}
+
+// Elements
+
+CStateElement::CStateElement(QObject* parent) : QObject(parent)
+{
+  if (CStateHub* hub = CStateHub::Instance())
+    hub->CountElement(1);
+}
+
+CStateElement::~CStateElement()
+{
+  Disconnect();
+  if (CStateHub* hub = CStateHub::Instance())
+    hub->CountElement(-1);
+}
+
+void CStateElement::componentComplete()
+{
+  m_complete = true;
+  Attach();
+}
+
+void CStateElement::KeyChanged()
+{
+  if (m_complete)
+    Attach();
+}
+
+void CStateElement::Disconnect()
+{
+  for (QMetaObject::Connection& connection : m_connections)
+    QObject::disconnect(connection);
+}
+
+// SkinSetting
+
+void CSkinSettingElement::setName(const QString& name)
+{
+  if (m_name == name)
+    return;
+  m_name = name;
+  Q_EMIT nameChanged();
+  KeyChanged();
+}
+
+void CSkinSettingElement::setString(bool string)
+{
+  if (m_string == string)
+    return;
+  m_string = string;
+  Q_EMIT stringChanged();
+  KeyChanged();
+}
+
+QVariant CSkinSettingElement::value() const
+{
+  if (m_string)
+    return m_entry ? Q(m_entry->StringValue()) : QString();
+  return m_entry && m_entry->BoolValue();
+}
+
+void CSkinSettingElement::setValue(const QVariant& value)
+{
+  CStateHub* hub = CStateHub::Instance();
+  if (!hub || m_name.isEmpty())
+    return;
+  if (m_string)
+    hub->Skin()->setString(m_name, value.toString());
+  else
+    hub->Skin()->setBool(m_name, value.toBool());
+}
+
+bool CSkinSettingElement::isSet() const
+{
+  if (!m_entry)
+    return false;
+  return m_string ? !m_entry->StringValue().empty() : m_entry->BoolValue();
+}
+
+void CSkinSettingElement::Attach()
+{
+  const QVariant old = value();
+  Disconnect();
+  CStateHub* hub = CStateHub::Instance();
+  m_entry = hub ? hub->Entry({m_string ? StateKeyKind::SkinString : StateKeyKind::SkinBool, {},
+                              m_name.toStdString()})
+                : nullptr;
+  if (m_entry)
+    m_connections[0] = connect(m_entry, &CStateEntry::valueChanged, this,
+                               &CSkinSettingElement::valueChanged);
+  if (value() != old)
+    Q_EMIT valueChanged();
+}
+
+// WindowProperty
+
+void CWindowPropertyElement::setWindow(const QString& window)
+{
+  if (m_window == window)
+    return;
+  m_window = window;
+  Q_EMIT windowChanged();
+  KeyChanged();
+}
+
+void CWindowPropertyElement::setName(const QString& name)
+{
+  if (m_name == name)
+    return;
+  m_name = name;
+  Q_EMIT nameChanged();
+  KeyChanged();
+}
+
+QString CWindowPropertyElement::value() const
+{
+  return m_entry ? Q(m_entry->StringValue()) : QString();
+}
+
+bool CWindowPropertyElement::exists() const
+{
+  return m_entry && m_entry->exists();
+}
+
+void CWindowPropertyElement::set(const QString& value)
+{
+  if (CStateHub* hub = CStateHub::Instance(); hub && !m_name.isEmpty())
+    hub->Execute("SetProperty(" + QuoteBuiltinParam(m_name.toStdString()) + "," +
+                 QuoteBuiltinParam(value.toStdString()) + "," +
+                 QuoteBuiltinParam(m_window.toStdString()) + ")");
+}
+
+void CWindowPropertyElement::clear()
+{
+  if (CStateHub* hub = CStateHub::Instance(); hub && !m_name.isEmpty())
+    hub->Execute("ClearProperty(" + QuoteBuiltinParam(m_name.toStdString()) + "," +
+                 QuoteBuiltinParam(m_window.toStdString()) + ")");
+}
+
+void CWindowPropertyElement::Attach()
+{
+  const QString oldValue = value();
+  const bool oldExists = exists();
+  Disconnect();
+  CStateHub* hub = CStateHub::Instance();
+  m_entry = hub ? hub->Entry({StateKeyKind::WindowProperty, m_window.toStdString(),
+                              m_name.toStdString()})
+                : nullptr;
+  if (m_entry)
+  {
+    m_connections[0] = connect(m_entry, &CStateEntry::valueChanged, this,
+                               &CWindowPropertyElement::valueChanged);
+    m_connections[1] = connect(m_entry, &CStateEntry::existsChanged, this,
+                               &CWindowPropertyElement::existsChanged);
+  }
+  if (value() != oldValue)
+    Q_EMIT valueChanged();
+  if (exists() != oldExists)
+    Q_EMIT existsChanged();
+}
+
+// AddonStatus
+
+void CAddonStatusElement::setAddonId(const QString& id)
+{
+  if (m_addonId == id)
+    return;
+  m_addonId = id;
+  Q_EMIT addonIdChanged();
+  KeyChanged();
+}
+
+void CAddonStatusElement::Attach()
+{
+  const AddonStatus old{installed(), enabled(), name().toStdString(), version().toStdString(),
+                        icon().toStdString()};
+  Disconnect();
+  CStateHub* hub = CStateHub::Instance();
+  m_entry = hub ? hub->AddonEntry(m_addonId) : nullptr;
+  if (m_entry)
+  {
+    m_connections[0] = connect(m_entry, &CAddonEntry::installedChanged, this,
+                               &CAddonStatusElement::installedChanged);
+    m_connections[1] = connect(m_entry, &CAddonEntry::enabledChanged, this,
+                               &CAddonStatusElement::enabledChanged);
+    m_connections[2] =
+        connect(m_entry, &CAddonEntry::nameChanged, this, &CAddonStatusElement::nameChanged);
+    m_connections[3] = connect(m_entry, &CAddonEntry::versionChanged, this,
+                               &CAddonStatusElement::versionChanged);
+    m_connections[4] =
+        connect(m_entry, &CAddonEntry::iconChanged, this, &CAddonStatusElement::iconChanged);
+  }
+  if (old.installed != installed())
+    Q_EMIT installedChanged();
+  if (old.enabled != enabled())
+    Q_EMIT enabledChanged();
+  if (Q(old.name) != name())
+    Q_EMIT nameChanged();
+  if (Q(old.version) != version())
+    Q_EMIT versionChanged();
+  if (Q(old.icon) != icon())
+    Q_EMIT iconChanged();
+}
+
+// WindowStatus
+
+void CWindowStatusElement::setWindow(const QString& window)
+{
+  if (m_window == window)
+    return;
+  m_window = window;
+  Q_EMIT windowChanged();
+  KeyChanged();
+}
+
+void CWindowStatusElement::Attach()
+{
+  const WindowStatus old{active(), visible(), topmost()};
+  Disconnect();
+  CStateHub* hub = CStateHub::Instance();
+  m_entry = hub ? hub->WindowEntry(m_window) : nullptr;
+  if (m_entry)
+  {
+    m_connections[0] = connect(m_entry, &CWindowEntry::activeChanged, this,
+                               &CWindowStatusElement::activeChanged);
+    m_connections[1] = connect(m_entry, &CWindowEntry::visibleChanged, this,
+                               &CWindowStatusElement::visibleChanged);
+    m_connections[2] = connect(m_entry, &CWindowEntry::topmostChanged, this,
+                               &CWindowStatusElement::topmostChanged);
+  }
+  if (old.active != active())
+    Q_EMIT activeChanged();
+  if (old.visible != visible())
+    Q_EMIT visibleChanged();
+  if (old.topmost != topmost())
+    Q_EMIT topmostChanged();
+}
+
+void KODI::QTUI::RegisterStateTypes(const char* uri)
+{
+  qmlRegisterType<CSkinSettingElement>(uri, 1, 0, "SkinSetting");
+  qmlRegisterType<CWindowPropertyElement>(uri, 1, 0, "WindowProperty");
+  qmlRegisterType<CAddonStatusElement>(uri, 1, 0, "AddonStatus");
+  qmlRegisterType<CWindowStatusElement>(uri, 1, 0, "WindowStatus");
+}
+
+std::string KODI::QTUI::QuoteBuiltinParam(const std::string& param)
+{
+  std::string quoted = "\"";
+  for (const char c : param)
+  {
+    if (c == '"' || c == '\\')
+      quoted += '\\';
+    quoted += c;
+  }
+  quoted += '"';
+  return quoted;
+}

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "QtUiBackend.h"
+#include "StateStore.h"
 
 #include <cstdint>
 #include <functional>
@@ -45,9 +46,11 @@ public:
   int opened{0};
   int closed{0};
 
+  KODI::QTUI::CStateStore state;
+
   int OpenList(int windowId, const KODI::QTUI::ListSpec& spec);
   void CloseList(int handle);
-  KODI::QTUI::ListState GetListState(int handle);
+  bool TakeStateChanges(KODI::QTUI::StateBatch& batch);
   std::vector<KODI::QTUI::ListItem> GetListItems(int handle);
   std::string GetListItemLabel(int handle, int row, const std::string& label);
   bool DoListItemAction(int handle, int row, KODI::QTUI::ItemAction action);
@@ -56,6 +59,7 @@ public:
 
 private:
   std::map<int, std::string> m_handles;
+  std::map<int, KODI::QTUI::ListState> m_sent;
   int m_next{1};
 };
 
@@ -77,10 +81,16 @@ struct SProbe
   std::function<std::pair<int, int>(const std::string& url)> imageRequest;
   std::function<bool()> loadedOnMainThread;
   std::function<void(const std::string& condition, bool value)> setBool;
+  std::function<int64_t()> now; //!< the host's clock
+  std::function<int64_t()> backendCalls; //!< conditions and labels asked for so far
+  //! times a condition or "$INFO[name]" label was asked for
+  std::function<int64_t(const std::string& name)> polls;
   int width;
   int height;
 };
 
 void Run(SProbe& probe);
+//! The state model: Kodi.player and friends, element types, conditions it evaluates.
+void RunState(SProbe& probe);
 
 } // namespace NATIVE_PROBE

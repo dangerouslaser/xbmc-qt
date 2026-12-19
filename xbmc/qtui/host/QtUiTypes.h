@@ -9,8 +9,10 @@
 #pragma once
 
 #include "QtUiBackend.h"
+#include "QtUiCondition.h"
 #include "QtUiContext.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -50,17 +52,67 @@ protected:
   //! The inputs changed: register with the backend and update the outputs.
   virtual void Refresh(IBackend* backend) = 0;
   void InputsChanged();
-  void SetPolled(bool polled);
+  //! \param intervalMs as CPollRegistry::Add()
+  void SetPolled(bool polled, int intervalMs = 0);
   //! Outputs changed.
   void NoteChange();
   //! Whether the visibility of the item the object is declared in may follow the object.
   virtual bool DrivesVisibility() const { return false; }
 
   int m_windowId{0};
+  bool m_native{false}; //!< of a native window
   bool m_complete{false};
+
+private:
+  int m_pollInterval{-1};
 };
 
-class CInfoBool : public CBackendObject
+/*!
+ * \brief InfoBool and InfoLabel: a Kodi condition or label. In a native window, one made only
+ * of values the state model follows is evaluated from it when they change; any other is polled
+ * every interval ms.
+ */
+class CInfoObject : public CBackendObject
+{
+  Q_OBJECT
+  //! ms between polls; -1 (default): 1000 in native windows, else every frame
+  Q_PROPERTY(int interval READ interval WRITE setInterval NOTIFY intervalChanged)
+
+public:
+  using CBackendObject::CBackendObject;
+  ~CInfoObject() override;
+
+  int interval() const { return m_interval; }
+  void setInterval(int ms);
+
+Q_SIGNALS:
+  void intervalChanged();
+
+protected:
+  int PollInterval() const;
+  /*!
+   * \brief Follow the state model for \p text if it covers it.
+   * \return true if it does; StateChanged() then follows its changes
+   */
+  bool Compile(const QString& text, bool label);
+  void Uncompile();
+  //! A value the compiled condition depends on changed.
+  virtual void StateChanged() = 0;
+  //! QTUI_STATE_VERIFY=1: compiled conditions are also polled, and compared with Kodi.
+  static bool Verify();
+
+  std::unique_ptr<CStateCondition> m_condition;
+  int m_mismatches{0};
+
+private Q_SLOTS:
+  void OnStateChanged() { StateChanged(); }
+
+private:
+  int m_interval{-1};
+  bool m_compileFailed{false};
+};
+
+class CInfoBool : public CInfoObject
 {
   Q_OBJECT
   Q_PROPERTY(QString expression READ expression WRITE setExpression NOTIFY expressionChanged)
@@ -69,7 +121,7 @@ class CInfoBool : public CBackendObject
   Q_PROPERTY(bool value READ value NOTIFY valueChanged)
 
 public:
-  using CBackendObject::CBackendObject;
+  using CInfoObject::CInfoObject;
 
   QString expression() const { return m_expression; }
   void setExpression(const QString& expression);
@@ -90,6 +142,7 @@ Q_SIGNALS:
 protected:
   void Refresh(IBackend* backend) override;
   bool DrivesVisibility() const override { return true; }
+  void StateChanged() override;
 
 private:
   void SetValue(bool value);
@@ -100,7 +153,7 @@ private:
   bool m_value{false};
 };
 
-class CInfoLabel : public CBackendObject
+class CInfoLabel : public CInfoObject
 {
   Q_OBJECT
   Q_PROPERTY(QString text READ text WRITE setText NOTIFY textChanged)
@@ -112,7 +165,7 @@ class CInfoLabel : public CBackendObject
   Q_PROPERTY(QString value READ value NOTIFY valueChanged)
 
 public:
-  using CBackendObject::CBackendObject;
+  using CInfoObject::CInfoObject;
 
   QString text() const { return m_text; }
   void setText(const QString& text);
@@ -144,6 +197,7 @@ Q_SIGNALS:
 
 protected:
   void Refresh(IBackend* backend) override;
+  void StateChanged() override;
 
 private:
   void SetValue(const QString& value);

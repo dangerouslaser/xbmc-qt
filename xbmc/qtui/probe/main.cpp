@@ -384,7 +384,9 @@ public:
     return native.OpenList(windowId, spec);
   }
   void CloseList(int handle) override { native.CloseList(handle); }
-  ListState GetListState(int handle) override { return native.GetListState(handle); }
+  void SubscribeState(uint32_t domains) override { native.state.Subscribe(domains); }
+  StateValue WatchState(const StateKey& key) override { return native.state.Watch(key); }
+  bool TakeStateChanges(StateBatch& batch) override { return native.TakeStateChanges(batch); }
   std::vector<ListItem> GetListItems(int handle) override { return native.GetListItems(handle); }
   std::string GetListItemLabel(int handle, int row, const std::string& label) override
   {
@@ -1148,9 +1150,13 @@ int main(int argc, char** argv)
       .setBool = [&backend](const std::string& condition, bool value) {
         backend.bools[condition] = value;
       },
+      .now = [&now] { return static_cast<int64_t>(now); },
+      .backendCalls = [&backend] { return backend.getCalls; },
+      .polls = [&backend](const std::string& name) { return backend.Polls(name); },
       .width = WIDTH,
       .height = HEIGHT};
   NATIVE_PROBE::Run(probe);
+  NATIVE_PROBE::RunState(probe);
 
   while (glGetError() != GL_NO_ERROR)
     ;

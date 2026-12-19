@@ -8,6 +8,7 @@
 
 #include "QtUiContext.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -73,6 +74,7 @@ struct SPollStats
   bool byType{qEnvironmentVariableIntValue("QTUI_POLL_STATS") == 1};
   int frames{0};
   int64_t objects{0};
+  int64_t polled{0};
   int64_t skipped{0};
   int64_t passes{0};
   int64_t changes{0};
@@ -93,9 +95,10 @@ struct SPollStats
   {
     using Ms = std::chrono::duration<double, std::milli>;
     std::fprintf(stderr,
-                 "QtUi poll: frames=%d objects/frame=%.0f skipped/frame=%.0f passes=%lld "
-                 "changes=%lld ms/frame=%.4f events ms/frame=%.4f\n",
-                 frames, double(objects) / frames, double(skipped) / frames,
+                 "QtUi poll: frames=%d objects/frame=%.0f polled/frame=%.2f skipped/frame=%.0f "
+                 "passes=%lld changes=%lld ms/frame=%.4f events ms/frame=%.4f\n",
+                 frames, double(objects) / frames, double(polled) / frames,
+                 double(skipped) / frames,
                  static_cast<long long>(passes), static_cast<long long>(changes),
                  Ms(total).count() / frames, Ms(events).count() / frames);
     for (const auto& [info, type] : types)
@@ -123,19 +126,30 @@ bool KODI::QTUI::PollStatsEnabled()
   return Stats().enabled;
 }
 
-void CPollRegistry::Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility)
+void CPollRegistry::Add(IPollable* object,
+                        const QQuickItem* anchor,
+                        bool drivesVisibility,
+                        int intervalMs)
 {
   if (object->m_pollIndex >= 0)
     return;
   object->m_pollIndex = static_cast<int>(m_objects.size());
-  m_objects.push_back({object, anchor, drivesVisibility});
+  const int64_t due = m_now + intervalMs;
+  m_objects.push_back({object, anchor, drivesVisibility, intervalMs, due});
+  if (intervalMs <= 0)
+    ++m_everyFrame;
+  else
+    m_nextDue = std::min(m_nextDue, due);
 }
 
 void CPollRegistry::Remove(IPollable* object)
 {
   if (object->m_pollIndex < 0)
     return;
-  m_objects[object->m_pollIndex].object = nullptr;
+  SEntry& entry = m_objects[object->m_pollIndex];
+  if (entry.interval <= 0)
+    --m_everyFrame;
+  entry.object = nullptr;
   object->m_pollIndex = -1;
   ++m_holes;
 }
@@ -164,6 +178,7 @@ void CPollRegistry::PollShown(IBackend& backend)
     const SEntry entry = m_objects[i];
     if (!entry.object)
       continue;
+    ++Stats().polled;
     if (visibility.CanAffectScene(entry.anchor, entry.drivesVisibility))
     {
       const uint64_t changes = m_changes;
@@ -177,25 +192,56 @@ void CPollRegistry::PollShown(IBackend& backend)
   m_skipped.erase(kept, m_skipped.end());
 }
 
-void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs)
+void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs, uint64_t stateRevision)
 {
   m_now = nowMs;
   SPollStats& stats = Stats();
   const auto start = stats.enabled ? std::chrono::steady_clock::now()
                                    : std::chrono::steady_clock::time_point{};
   const uint64_t before = m_changes;
+  const bool revised = stateRevision != m_revision;
+  m_revision = stateRevision;
 
   m_skipped.clear();
+  // nothing to ask this frame
+  if (m_everyFrame == 0 && !revised && nowMs < m_nextDue)
+  {
+    if (stats.enabled)
+    {
+      stats.total += std::chrono::steady_clock::now() - start;
+      stats.objects += static_cast<int64_t>(Size());
+      if (++stats.frames >= SPollStats::STATS_FRAMES)
+        stats.Report();
+    }
+    Compact();
+    return;
+  }
+
+  int64_t nextDue = INT64_MAX;
   CVisibility visibility;
   // polls may add objects, which then are polled too
   for (size_t i = 0; i < m_objects.size(); ++i)
   {
-    const SEntry entry = m_objects[i];
-    if (!entry.object)
+    if (!m_objects[i].object)
       continue;
+    if (m_objects[i].interval > 0)
+    {
+      if (revised || nowMs >= m_objects[i].due)
+      {
+        m_objects[i].due = nowMs + m_objects[i].interval;
+        const SEntry entry = m_objects[i];
+        ++stats.polled;
+        PollEntry(entry, backend);
+      }
+      if (m_objects[i].object)
+        nextDue = std::min(nextDue, m_objects[i].due);
+      continue;
+    }
+    const SEntry entry = m_objects[i];
     if (visibility.CanAffectScene(entry.anchor, entry.drivesVisibility))
     {
       const uint64_t changes = m_changes;
+      ++stats.polled;
       PollEntry(entry, backend);
       if (m_changes != changes)
         visibility.Forget();
@@ -203,6 +249,7 @@ void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs)
     else
       m_skipped.push_back(i);
   }
+  m_nextDue = nextDue;
 
   int passes = 0;
   for (uint64_t seen = before; m_changes != seen && passes < MAX_SHOW_PASSES; ++passes)
@@ -250,6 +297,12 @@ int KODI::QTUI::WindowIdOf(const QObject* object)
 {
   const QQmlContext* context = qmlContext(object);
   return context ? context->contextProperty(QStringLiteral("kodiWindowId")).toInt() : 0;
+}
+
+bool KODI::QTUI::IsNativeObject(const QObject* object)
+{
+  const QQmlContext* context = qmlContext(object);
+  return context && context->contextProperty(QStringLiteral("kodiNative")).toBool();
 }
 
 QString KODI::QTUI::LoadSkinFont(SHostContext& context, const QString& fileName)

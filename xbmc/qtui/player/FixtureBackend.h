@@ -9,6 +9,7 @@
 #pragma once
 
 #include "QtUiBackend.h"
+#include "StateStore.h"
 
 #include <cstdio>
 #include <map>
@@ -47,12 +48,17 @@ public:
 
   int OpenList(int windowId, const ListSpec& spec) override;
   void CloseList(int handle) override;
-  ListState GetListState(int handle) override;
   std::vector<ListItem> GetListItems(int handle) override;
   std::string GetListItemLabel(int handle, int row, const std::string& label) override;
   bool DoListItemAction(int handle, int row, ItemAction action) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string Localize(int id) override;
+
+  void SubscribeState(uint32_t domains) override { m_state.Subscribe(domains); }
+  StateValue WatchState(const StateKey& key) override { return m_state.Watch(key); }
+  bool TakeStateChanges(StateBatch& batch) override;
+  //! Change the state model, as a fixture's "state" does. \return false for an unknown name
+  bool SetState(const std::string& name, const std::string& value);
 
   //! Simulated time in ms, for lists that take time to load.
   void SetClock(double ms) { m_clock = ms; }
@@ -93,7 +99,9 @@ private:
     double emptyFrom{0};
     double emptyUntil{0};
     bool open{false};
+    ListState sent;
   };
+  ListState StateOf(const OpenedList& opened) const;
   bool IsEmptied(const OpenedList& opened) const;
   struct VariableValue
   {
@@ -127,6 +135,7 @@ private:
   std::vector<OpenedList> m_opened;
   double m_clock{0};
   FILE* m_log{nullptr};
+  CStateStore m_state;
 
   std::vector<std::shared_ptr<Node>> m_boolHandles;
   std::map<std::string, int> m_boolIndex;

@@ -8,6 +8,8 @@
 
 #include "QtUiModel.h"
 
+#include "QtUiState.h"
+
 #include <algorithm>
 #include <string>
 #include <unordered_map>
@@ -204,21 +206,18 @@ void CDirectoryModel::Open()
     UpdateStatus();
     return;
   }
-  HostContext()->registry.Add(this, nullptr, false);
-  // A backend that has the items at hand shows them in the first frame.
-  Poll(*backend);
+  if (CStateHub* hub = CStateHub::Instance())
+    hub->AddList(m_handle, this);
 }
 
 void CDirectoryModel::Close()
 {
   if (m_handle < 0)
     return;
-  if (SHostContext* context = HostContext())
-  {
-    context->registry.Remove(this);
-    if (context->backend)
-      context->backend->CloseList(m_handle);
-  }
+  if (CStateHub* hub = CStateHub::Instance())
+    hub->RemoveList(m_handle);
+  if (IBackend* backend = Backend())
+    backend->CloseList(m_handle);
   m_handle = -1;
   if (m_state.updating)
   {
@@ -227,15 +226,17 @@ void CDirectoryModel::Close()
   }
 }
 
-void CDirectoryModel::Poll(IBackend& backend)
+void CDirectoryModel::ApplyState(const ListState& state)
 {
-  const ListState state = backend.GetListState(m_handle);
+  IBackend* backend = Backend();
+  if (!backend || m_handle < 0)
+    return;
   const bool fetch = state.generation != 0 && state.generation != m_state.generation;
   const bool updatingChange = state.updating != m_state.updating;
   m_state = state;
   if (fetch)
   {
-    std::vector<ListItem> items = backend.GetListItems(m_handle);
+    std::vector<ListItem> items = backend->GetListItems(m_handle);
     m_loaded = true;
     Apply(std::move(items));
   }

@@ -11,6 +11,7 @@
 #include "QtUiContext.h"
 #include "QtUiNative.h"
 #include "QtUiPlatform.h"
+#include "QtUiState.h"
 #include "QtUiTexture.h"
 #include "QtUiTypes.h"
 
@@ -227,6 +228,7 @@ struct CQtUiHost::Impl
   std::unique_ptr<QQuickItem> root;
 
   SHostContext shared;
+  std::unique_ptr<CStateHub> state;
   std::unique_ptr<CTextureCache> textures;
   QStringList defaultImportPaths;
   QHash<QString, QQmlComponent*> components;
@@ -276,6 +278,8 @@ CQtUiHost::~CQtUiHost()
   qDeleteAll(m_impl->components);
   m_impl->components.clear();
   m_impl->engine.reset();
+  m_impl->shared.state = nullptr;
+  m_impl->state.reset();
   SetHostContext(nullptr);
   m_impl->window.reset();
   m_impl->renderControl.reset();
@@ -355,6 +359,8 @@ bool CQtUiHost::Initialize(
   d.shared.backend = backend;
   d.textures = std::make_unique<CTextureCache>(backend, TEXTURE_BUDGET);
   d.shared.textures = d.textures.get();
+  d.state = std::make_unique<CStateHub>(backend);
+  d.shared.state = d.state.get();
   SetHostContext(&d.shared);
   RegisterQmlTypes();
 
@@ -604,9 +610,14 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
     return false;
   const auto compiled = std::chrono::steady_clock::now();
 
+  // the window's objects start from the current state
+  d.state->Update();
+
   SWindow w;
+  w.native = d.Kind(QString::fromStdString(name)) == WindowKind::Native;
   w.context = std::make_unique<QQmlContext>(d.engine->rootContext());
   w.context->setContextProperty(QStringLiteral("kodiWindowId"), windowId);
+  w.context->setContextProperty(QStringLiteral("kodiNative"), w.native);
   QObject* object = component->beginCreate(w.context.get());
   auto* item = qobject_cast<QQuickItem*>(object);
   // In the scene before completion, so that images loading then see its device pixel ratio.
@@ -625,7 +636,6 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
     return false;
   }
   w.root.reset(item);
-  w.native = d.Kind(QString::fromStdString(name)) == WindowKind::Native;
   d.PlaceWindow(w);
   item->setProperty("open", true);
   const bool native = w.native;
@@ -676,6 +686,8 @@ bool CQtUiHost::Frame(int64_t nowMs)
   d.driver->SetTime(nowMs);
   if (d.driver->isRunning())
     d.driver->advance();
+  if (d.state)
+    d.state->Update(nowMs);
   QCoreApplication::sendPostedEvents();
   QCoreApplication::processEvents();
   // Outside an event loop, objects whose deletion is deferred (delegates a
@@ -684,7 +696,7 @@ bool CQtUiHost::Frame(int64_t nowMs)
   if (stats)
     RecordEventTime(std::chrono::steady_clock::now() - start);
   if (d.shared.backend)
-    d.shared.registry.PollAll(*d.shared.backend, nowMs);
+    d.shared.registry.PollAll(*d.shared.backend, nowMs, d.state ? d.state->Revision() : 0);
   d.incubation.Incubate();
 
   if (!d.sceneChanged && !d.renderRequested)

@@ -255,6 +255,65 @@ bool CFixtureBackend::Load(const std::string& skinDir,
   for (auto it = labels.begin(); it != labels.end(); ++it)
     m_labels[Key(it.key().toStdString())] = it.value().toVariant().toString().toStdString();
 
+  // The state model follows the fixture's conditions and labels, unless its state says otherwise.
+  StateBatch& state = m_state.state;
+  state.library.known = true;
+  state.library.hasMovies = Evaluate("Library.HasContent(movies)");
+  state.library.hasMovieSets = Evaluate("Library.HasContent(moviesets)");
+  state.library.hasTvShows = Evaluate("Library.HasContent(tvshows)");
+  state.library.hasMusicVideos = Evaluate("Library.HasContent(musicvideos)");
+  state.library.hasMusic = Evaluate("Library.HasContent(music)");
+  state.clock.time = Resolve("$INFO[System.Time]");
+  state.clock.date = Resolve("$INFO[System.Date]");
+  state.system.hasPvrClient = Evaluate("System.HasPVRAddon");
+  state.system.discPresent = Evaluate("System.HasMediaDVD");
+  state.system.discLabel = Resolve("$INFO[System.DVDLabel]");
+  state.weather.provider = Resolve("$INFO[Weather.Plugin]");
+  state.player.active = Evaluate("Player.HasMedia");
+  state.player.hasVideo = Evaluate("Player.HasVideo");
+  state.player.hasAudio = Evaluate("Player.HasAudio");
+  state.player.paused = Evaluate("Player.Paused");
+  state.player.speed = Evaluate("Player.Playing") ? 1.0f : 0.0f;
+  m_state.defaults = [this](const StateKey& key)
+  {
+    StateValue value;
+    switch (key.kind)
+    {
+      case StateKeyKind::SkinBool:
+        value.boolValue = Evaluate("Skin.HasSetting(" + key.key + ")");
+        break;
+      case StateKeyKind::SkinString:
+        value.stringValue = Resolve("$INFO[Skin.String(" + key.key + ")]");
+        break;
+      case StateKeyKind::WindowProperty:
+        value.stringValue = Resolve("$INFO[Window(" + key.window + ").Property(" + key.key + ")]");
+        value.exists = !value.stringValue.empty();
+        break;
+      case StateKeyKind::Addon:
+        value.addon.installed = Evaluate("System.HasAddon(" + key.key + ")");
+        value.addon.enabled = Evaluate("System.AddonIsEnabled(" + key.key + ")");
+        break;
+      case StateKeyKind::Window:
+        value.window.active = Evaluate("Window.IsActive(" + key.key + ")");
+        value.window.visible = Evaluate("Window.IsVisible(" + key.key + ")");
+        value.window.topmost = Evaluate("Window.IsDialogTopmost(" + key.key + ")");
+        break;
+      case StateKeyKind::WeatherData:
+        value.stringValue = Resolve("$INFO[Weather.Data(" + key.key + ")]");
+        break;
+    }
+    return value;
+  };
+  const QJsonObject stateValues = fixture.value("state").toObject();
+  for (auto it = stateValues.begin(); it != stateValues.end(); ++it)
+  {
+    if (!SetState(it.key().toStdString(), it.value().toVariant().toString().toStdString()))
+    {
+      error = fixturePath + ": unknown state " + it.key().toStdString();
+      return false;
+    }
+  }
+
   const QJsonObject controls = fixture.value("controls").toObject();
   for (auto it = controls.begin(); it != controls.end(); ++it)
   {
@@ -682,11 +741,32 @@ void CFixtureBackend::CloseList(int handle)
     m_opened[handle].open = false;
 }
 
-ListState CFixtureBackend::GetListState(int handle)
+bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
 {
-  if (handle < 0 || handle >= static_cast<int>(m_opened.size()) || !m_opened[handle].open)
-    return {};
-  const OpenedList& opened = m_opened[handle];
+  bool changed = m_state.Take(batch);
+  for (size_t handle = 0; handle < m_opened.size(); ++handle)
+  {
+    OpenedList& list = m_opened[handle];
+    if (!list.open)
+      continue;
+    const ListState state = StateOf(list);
+    if (state == list.sent)
+      continue;
+    list.sent = state;
+    batch.lists.emplace_back(static_cast<int>(handle), state);
+    batch.changed |= STATE_LISTS;
+    changed = true;
+  }
+  return changed;
+}
+
+bool CFixtureBackend::SetState(const std::string& name, const std::string& value)
+{
+  return m_state.Set(name, value, static_cast<int64_t>(m_clock));
+}
+
+ListState CFixtureBackend::StateOf(const OpenedList& opened) const
+{
   if (m_clock < opened.readyAt)
     return {0, true};
   if (opened.emptyUntil <= opened.emptyFrom || m_clock < opened.emptyFrom)

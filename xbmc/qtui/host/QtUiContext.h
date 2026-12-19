@@ -49,7 +49,15 @@ public:
    * either the anchor is visible too or \p drivesVisibility: the anchor's own visibility may
    * depend on such an object. A destroyed anchor takes the object with it.
    */
-  void Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility);
+  void Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility)
+  {
+    Add(object, anchor, drivesVisibility, 0);
+  }
+  /*!
+   * \brief Poll \p object every \p intervalMs, wherever it is, and in the frame the state model
+   * changed; 0 for every frame, as Add() above.
+   */
+  void Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility, int intervalMs);
   void Remove(IPollable* object);
   //! An object's outputs changed, by a poll or otherwise.
   void NoteChange() { ++m_changes; }
@@ -60,7 +68,7 @@ public:
    * changes posted (Qt.callLater()) are delivered, so that the scene is complete when it is
    * synchronized. Objects added or removed by change notifications are handled.
    */
-  void PollAll(IBackend& backend, int64_t nowMs);
+  void PollAll(IBackend& backend, int64_t nowMs, uint64_t stateRevision = 0);
   size_t Size() const { return m_objects.size() - m_holes; }
   //! The time of the frame being polled, in ms.
   int64_t Now() const { return m_now; }
@@ -71,6 +79,8 @@ private:
     IPollable* object;
     const QQuickItem* anchor;
     bool drivesVisibility;
+    int interval;
+    int64_t due;
   };
 
   void PollEntry(const SEntry& entry, IBackend& backend);
@@ -82,12 +92,18 @@ private:
   size_t m_holes{0};
   uint64_t m_changes{0};
   int64_t m_now{0};
+  size_t m_everyFrame{0}; //!< objects polled every frame
+  int64_t m_nextDue{0}; //!< the earliest time an object polled at an interval is due
+  uint64_t m_revision{0};
 };
+
+class CStateHub;
 
 //! What the QML types share with the host. One host exists per process.
 struct SHostContext
 {
   IBackend* backend{nullptr};
+  CStateHub* state{nullptr};
   CPollRegistry registry;
   CTextureCache* textures{nullptr};
   QString skinDir;
@@ -105,6 +121,8 @@ void SetHostContext(SHostContext* context);
 
 //! The window an object of a window's scene belongs to: its context's kodiWindowId.
 int WindowIdOf(const QObject* object);
+//! Whether an object belongs to a native window: its context's kodiNative.
+bool IsNativeObject(const QObject* object);
 
 //! Load a font of the skin's fonts directory, once. \return its family, or empty
 QString LoadSkinFont(SHostContext& context, const QString& fileName);

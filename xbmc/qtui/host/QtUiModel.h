@@ -24,12 +24,12 @@ namespace KODI::QTUI
  * \brief QML type DirectoryModel: a directory of the application as a list model.
  *
  * The list is open in the backend while the model is active and has a path;
- * the host asks it for its state once per frame and fetches the items when
- * they change. Rows that stay keep their identity (by path): changes arrive
+ * its state comes with the state model's batches, and the items are fetched
+ * when it changes. Rows that stay keep their identity (by path): changes arrive
  * as inserts, removals, moves and data changes, so a view keeps its current
  * item.
  */
-class CDirectoryModel : public QAbstractListModel, public QQmlParserStatus, public IPollable
+class CDirectoryModel : public QAbstractListModel, public QQmlParserStatus
 {
   Q_OBJECT
   Q_INTERFACES(QQmlParserStatus)
@@ -113,7 +113,8 @@ public:
   //! \return the first row with that path, or -1
   Q_INVOKABLE int indexOf(const QString& path) const;
 
-  void Poll(IBackend& backend) override;
+  //! The list's state, as the backend's batch carries it.
+  void ApplyState(const ListState& state);
 
 Q_SIGNALS:
   void pathChanged();

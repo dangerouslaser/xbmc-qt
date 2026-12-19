@@ -52,6 +52,8 @@ add_library(qtuihost STATIC
             QtUiTexture.cpp QtUiTexture.h
             QtUiNative.cpp QtUiNative.h
             QtUiModel.cpp QtUiModel.h
+            QtUiState.cpp QtUiState.h
+            QtUiCondition.cpp QtUiCondition.h
             ${QTUI_SHADER_HEADER})
 set_target_properties(qtuihost PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20)
 target_compile_definitions(qtuihost PRIVATE QT_NO_KEYWORDS)

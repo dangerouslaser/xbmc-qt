@@ -63,6 +63,16 @@ private:
 class CKodiNative : public CKodiSingleton
 {
   Q_OBJECT
+  // The state model's objects; see QtUiState.h.
+  Q_PROPERTY(QObject* windows READ windows CONSTANT)
+  Q_PROPERTY(QObject* skin READ skin CONSTANT)
+  Q_PROPERTY(QObject* library READ library CONSTANT)
+  Q_PROPERTY(QObject* clock READ clock CONSTANT)
+  Q_PROPERTY(QObject* weather READ weather CONSTANT)
+  Q_PROPERTY(QObject* system READ system CONSTANT)
+  Q_PROPERTY(QObject* addons READ addons CONSTANT)
+  Q_PROPERTY(QObject* volume READ volume CONSTANT)
+  Q_PROPERTY(QObject* player READ player CONSTANT)
 
 public:
   explicit CKodiNative(QObject* parent = nullptr);
@@ -78,6 +88,16 @@ public:
   Q_INVOKABLE bool evaluate(const QString& condition);
   //! The source for Image of an image as LoadImage() takes it; empty for an empty url.
   Q_INVOKABLE QString image(const QString& url);
+
+  QObject* windows() const;
+  QObject* skin() const;
+  QObject* library() const;
+  QObject* clock() const;
+  QObject* weather() const;
+  QObject* system() const;
+  QObject* addons() const;
+  QObject* volume() const;
+  QObject* player() const;
 
   //! \return whether a handler accepted the action
   bool TriggerAction(int id, const QString& name);

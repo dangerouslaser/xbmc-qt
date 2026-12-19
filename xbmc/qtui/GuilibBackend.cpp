@@ -8,6 +8,8 @@
 
 #include "GuilibBackend.h"
 
+#include "StateHooks.h"
+#include "StateTracker.h"
 #include "FileItem.h"
 #include "GUIInfoManager.h"
 #include "GUIUserMessages.h"
@@ -56,6 +58,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <optional>
 
@@ -263,7 +266,45 @@ uint64_t KeyOf(int windowId, int controlId)
 
 } // namespace
 
-CGuilibBackend::CGuilibBackend(CGUIWindowManager& windowManager) : m_windowManager(windowManager)
+namespace KODI::QTUI
+{
+
+//! A directory provider that marks the state model's lists changed when its jobs or events
+//! may have changed it.
+class CListProvider : public CDirectoryProvider
+{
+public:
+  using CDirectoryProvider::CDirectoryProvider;
+  ~CListProvider() override { Reset(); }
+
+  void OnJobComplete(unsigned int jobID, bool success, CJob* job) override
+  {
+    CDirectoryProvider::OnJobComplete(jobID, success, job);
+    Changed();
+  }
+  bool OnEventPublished(Topic topic) override
+  {
+    const bool result = CDirectoryProvider::OnEventPublished(topic);
+    Changed();
+    return result;
+  }
+
+  bool TakeChanged() { return m_changed.exchange(false); }
+
+private:
+  void Changed()
+  {
+    m_changed = true;
+    NotifyStateChanged(STATE_LISTS);
+  }
+
+  std::atomic<bool> m_changed{true};
+};
+
+} // namespace KODI::QTUI
+
+CGuilibBackend::CGuilibBackend(CGUIWindowManager& windowManager)
+  : m_windowManager(windowManager), m_state(std::make_unique<CStateTracker>(windowManager))
 {
 }
 
@@ -289,10 +330,14 @@ void CGuilibBackend::LoadSkin()
   m_bundles[1] = {CSpecialProtocol::TranslatePathConvertCase(
                       URIUtils::AddFileToFolder(media, "media", "Textures.xbt")),
                   nullptr, false};
+  lock.unlock();
+
+  m_state->Start();
 }
 
 void CGuilibBackend::UnloadSkin()
 {
+  m_state->Stop();
   m_windowManager.RemoveMsgTarget(this);
   m_posted.clear();
   m_lists.clear();
@@ -317,6 +362,13 @@ void CGuilibBackend::BeginFrame()
   m_containerWindowId = -1;
   m_containerId = -1;
   m_container = nullptr;
+}
+
+void CGuilibBackend::TrackFrame(unsigned int frameTime,
+                                const CGUIWindow* activeWindow,
+                                const std::vector<CGUIWindow*>& rendered)
+{
+  m_state->BeginFrame(frameTime, activeWindow, rendered);
 }
 
 CGUIWindow* CGuilibBackend::FindWindow(int windowId)
@@ -795,7 +847,8 @@ int CGuilibBackend::OpenList(int windowId, const ListSpec& spec)
   // in, as a container's window does; the provider needs no control.
   const int handle = m_nextList++;
   m_lists.emplace(handle,
-                  List{windowId, std::make_shared<CDirectoryProvider>(&content, windowId), {}, {}});
+                  List{windowId, std::make_shared<CListProvider>(&content, windowId), {}, {}, 0, {}});
+  NotifyStateChanged(STATE_LISTS);
   return handle;
 }
 
@@ -805,25 +858,31 @@ void CGuilibBackend::CloseList(int handle)
   m_lists.erase(handle);
 }
 
-ListState CGuilibBackend::GetListState(int handle)
+void CGuilibBackend::UpdateLists(StateBatch& batch, bool all)
 {
-  List* list = FindList(handle);
-  if (!list)
-    return {};
-
-  // as a container does every frame it is processed: starts and collects the directory jobs
-  if (list->provider->Update(false))
+  for (auto& [handle, list] : m_lists)
   {
-    std::vector<std::shared_ptr<CGUIListItem>> items;
-    list->provider->Fetch(items);
-    if (items != list->items || list->generation == 0)
+    if (!list.provider->TakeChanged() && !all)
+      continue;
+    // as a container does every frame it is processed: starts and collects the directory jobs
+    if (list.provider->Update(false))
     {
-      list->items = std::move(items);
-      if (++list->generation == 0)
-        list->generation = 1;
+      std::vector<std::shared_ptr<CGUIListItem>> items;
+      list.provider->Fetch(items);
+      if (items != list.items || list.generation == 0)
+      {
+        list.items = std::move(items);
+        if (++list.generation == 0)
+          list.generation = 1;
+      }
+    }
+    const ListState state{list.generation, list.provider->IsUpdating()};
+    if (state != list.sent)
+    {
+      list.sent = state;
+      batch.lists.emplace_back(handle, state);
     }
   }
-  return {list->generation, list->provider->IsUpdating()};
 }
 
 std::vector<ListItem> CGuilibBackend::GetListItems(int handle)
@@ -901,6 +960,34 @@ std::string CGuilibBackend::Localize(int id)
   return CGUIUtils::GetLocalizedString(static_cast<uint32_t>(id));
 }
 
+void CGuilibBackend::SubscribeState(uint32_t domains)
+{
+  m_state->Subscribe(domains);
+}
+
+StateValue CGuilibBackend::WatchState(const StateKey& key)
+{
+  return m_state->Watch(key);
+}
+
+bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
+{
+  m_state->Take(batch);
+
+  // Lists whose URL, sort or limit are info labels, items with visibility conditions and
+  // sources that become ready have no event: all lists are looked at once a second.
+  const unsigned int now = m_state->FrameTime();
+  const bool all = static_cast<int>(now - m_listsDue) >= 0;
+  if (all)
+    m_listsDue = now + 1000;
+  if ((batch.changed & STATE_LISTS) || all)
+    UpdateLists(batch, all);
+  batch.changed &= ~STATE_LISTS;
+  if (!batch.lists.empty())
+    batch.changed |= STATE_LISTS;
+  return batch.changed != 0;
+}
+
 void CGuilibBackend::Post(std::function<void()> task)
 {
   m_posted.push_back(std::move(task));
@@ -910,6 +997,7 @@ void CGuilibBackend::Post(std::function<void()> task)
 
 bool CGuilibBackend::OnMessage(CGUIMessage& message)
 {
+  m_state->OnMessage(message);
   if (message.GetMessage() != GUI_MSG_QTUI_TASK)
     return false;
   // dropped with the skin that posted them

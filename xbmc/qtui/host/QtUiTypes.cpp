@@ -8,9 +8,12 @@
 
 #include "QtUiTypes.h"
 
+#include "QtUiCondition.h"
 #include "QtUiNative.h"
+#include "QtUiState.h"
 #include "QtUiTexture.h"
 
+#include <cstdio>
 #include <utility>
 
 #include <QtQml/QQmlEngine>
@@ -59,6 +62,7 @@ void KODI::QTUI::RegisterQmlTypes()
   qmlRegisterType<CGroupState>(uri, 1, 0, "GroupState");
   qmlRegisterType<CTextureItem>(uri, 1, 0, "Texture");
   RegisterNativeTypes(uri);
+  RegisterStateTypes(uri);
   g_singleton = new CKodiNative;
   qmlRegisterSingletonInstance(uri, 1, 0, "Kodi", g_singleton);
 }
@@ -77,6 +81,7 @@ CBackendObject::~CBackendObject()
 void CBackendObject::componentComplete()
 {
   m_windowId = WindowIdOf(this);
+  m_native = IsNativeObject(this);
   m_complete = true;
   Refresh(Backend());
 }
@@ -93,15 +98,84 @@ void CBackendObject::InputsChanged()
     Refresh(Backend());
 }
 
-void CBackendObject::SetPolled(bool polled)
+void CBackendObject::SetPolled(bool polled, int intervalMs)
 {
   SHostContext* context = HostContext();
   if (!context)
     return;
   if (polled)
-    context->registry.Add(this, AnchorOf(this), DrivesVisibility());
+  {
+    if (m_pollInterval >= 0 && m_pollInterval != intervalMs)
+      context->registry.Remove(this);
+    m_pollInterval = intervalMs;
+    context->registry.Add(this, AnchorOf(this), DrivesVisibility(), intervalMs);
+  }
   else
+  {
     context->registry.Remove(this);
+    m_pollInterval = -1;
+  }
+}
+
+// InfoBool and InfoLabel
+
+CInfoObject::~CInfoObject()
+{
+  Uncompile();
+}
+
+void CInfoObject::setInterval(int ms)
+{
+  if (m_interval == ms)
+    return;
+  m_interval = ms;
+  Q_EMIT intervalChanged();
+  Uncompile();
+  InputsChanged();
+}
+
+int CInfoObject::PollInterval() const
+{
+  if (m_interval >= 0)
+    return m_interval;
+  return m_native ? 1000 : 0;
+}
+
+bool CInfoObject::Compile(const QString& text, bool label)
+{
+  if (m_condition)
+    return true;
+  SHostContext* context = HostContext();
+  if (!m_native || m_interval >= 0 || m_compileFailed || !context || !context->state)
+    return false;
+  m_condition = label ? CStateCondition::CompileLabel(text, *context->state)
+                      : CStateCondition::CompileBool(text, *context->state);
+  if (!m_condition)
+  {
+    m_compileFailed = true;
+    return false;
+  }
+  m_condition->Connect(
+      this, staticMetaObject.method(staticMetaObject.indexOfSlot("OnStateChanged()")));
+  context->state->CountCondition(1);
+  return true;
+}
+
+void CInfoObject::Uncompile()
+{
+  m_compileFailed = false;
+  m_mismatches = 0;
+  if (!m_condition)
+    return;
+  m_condition.reset();
+  if (SHostContext* context = HostContext(); context && context->state)
+    context->state->CountCondition(-1);
+}
+
+bool CInfoObject::Verify()
+{
+  static const bool verify = qEnvironmentVariableIntValue("QTUI_STATE_VERIFY") != 0;
+  return verify;
 }
 
 // InfoBool
@@ -113,6 +187,7 @@ void CInfoBool::setExpression(const QString& expression)
   m_expression = expression;
   Q_EMIT expressionChanged();
   m_handle = -1;
+  Uncompile();
   InputsChanged();
 }
 
@@ -122,6 +197,7 @@ void CInfoBool::setContainerId(int id)
     return;
   m_item.containerId = id;
   Q_EMIT containerIdChanged();
+  Uncompile();
   InputsChanged();
 }
 
@@ -131,6 +207,7 @@ void CInfoBool::setItemIndex(int index)
     return;
   m_item.index = index;
   Q_EMIT itemIndexChanged();
+  Uncompile();
   InputsChanged();
 }
 
@@ -139,18 +216,43 @@ void CInfoBool::Refresh(IBackend* backend)
   if (m_expression.isEmpty() || !backend)
   {
     SetPolled(false);
+    Uncompile();
     SetValue(m_expression.isEmpty());
     return;
   }
-  if (m_handle < 0)
+  const bool compiled =
+      m_item.containerId == 0 && m_item.index < 0 && Compile(m_expression, false);
+  if (m_handle < 0 && (!compiled || Verify()))
     m_handle = backend->RegisterBool(m_windowId, m_expression.toStdString());
-  SetPolled(true);
+  if (compiled)
+  {
+    SetPolled(Verify(), 1000);
+    SetValue(m_condition->Bool());
+    return;
+  }
+  SetPolled(true, PollInterval());
   Poll(*backend);
 }
 
 void CInfoBool::Poll(IBackend& backend)
 {
-  SetValue(backend.GetBool(m_handle, m_item));
+  if (!m_condition)
+  {
+    SetValue(backend.GetBool(m_handle, m_item));
+    return;
+  }
+  const bool kodi = backend.GetBool(m_handle, m_item);
+  if (kodi == m_condition->Bool())
+    m_mismatches = 0;
+  else if (++m_mismatches == 2)
+    std::fprintf(stderr, "QtUi state verify: InfoBool \"%s\" is %d, Kodi says %d\n",
+                 qPrintable(m_expression), !kodi, kodi);
+}
+
+void CInfoBool::StateChanged()
+{
+  if (m_condition)
+    SetValue(m_condition->Bool());
 }
 
 void CInfoBool::SetValue(bool value)
@@ -171,6 +273,7 @@ void CInfoLabel::setText(const QString& text)
   m_text = text;
   Q_EMIT textChanged();
   m_handle = -1;
+  Uncompile();
   InputsChanged();
 }
 
@@ -181,6 +284,7 @@ void CInfoLabel::setFallback(const QString& fallback)
   m_fallback = fallback;
   Q_EMIT fallbackChanged();
   m_handle = -1;
+  Uncompile();
   InputsChanged();
 }
 
@@ -190,6 +294,7 @@ void CInfoLabel::setContainerId(int id)
     return;
   m_item.containerId = id;
   Q_EMIT containerIdChanged();
+  Uncompile();
   InputsChanged();
 }
 
@@ -199,6 +304,7 @@ void CInfoLabel::setItemIndex(int index)
     return;
   m_item.index = index;
   Q_EMIT itemIndexChanged();
+  Uncompile();
   InputsChanged();
 }
 
@@ -209,6 +315,7 @@ void CInfoLabel::setImage(bool image)
   m_image = image;
   Q_EMIT imageChanged();
   m_handle = -1;
+  Uncompile();
   InputsChanged();
 }
 
@@ -228,17 +335,26 @@ void CInfoLabel::Refresh(IBackend* backend)
   if (!dynamic || !backend)
   {
     SetPolled(false);
+    Uncompile();
     m_raw.clear();
     m_stamp = 0;
     SetValue(m_text.isEmpty() ? m_fallback : m_text);
     return;
   }
-  if (m_handle < 0)
+  const bool compiled = !m_image && m_fallback.isEmpty() && m_item.containerId == 0 &&
+                        m_item.index < 0 && Compile(m_text, true);
+  if (m_handle < 0 && (!compiled || Verify()))
     m_handle = m_image ? backend->RegisterImage(m_windowId, m_text.toStdString(),
                                                 m_fallback.toStdString())
                        : backend->RegisterLabel(m_windowId, m_text.toStdString(),
                                                 m_fallback.toStdString());
-  SetPolled(true);
+  if (compiled)
+  {
+    SetPolled(Verify(), 1000);
+    SetValue(m_condition->Label());
+    return;
+  }
+  SetPolled(true, PollInterval());
   m_stamp = 0;
   backend->UpdateLabel(m_handle, m_item, m_raw, m_stamp);
   SetValue(QString::fromStdString(m_raw));
@@ -246,6 +362,16 @@ void CInfoLabel::Refresh(IBackend* backend)
 
 void CInfoLabel::Poll(IBackend& backend)
 {
+  if (m_condition)
+  {
+    const std::string kodi = backend.GetLabel(m_handle, m_item);
+    if (kodi == m_condition->Label().toStdString())
+      m_mismatches = 0;
+    else if (++m_mismatches == 2)
+      std::fprintf(stderr, "QtUi state verify: InfoLabel \"%s\" is \"%s\", Kodi says \"%s\"\n",
+                   qPrintable(m_text), qPrintable(m_condition->Label()), kodi.c_str());
+    return;
+  }
   if (m_infoUpdate > 0)
   {
     const int64_t now = HostContext()->registry.Now();
@@ -257,6 +383,12 @@ void CInfoLabel::Poll(IBackend& backend)
   }
   if (backend.UpdateLabel(m_handle, m_item, m_raw, m_stamp))
     SetValue(QString::fromStdString(m_raw));
+}
+
+void CInfoLabel::StateChanged()
+{
+  if (m_condition)
+    SetValue(m_condition->Label());
 }
 
 void CInfoLabel::SetValue(const QString& value)

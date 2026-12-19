@@ -4,9 +4,12 @@ if(ENABLE_QTUI)
   endif()
 
   set(SOURCES GuilibBackend.cpp
-              QtUi.cpp)
+              QtUi.cpp
+              StateTracker.cpp)
   set(HEADERS GuilibBackend.h
-              QtUi.h)
+              QtUi.h
+              StateHooks.h
+              StateTracker.h)
 
   core_add_library(qtui)
 endif()
