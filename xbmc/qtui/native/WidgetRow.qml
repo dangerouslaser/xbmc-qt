@@ -26,16 +26,10 @@ FocusScope {
 
     signal stepped(int step)
 
-    readonly property var tileSizes: ({
-        poster: Qt.size(200, 300),
-        episode: Qt.size(368, 207),
-        square: Qt.size(224, 224),
-        category: Qt.size(280, 158),
-        channel: Qt.size(368, 207),
-    })
-    readonly property size tileSize: tileSizes[spec.kind] || tileSizes.square
+    readonly property var tileSizes: Style.tileSizes
+    readonly property size tileSize: Style.tileSize(spec.kind)
     // Room under the card for labels.
-    readonly property real captionHeight: spec.kind === "episode" || spec.kind === "square" ? 72 : 0
+    readonly property real captionHeight: Style.captionHeight(spec.kind)
     readonly property real headerHeight: 52
 
     // An item's roles, with what the hero needs besides: its kind and the
@@ -69,7 +63,7 @@ FocusScope {
         return past <= 0 ? 1 : Math.max(0, 1 - past / (width * 0.6))
     }
 
-    implicitHeight: headerHeight + tileSize.height + captionHeight + 44
+    implicitHeight: Style.rowHeight(spec.kind)
 
     Text {
         id: header

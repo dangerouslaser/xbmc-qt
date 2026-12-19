@@ -31,6 +31,9 @@ FocusScope {
 
     // Whether every row's content is known.
     property bool settled: false
+    // Every row that has content has been made.
+    readonly property bool built: settled && pendingRows === 0
+    property int pendingRows: 0
 
     opacity: current ? 1 : 0
     visible: opacity > 0
@@ -96,9 +99,33 @@ FocusScope {
                 rows.insert(row, { source: i })
             ++row
         }
-        section.settled = settled
         if (!moved)
             rowsView.currentIndex = wantedIndex()
+        // The rows' places now, so that pendingRows counts them.
+        rowsView.forceLayout()
+        pump()
+        section.settled = settled
+    }
+
+    // Starts making the next row: the focused one, then those below it, then
+    // those above it; one at a time, so that what is on screen comes first.
+    function pump() {
+        let pending = 0, busy = false, next = null
+        const from = Math.max(0, rowsView.currentIndex)
+        for (let step = 0; step < rowsView.count; ++step) {
+            const index = step < rowsView.count - from ? from + step : rowsView.count - 1 - step
+            const slot = rowsView.itemAtIndex(index)
+            if (!slot || slot.made)
+                continue
+            ++pending
+            if (slot.due)
+                busy = true
+            else if (!next)
+                next = slot
+        }
+        pendingRows = pending
+        if (!busy && next)
+            next.due = true
     }
 
     // The row to focus while the user has not moved: the remembered one,
@@ -162,27 +189,71 @@ FocusScope {
             event.accepted = false
         }
 
-        delegate: WidgetRow {
-            id: widget
+        // A row's place, there at once; the row itself is made over a few
+        // frames, one row at a time, the focused one and those below it
+        // first (pump()).
+        delegate: FocusScope {
+            id: slot
 
             required property int source
             required property int index
 
+            readonly property var spec: section.spec.rows[source]
+            readonly property Item row: loader.item
+            // What the section reads of its focused row.
+            readonly property var current: row ? row.current : null
+            readonly property bool repeating: row !== null && row.repeating
+            property bool due: false
+            readonly property bool made: loader.status === Loader.Ready
+
             width: rowsView.width
-            height: implicitHeight
-            spec: section.spec.rows[source]
-            items: sources.objectAt(source).items
-            stateKey: section.sectionId + "/" + spec.path
-            enter: Math.max(0, Math.min(1, section.enter * 1.6 - Math.max(0, index - rowsView.currentIndex) * 0.22))
+            height: Style.rowHeight(spec.kind)
             // Rows scrolled above the focused one make way for the hero, and
             // none shows before it is known which row is focused. The view's
             // transitions animate appear, which is not bound.
             property real appear: 1
             property real shown: rowsView.currentIndex < 0 || index < rowsView.currentIndex ? 0 : 1
             Behavior on shown { enabled: section.moved; NumberAnimation { duration: Style.move } }
-            opacity: appear * shown
+            property real arrived: 0
+            opacity: appear * shown * arrived
 
-            onStepped: step => section.heroDirection = Qt.point(step > 0 ? 1 : -1, 0)
+            // Later: the view knows of the slot only once it has been made.
+            Component.onCompleted: Qt.callLater(section.pump)
+            Component.onDestruction: if (due && !made) Qt.callLater(section.pump)
+
+            NumberAnimation {
+                id: arrival
+                target: slot
+                property: "arrived"
+                to: 1
+                duration: Style.move
+            }
+
+            Loader {
+                id: loader
+
+                width: parent.width
+                focus: true
+                active: slot.due
+                asynchronous: true
+                onLoaded: {
+                    // Seen only when the section is.
+                    if (section.visible)
+                        arrival.start()
+                    else
+                        slot.arrived = 1
+                    section.pump()
+                }
+
+                sourceComponent: WidgetRow {
+                    focus: true
+                    spec: slot.spec
+                    items: sources.objectAt(slot.source).items
+                    stateKey: section.sectionId + "/" + slot.spec.path
+                    enter: Math.max(0, Math.min(1, section.enter * 1.6 - Math.max(0, slot.index - rowsView.currentIndex) * 0.22))
+                    onStepped: step => section.heroDirection = Qt.point(step > 0 ? 1 : -1, 0)
+                }
+            }
         }
 
         add: Transition {

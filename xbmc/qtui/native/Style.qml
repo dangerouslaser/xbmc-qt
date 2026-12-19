@@ -22,6 +22,19 @@ QtObject {
     // Where the focused row starts; the hero is above it.
     readonly property real rowsTop: 588
 
+    // A widget row's cards by its kind, the room under them for labels and
+    // the whole row's height (WidgetRow).
+    readonly property var tileSizes: ({
+        poster: Qt.size(200, 300),
+        episode: Qt.size(368, 207),
+        square: Qt.size(224, 224),
+        category: Qt.size(280, 158),
+        channel: Qt.size(368, 207),
+    })
+    function tileSize(kind) { return tileSizes[kind] || tileSizes.square }
+    function captionHeight(kind) { return kind === "episode" || kind === "square" ? 72 : 0 }
+    function rowHeight(kind) { return 52 + tileSize(kind).height + captionHeight(kind) + 44 }
+
     // Durations in ms.
     readonly property int quick: 180
     readonly property int move: 320
