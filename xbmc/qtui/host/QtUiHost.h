@@ -86,6 +86,37 @@ struct VulkanInfo
 };
 
 /*!
+ * \brief Takes the pages a threaded host draws on its own (CQtUiHost::StartPresenting()).
+ * Called on the host's Qt thread. Times are nanoseconds of std::chrono::steady_clock
+ * (CLOCK_MONOTONIC).
+ */
+class IPagePresenter
+{
+public:
+  virtual ~IPagePresenter() = default;
+
+  //! When the next page would be shown, and the refresh period.
+  virtual void NextPresentation(int64_t& timeNs, int64_t& periodNs) = 0;
+
+  /*!
+   * \brief A page drawn for \p timeNs, held while the handle lives. The host draws its next page
+   * once CQtUiHost::PageTaken() is called.
+   */
+  virtual void Publish(CQtUiBuffer page, int64_t timeNs) = 0;
+};
+
+//! Counters of a threaded host since initialisation.
+struct PresentInfo
+{
+  uint64_t published{0}; //!< pages handed to the presenter
+  uint64_t shown{0};
+  uint64_t dropped{0}; //!< replaced before they were shown
+  //! The scene asked the application for something while the driver was not in a host
+  //! method; each such call waited for the next one.
+  uint64_t unscheduled{0};
+};
+
+/*!
  * \brief A Qt Quick scene, rendered with OpenGL ES (Initialize()) or with Vulkan
  * (InitializeVulkan()).
  *
@@ -95,9 +126,9 @@ struct VulkanInfo
  * Vulkan: rendered on a device of the host's own on the application's GPU into dma-bufs
  * (AcquireBuffer()), which GL imports (CQtUiGlImport) and other APIs and processes can read.
  *
- * All methods but AcquireBuffer() must be called on the thread that initialised the host,
- * with the application's context current if it has one; it is current again when they
- * return.
+ * All methods but AcquireBuffer(), PageTaken() and PageShown() must be called on the thread
+ * that initialised the host, with the application's context current if it has one; it is
+ * current again when they return.
  *
  * Threaded (SetThreaded()), Qt lives on a thread of the host's own: the methods run there
  * while the caller waits, and the backend is called on the caller's thread meanwhile.
@@ -258,6 +289,20 @@ public:
 
   //! The last error; in Vulkan mode also a device loss, which the host recovers from itself.
   const std::string& GetError() const;
+
+  /*!
+   * \brief Threaded: from now on the Qt thread draws pages on its own, one per presentation
+   * the presenter offers while the scene changes, its animations timed by the presentations.
+   * Frame() then only brings the scene up to date with the application, and returns whether
+   * pages were published since the last call. \p presenter must outlive StopPresenting().
+   */
+  bool StartPresenting(IPagePresenter* presenter);
+  void StopPresenting();
+  //! Any thread: the presenter has taken the page published last.
+  void PageTaken();
+  //! Any thread: whether a published page was shown or dropped.
+  void PageShown(bool shown);
+  PresentInfo GetPresentInfo() const;
 
 private:
   IBackend* StartThread(IBackend* backend);

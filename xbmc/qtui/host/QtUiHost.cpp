@@ -20,6 +20,8 @@
 #include "QtUiThread.h"
 #include "QtUiTypes.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <clocale>
 #include <cstdio>
@@ -33,6 +35,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtCore/QtPlugin>
 #include <QtCore/private/qhooks_p.h>
@@ -128,6 +131,13 @@ enum class WindowKind
 
 // Buffers a threaded OpenGL ES host draws into: one shown, one published, one drawn.
 constexpr int THREADED_BUFFERS = 3;
+
+int64_t SteadyNs()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 
 QObject* g_created{nullptr};
 
@@ -266,6 +276,16 @@ struct CQtUiHost::Impl
   bool threaded{false};
   CQtUiThread* thread{nullptr};
   QObject* pixmapCache{nullptr};
+  int64_t lastMs{0}; //!< the last Frame()'s time
+  IPagePresenter* presenter{nullptr};
+  std::unique_ptr<QTimer> presentation;
+  int64_t presentOffsetMs{0}; //!< from presentation times to animation times
+  int64_t pageMs{0}; //!< the last page's animation time
+  std::atomic<bool> pageOut{false}; //!< a published page the presenter has not taken
+  std::atomic<bool> pagesSinceFrame{false};
+  std::atomic<uint64_t> published{0};
+  std::atomic<uint64_t> shown{0};
+  std::atomic<uint64_t> dropped{0};
 
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
   void Stop();
@@ -287,6 +307,7 @@ struct CQtUiHost::Impl
   void Advance(int64_t nowMs);
   void Update(int64_t nowMs, SFrameTimes& t);
   bool Draw(int64_t nowMs, SFrameTimes& t);
+  void Present();
   void RecoverDevice(int64_t nowMs);
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
@@ -320,6 +341,12 @@ CQtUiHost::~CQtUiHost()
 
 void CQtUiHost::Impl::Stop()
 {
+  if (presenter)
+  {
+    thread->SetIdle(nullptr, nullptr);
+    presenter = nullptr;
+    presentation.reset();
+  }
   if (!renderControl)
     return;
 
@@ -836,12 +863,18 @@ bool CQtUiHost::Frame(int64_t nowMs)
   if (m_impl->Away())
     return m_impl->OnQt([&] { return Frame(nowMs); });
   Impl& d = *m_impl;
+  d.lastMs = nowMs;
 
   SFrameTimes t;
   t.split = SplitEnabled();
   t.stats = PollStatsEnabled() || t.split;
   if (t.stats)
     t.start = std::chrono::steady_clock::now();
+  if (d.presenter)
+  {
+    d.Update(nowMs, t);
+    return d.pagesSinceFrame.exchange(false);
+  }
   d.Advance(nowMs);
   d.Update(nowMs, t);
   return d.Draw(nowMs, t);
@@ -1110,4 +1143,104 @@ void CQtUiHost::SetDevicePixelRatio(double ratio)
 const std::string& CQtUiHost::GetError() const
 {
   return m_impl->error;
+}
+
+bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
+{
+  Impl& d = *m_impl;
+  if (!d.thread || !d.buffers || !presenter)
+  {
+    d.error = "only a threaded host with buffers can present";
+    return false;
+  }
+  if (d.Away())
+    return d.OnQt([&] { return StartPresenting(presenter); });
+  if (d.presenter)
+    StopPresenting();
+  d.presenter = presenter;
+  d.presentOffsetMs = d.lastMs - SteadyNs() / 1000000;
+  d.pageMs = d.lastMs;
+  d.pageOut = false;
+  d.presentation = std::make_unique<QTimer>();
+  d.presentation->setSingleShot(true);
+  d.presentation->setTimerType(Qt::PreciseTimer);
+  QAbstractEventDispatcher* dispatcher = QAbstractEventDispatcher::instance();
+  d.thread->SetIdle([&d] { d.Present(); }, [dispatcher] { dispatcher->wakeUp(); });
+  return true;
+}
+
+void CQtUiHost::StopPresenting()
+{
+  Impl& d = *m_impl;
+  if (d.Away())
+    return d.OnQt([&] { StopPresenting(); });
+  if (!d.presenter)
+    return;
+  d.thread->SetIdle(nullptr, nullptr);
+  d.presenter = nullptr;
+  d.presentation.reset();
+  d.pageOut = false;
+}
+
+void CQtUiHost::PageTaken()
+{
+  m_impl->pageOut = false;
+  if (m_thread)
+    m_thread->Wake();
+}
+
+void CQtUiHost::PageShown(bool shown)
+{
+  ++(shown ? m_impl->shown : m_impl->dropped);
+}
+
+PresentInfo CQtUiHost::GetPresentInfo() const
+{
+  PresentInfo info;
+  info.published = m_impl->published;
+  info.shown = m_impl->shown;
+  info.dropped = m_impl->dropped;
+  info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
+  return info;
+}
+
+// Qt thread, while presenting: draw a page when one is due, else wait for what makes one due.
+void CQtUiHost::Impl::Present()
+{
+  QCoreApplication::sendPostedEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  if (thread->CallPending())
+    return;
+  const bool animating = driver->isRunning() || QueuedImages() > 0;
+  if (!pageOut && (sceneChanged || renderRequested || animating || deviceMissing))
+  {
+    int64_t timeNs = 0;
+    int64_t periodNs = 0;
+    presenter->NextPresentation(timeNs, periodNs);
+    const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
+    if (nowMs > pageMs)
+    {
+      pageMs = nowMs;
+      Advance(nowMs);
+      SFrameTimes t;
+      t.split = SplitEnabled();
+      t.stats = PollStatsEnabled() || t.split;
+      t.start = t.events = t.polled = std::chrono::steady_clock::now();
+      if (Draw(nowMs, t))
+      {
+        pageOut = true;
+        pagesSinceFrame = true;
+        ++published;
+        presenter->Publish(buffers->Acquire(), timeNs);
+        return;
+      }
+    }
+    // Nothing changed for this presentation: look again at the next one.
+    if (animating || deviceMissing)
+    {
+      const int64_t waitNs = std::max<int64_t>(timeNs - SteadyNs(), 0) + periodNs / 2;
+      presentation->start(std::chrono::milliseconds((waitNs + 999999) / 1000000));
+    }
+  }
+  QAbstractEventDispatcher::instance()->processEvents(QEventLoop::WaitForMoreEvents);
 }
