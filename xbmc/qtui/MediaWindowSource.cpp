@@ -34,7 +34,10 @@ namespace
 struct SView
 {
   const CGUIViewControl* view{nullptr};
+  //! without the parent folder item, which a native view does not show (Back is its action)
   std::vector<std::shared_ptr<CFileItem>> items;
+  int first{0}; //!< the view's row of items[0]: 1 after a parent folder item
+  bool leaveParent{false}; //!< the view's selection is the parent folder item
   MediaWindowState state;
   uint32_t changes{1};
   uint32_t binds{0}; //!< changes with items
@@ -131,14 +134,17 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
     if (it->second.sources == 0)
       views.erase(it);
     else
-      it->second = SView{nullptr,
-                         {},
-                         {},
-                         it->second.changes + 1,
-                         it->second.binds + 1,
-                         it->second.bound,
-                         true,
-                         it->second.sources};
+    {
+      SView& entry = it->second;
+      entry.view = nullptr;
+      entry.items.clear();
+      entry.first = 0;
+      entry.leaveParent = false;
+      entry.state = {};
+      ++entry.changes;
+      ++entry.binds;
+      entry.cleared = true;
+    }
     return;
   }
   if (windowId == WINDOW_INVALID)
@@ -161,14 +167,17 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
   if ((change & VIEW_BOUND) && items)
   {
     entry.cleared = false;
-    entry.items.assign(items->cbegin(), items->cend());
+    entry.first = !items->IsEmpty() && items->Get(0)->IsParentFolder() ? 1 : 0;
+    entry.items.assign(items->cbegin() + entry.first, items->cend());
     ++entry.binds;
     ++entry.bound;
     ReadDirectory(entry, *items);
   }
   if (change & (VIEW_BOUND | VIEW_SHOWN))
     ReadViews(entry, view, windowId);
-  entry.state.selected = view.GetSelectedItem();
+  const int selected = view.GetSelectedItem() - entry.first;
+  entry.leaveParent = selected < 0 && !entry.items.empty();
+  entry.state.selected = entry.leaveParent ? 0 : selected;
   if (change & (VIEW_BOUND | VIEW_SELECTED))
     ++entry.state.selectSequence;
   ++entry.changes;
@@ -206,9 +215,14 @@ bool CMediaWindowSource::Take(MediaWindowState& state,
                               bool& bound)
 {
   bound = false;
-  const SView* entry = FindView(m_windowId);
+  SView* entry = FindView(m_windowId);
   if (!entry || entry->changes == m_changes)
     return false;
+  if (entry->leaveParent)
+  {
+    entry->leaveParent = false;
+    Select(entry->items.front().get(), 0);
+  }
   m_changes = entry->changes;
   const ListState list = state.list;
   state = entry->state;
@@ -234,7 +248,7 @@ bool CMediaWindowSource::Select(const CFileItem* item, int hint)
   if (!control)
     return false;
   // straight to the container, as its own navigation moves it
-  CGUIMessage message(GUI_MSG_ITEM_SELECT, m_windowId, viewId, row);
+  CGUIMessage message(GUI_MSG_ITEM_SELECT, m_windowId, viewId, row + entry->first);
   control->OnMessage(message);
   // not a selection of the window's: the sequence stays
   entry->state.selected = row;
@@ -250,7 +264,7 @@ bool CMediaWindowSource::Act(const CFileItem* item, int hint, int action)
   if (!window)
     return false;
   // the window acts on its own list: not while that differs from the one shown
-  const int row = entry->state.selected;
+  const int row = entry->state.selected + entry->first;
   const CFileItemList& shown = window->CurrentDirectory();
   if (entry->view->GetSelectedItem() != row || row >= shown.Size() || shown.Get(row).get() != item)
     return false;

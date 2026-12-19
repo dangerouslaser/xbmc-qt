@@ -100,7 +100,7 @@ FocusScope {
 
     readonly property var heroItem: {
         const it = media.current
-        if (!media.ready || media.currentIndex < 0 || !it.key || it.isParentFolder)
+        if (!media.ready || media.currentIndex < 0 || !it.key)
             return null
         return {
             key: it.key, kind: "poster", mediaType: it.mediaType, label: it.label,

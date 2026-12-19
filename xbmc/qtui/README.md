@@ -271,7 +271,8 @@ are there. `Kodi.player.item` is a `MediaItem` too.
 `MediaWindow` is the list a media window (Videos, Music, ...) shows, as its
 view control has it: the same roles and methods as `DirectoryModel`, but the
 rows, their order and the selection are the window's, so sorting, filtering,
-history and drilling stay Kodi's. Out: `ready` (the view has been given
+history and drilling stay Kodi's. The parent folder item ("..") is not a
+row, as Back goes up; Kodi selecting it selects the first row. Out: `ready` (the view has been given
 items), `path`, `label`, `content`, `art`, `properties` (the directory's),
 `view` and `views` (`{id, type, label}` of the skin's views; `type` is
 guilib's view type: `list`, `bigwrap`, ...), `current`, the selected row's

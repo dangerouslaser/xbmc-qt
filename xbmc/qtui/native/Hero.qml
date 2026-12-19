@@ -164,11 +164,13 @@ Item {
             width: parent.width
             spacing: 14
 
+            // The logo or title gets what room the rest leaves, up to 150.
             Item {
                 id: title
 
                 width: parent.width
-                height: 150
+                height: Math.max(0, Math.min(150, page.height - [facts, badgeRow, resume, plot].reduce(
+                                     (sum, part) => part.visible ? sum + part.height + parent.spacing : sum, 0)))
 
                 Image {
                     id: icon
@@ -189,7 +191,7 @@ Item {
                     fillMode: Image.PreserveAspectFit
                     horizontalAlignment: Image.AlignLeft
                     verticalAlignment: Image.AlignBottom
-                    sourceSize: Qt.size(width, height)
+                    sourceSize: Qt.size(width, 150)
                     source: page.hasLogo ? Kodi.image(page.item.art.clearlogo) : ""
                     // Drawn by the effect below, which reads its smallest mipmap.
                     visible: false
@@ -220,6 +222,8 @@ Item {
                     font.family: Style.boldFont
                     font.bold: true
                     font.pixelSize: text.length > 30 ? 50 : text.length > 18 ? 58 : 66
+                    fontSizeMode: Text.Fit
+                    minimumPixelSize: 30
                     lineHeight: 0.92
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
@@ -271,6 +275,8 @@ Item {
             // What the item's streams are (4K, HDR, audio), for items that
             // bring them; they come later than the rest.
             Row {
+                id: badgeRow
+
                 readonly property var badges: page.item && page.item.badges ? page.item.badges : []
 
                 visible: badges.length > 0
@@ -286,7 +292,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: badge.implicitWidth + 22
                         height: 30
-                        radius: 6
+                        radius: Style.radius / 2
                         color: "#1affffff"
                         border.color: "#59ffffff"
                         border.width: 1.5
@@ -306,6 +312,8 @@ Item {
 
             // Resume point, or how far the programme on now is.
             Row {
+                id: resume
+
                 readonly property real value: !page.item ? 0
                                               : page.item.kind === "channel" ? page.item.progress / 100
                                               : page.item.resumePercent / 100
@@ -344,6 +352,8 @@ Item {
             }
 
             Text {
+                id: plot
+
                 width: Math.min(parent.width, 880)
                 visible: text !== ""
                 text: page.item ? (page.item.kind === "channel" ? (page.item.next ? "Next: " + page.item.next : "")

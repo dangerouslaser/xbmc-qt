@@ -30,6 +30,10 @@ uint32_t ViewBindCount(int windowId);
  * its view tells it to. What the view control is given is copied at its hooks (ViewHooks.h),
  * never in between, so the items stay alive and consistent while the window rebuilds its
  * list. Commands reach the window as its view container's messages would.
+ *
+ * The rows are the view's items without the parent folder item, which a native view does not
+ * show: Back goes up. Rows and selection are mapped around it, and a selection of it moves to
+ * the first item.
  */
 class CMediaWindowSource
 {
