@@ -642,7 +642,7 @@ FocusScope {
         if (stale || wall.opacity <= 0)
             return
         // from the row beneath the hero
-        const first = Math.max(0, Math.floor(wall.contentY / nav.rowHeight)) * columns
+        const first = Math.max(0, Math.floor((wall.contentY - wall.originY) / nav.rowHeight)) * columns
         const last = Math.min(media.count, first + (Math.ceil(wall.height / nav.rowHeight) + 1) * columns)
         for (let i = first; i < last; ++i) {
             const child = wall.itemAtIndex(i)
@@ -987,15 +987,17 @@ FocusScope {
         model: media
         delegate: nav.episodes ? episodeRow : nav.showcase ? poster : category
 
-        // Where contentY is headed: the focused row a row below the top.
+        // Where contentY is headed, from the first row: the focused row a row
+        // below the top. The first row is not always at 0: rows rearranged
+        // out of sight move it.
         property real scroll: -nav.rowHeight
         onScrollChanged: {
-            contentY = scroll
+            contentY = originY + scroll
             if (scrollBehavior.enabled && !speed.running)
                 speed.begin()
         }
 
-        // Where contentY goes for the focused row.
+        // Where scroll goes for the focused row.
         function placement() {
             const row = Math.floor(Math.max(0, media.currentIndex) / nav.columns)
             // the dense wall and the episodes stay full at their end
@@ -1018,7 +1020,7 @@ FocusScope {
             scrollBehavior.enabled = true
             // the view moves itself back to its start when its rows are reset
             if (instant)
-                contentY = to
+                contentY = originY + to
         }
 
         Connections {
