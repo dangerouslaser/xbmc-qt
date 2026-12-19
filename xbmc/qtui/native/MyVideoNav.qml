@@ -293,16 +293,20 @@ FocusScope {
     // What a show or a season holds, before the rest of its facts.
     function lead(it) {
         if (it.mediaType === "tvshow")
-            return [it.season > 1 ? it.season + " seasons" : "", it.episode > 0 ? it.episode + " episodes" : ""]
+            return [it.season > 1 ? it.season + " seasons" : "", episodeCount(it.episode)]
                    .filter(part => part).join("  ·  ")
         if (it.mediaType === "season")
-            return Style.plainLabel(it.label) + (it.totalEpisodes > 0 ? "  ·  " + it.totalEpisodes + " episodes" : "")
+            return Style.plainLabel(it.label) + (it.totalEpisodes > 0 ? "  ·  " + episodeCount(it.totalEpisodes) : "")
         if (it.mediaType === "set")
             return films(it.totalEpisodes)
         return ""
     }
     function films(count) {
         return count > 0 ? count + (count === 1 ? " film" : " films") : ""
+    }
+
+    function episodeCount(count) {
+        return count > 0 ? count + (count === 1 ? " episode" : " episodes") : ""
     }
 
     // How far through a show or season is: { share 0..1, text }; null for
@@ -650,7 +654,7 @@ FocusScope {
 
         Text {
             width: parent.width
-            text: nav.episodeState.label + (nav.episodeState.total > 0 ? "  ·  " + nav.episodeState.total + " episodes" : "")
+            text: nav.episodeState.label + (nav.episodeState.total > 0 ? "  ·  " + nav.episodeCount(nav.episodeState.total) : "")
             elide: Text.ElideRight
             font.family: Style.font
             font.pixelSize: 27
