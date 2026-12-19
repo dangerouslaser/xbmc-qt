@@ -49,7 +49,7 @@ bool CDVPresenter::Enabled()
   static const bool enabled = []
   {
     const char* value = std::getenv("KODI_PRESENT_THREAD");
-    return value && std::strcmp(value, "1") == 0;
+    return !value || std::strcmp(value, "0") != 0;
   }();
   return enabled;
 }

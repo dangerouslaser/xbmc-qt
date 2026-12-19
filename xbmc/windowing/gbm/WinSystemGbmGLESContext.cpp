@@ -139,7 +139,14 @@ bool CWinSystemGbmGLESContext::InitWindowSystem()
   }
 
 #ifdef HAVE_DVBRIDGE
-  if (CDVPresenter::Enabled())
+  // KODI_DEBUG_FAIL=present (debug): as without atomic modesetting
+  const char* debugFail = std::getenv("KODI_DEBUG_FAIL");
+  const bool atomic = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM) &&
+                      (!debugFail || ("," + std::string(debugFail) + ",").find(",present,") ==
+                                         std::string::npos);
+  if (CDVPresenter::Enabled() && !atomic)
+    CLog::Log(LOGWARNING, "Presenter: off, the display has no atomic modesetting");
+  else if (CDVPresenter::Enabled())
   {
     if (!m_presenter)
       m_presenter = std::make_unique<CDVPresenter>([this] { return PresenterRefresh(); });

@@ -32,7 +32,8 @@ namespace GBM
 {
 
 /*!
- * \brief KODI_PRESENT_THREAD=1: native Dolby Vision playback is presented by a thread of its own
+ * \brief Unless KODI_PRESENT_THREAD=0: native Dolby Vision playback is presented by a thread of
+ * its own
  *
  * While engaged, the presenter runs one refresh after another: the video frame for it, the
  * engine's picture of it with the newest GUI the main loop published, and its commit. The main

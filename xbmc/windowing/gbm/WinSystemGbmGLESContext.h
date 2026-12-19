@@ -80,7 +80,7 @@ public:
   void SetScissors(const CRect& rect) override;
   bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs) override;
 #ifdef HAVE_DVBRIDGE
-  // KODI_PRESENT_THREAD=1: with no video, the presenter shows pages drawn outside the main loop.
+  // KODI_PRESENT_THREAD: with no video, the presenter shows pages drawn outside the main loop.
   IGuiPageSink* GetGuiPageSink() override { return m_presenter ? this : nullptr; }
   std::vector<uint64_t> ScanoutModifiers(uint32_t format) override;
   bool OpenPages(uint32_t width, uint32_t height) override;
@@ -146,7 +146,7 @@ public:
     std::unique_lock lock(m_scanoutDumpLock);
     m_scanoutDump = path;
   }
-  // KODI_PRESENT_THREAD=1 (DVPresenter.h): the render manager whose frames went to the engine;
+  // KODI_PRESENT_THREAD (DVPresenter.h): the render manager whose frames went to the engine;
   // the presenter shows them once the output is steady.
   void OfferDVPresenterSource(IDVPresenterSource* source) { m_presenterSource = source; }
   // The presenter stops showing this source's frames, and forgets it.
@@ -310,7 +310,7 @@ private:
   DVPrivateOverlay PageOverlay(const IGuiPageSink::Page& page, uint64_t writes) const;
   // PresentRender()'s commit of the engine's picture (or of the held one), on either thread.
   bool PresentDVFrame();
-  // KODI_PRESENT_THREAD=1: the presenter runs while native video output is steady.
+  // KODI_PRESENT_THREAD: the presenter runs while native video output is steady.
   bool PresenterSteady(bool engaging) const;
   void EngagePresenter();
   // Any thread: the presenter stops; the main thread presents again.
