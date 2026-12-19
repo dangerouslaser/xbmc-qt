@@ -16,6 +16,9 @@ FocusScope {
 
     property bool open
     property bool busy
+    // Hidden, not destroyed, when the window closes; it lets go of its item
+    // once its close transition is over.
+    property bool keepAlive: true
 
     width: 1920
     height: 1080
@@ -23,12 +26,21 @@ FocusScope {
 
     WindowItems {
         id: shown
-        active: dialog.open
+        active: dialog.open || dialog.started
     }
     WindowItems {
         id: castList
         control: 50
-        active: dialog.open
+        active: (dialog.open || dialog.started) && dialog.stage >= 4
+    }
+
+    // The content is made over the first frames of the entrance, a part a
+    // frame, as no frame may take long: 0 the poster and title, 1 the facts,
+    // 2 the plot and credits, 3 the actions, 4 the cast.
+    property int stage: 0
+    FrameAnimation {
+        running: dialog.started && dialog.stage < 4
+        onTriggered: dialog.stage++
     }
 
     readonly property var item: shown.item
@@ -67,7 +79,10 @@ FocusScope {
     onOpenChanged: open ? begin() : end()
     // Kodi shows another item in the open dialog (a set's film)
     readonly property string itemKey: item.key
-    onItemKeyChanged: if (started) home()
+    onItemKeyChanged: if (started) {
+        stage = 0
+        home()
+    }
     onReadyChanged: if (ready && open && !started) begin()
     onFanartChanged: if (started && handed) Handoff.fanart = fanart
     onTextAreaChanged: if (started) Handoff.textArea = textArea
@@ -84,6 +99,7 @@ FocusScope {
             return
         const again = started
         started = true
+        stage = 0
         busy = true
         leaving.stop()
         overLibrary = Handoff.lends
@@ -143,6 +159,7 @@ FocusScope {
             easing.type: Easing.InOutCubic
         }
         onFinished: {
+            dialog.stage = 0
             dialog.started = false
             if (dialog.handed) {
                 Handoff.landed()
@@ -160,7 +177,7 @@ FocusScope {
     // Opened from anywhere but the library: a backdrop of its own.
     Loader {
         anchors.fill: parent
-        active: dialog.started && !dialog.overLibrary
+        active: dialog.started && !dialog.overLibrary && dialog.stage >= 1
         opacity: dialog.appear
         sourceComponent: Backdrop {
             fanart: dialog.fanart
@@ -343,7 +360,7 @@ FocusScope {
                 id: genreText
                 width: parent.width
                 visible: text !== ""
-                text: dialog.mediaType === "movie" || dialog.mediaType === "tvshow" ? dialog.item.genre || "" : ""
+                text: dialog.stage >= 1 && (dialog.mediaType === "movie" || dialog.mediaType === "tvshow") ? dialog.item.genre || "" : ""
                 elide: Text.ElideRight
                 font.family: Style.font
                 font.pixelSize: 26
@@ -354,7 +371,7 @@ FocusScope {
                 id: taglineText
                 width: parent.width
                 visible: text !== ""
-                text: dialog.item.tagline || ""
+                text: dialog.stage >= 1 ? dialog.item.tagline || "" : ""
                 elide: Text.ElideRight
                 font.family: Style.font
                 font.italic: true
@@ -381,7 +398,7 @@ FocusScope {
                     id: plot
                     y: 10
                     width: parent.width
-                    text: dialog.item.plot || ""
+                    text: dialog.stage >= 2 ? dialog.item.plot || "" : ""
                     wrapMode: Text.WordWrap
                     maximumLineCount: dialog.plotLines
                     elide: Text.ElideRight
@@ -448,7 +465,7 @@ FocusScope {
                 Text {
                     id: fullPlotText
                     width: parent.width
-                    text: dialog.item.plot || ""
+                    text: dialog.panel === "plot" ? dialog.item.plot || "" : ""
                     wrapMode: Text.WordWrap
                     font.family: Style.font
                     font.pixelSize: 28
@@ -464,7 +481,7 @@ FocusScope {
                 visible: dialog.panel === "details"
 
                 Repeater {
-                    model: dialog.streamLines
+                    model: dialog.panel === "details" ? dialog.streamLines : []
                     Column {
                         required property var modelData
                         width: parent.width
@@ -505,20 +522,18 @@ FocusScope {
             spacing: 12
             interactive: false
             highlightFollowsCurrentItem: false
+            visible: dialog.stage >= 3
             opacity: dialog.appear
             transform: Translate { y: 30 * (1 - dialog.appear) }
-            model: dialog.actionList
+            model: actionModel
             onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
             // the button that was lit stays lit when the buttons change (a rating set)
             property string litId
-            onModelChanged: {
-                const at = dialog.actionList.findIndex(a => a.id === litId)
-                currentIndex = at >= 0 ? at : 0
-            }
 
             delegate: Rectangle {
                 id: button
-                required property var modelData
+                required property string label
+                required property string icon
                 required property int index
                 readonly property bool lit: dialog.section === "actions" && index === actions.currentIndex
 
@@ -534,14 +549,14 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 34
                         height: 34
-                        visible: !!button.modelData.icon
+                        visible: !!button.icon
                         fillMode: Image.PreserveAspectFit
                         sourceSize: Qt.size(34, 34)
-                        source: visible ? Kodi.image(button.modelData.icon) : ""
+                        source: visible ? Kodi.image(button.icon) : ""
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: button.modelData.label
+                        text: button.label
                         font.family: Style.font
                         font.pixelSize: 27
                         color: Style.text
@@ -698,6 +713,8 @@ FocusScope {
         font: plot.font
     }
     readonly property int plotLines: {
+        if (stage < 2)
+            return 2
         const parts = [overlineText, titleBox, factsRow, genreText, taglineText, creditsGrid].filter(p => p.visible)
         const used = parts.reduce((sum, p) => sum + p.height, 0) + parts.length * textColumn.spacing + 20
         const room = actions.y - 32 - textColumn.y - used
@@ -719,6 +736,8 @@ FocusScope {
     readonly property var facts: {
         const it = item
         const out = []
+        if (stage < 1)
+            return out
         const add = (text, star) => { if (text) out.push({ text: String(text), star: !!star }) }
         const rating = it.rating > 0 ? Number(it.rating).toFixed(1) : ""
         switch (mediaType) {
@@ -767,6 +786,8 @@ FocusScope {
     readonly property var credits: {
         const it = item
         const out = []
+        if (stage < 2)
+            return out
         const add = (id, value) => { if (value) out.push({ label: Kodi.localize(id), value: value }) }
         switch (mediaType) {
         case "movie":
@@ -792,7 +813,7 @@ FocusScope {
 
     // The media details panel: video, audio and subtitles, a line a stream.
     readonly property var streamLines: {
-        const streams = item.streams
+        const streams = panel === "details" ? item.streams : null
         if (!streams)
             return []
         const out = []
@@ -818,10 +839,32 @@ FocusScope {
     }
 
     // Estuary's buttons for the item, each with what it runs.
+    // The buttons are kept from one item and one open to the next where they
+    // stay the same: making them all takes most of a frame.
+    ListModel { id: actionModel }
+    onActionListChanged: {
+        if (stage < 3)
+            return
+        const list = actionList
+        let i = 0
+        for (; i < list.length && i < actionModel.count && actionModel.get(i).key === list[i].id; ++i) {
+            if (actionModel.get(i).label !== list[i].label)
+                actionModel.setProperty(i, "label", list[i].label)
+        }
+        if (actionModel.count > i)
+            actionModel.remove(i, actionModel.count - i)
+        for (; i < list.length; ++i)
+            actionModel.append({ key: list[i].id, label: list[i].label, icon: list[i].icon })
+        const at = list.findIndex(a => a.id === actions.litId)
+        actions.currentIndex = at >= 0 ? at : 0
+    }
+
     readonly property var actionList: {
         const it = item
         const t = mediaType
         const out = []
+        if (stage < 3)
+            return out
         const add = (label, icon, run) => out.push({
             label: label, icon: icon, run: run, id: icon + out.filter(a => a.icon === icon).length })
         const addon = id => Kodi.addons.status(id).enabled
@@ -876,7 +919,7 @@ FocusScope {
     function step(view, by) {
         const to = Math.max(0, Math.min(view.count - 1, view.currentIndex + by))
         view.currentIndex = to
-        if (view === actions)
+        if (view === actions && to < actionList.length)
             actions.litId = actionList[to].id
     }
 
