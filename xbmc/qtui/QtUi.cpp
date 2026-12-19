@@ -188,7 +188,7 @@ public:
     m_periodNs = periodNs;
   }
 
-  void Publish(CQtUiBuffer buffer, int64_t timeNs, int64_t startNs) override
+  void Publish(CQtUiBuffer buffer, int64_t timeNs, int64_t startNs, bool empty) override
   {
     const BufferInfo& info = buffer.Info();
     KODI::WINDOWING::IGuiPageSink::Page page;
@@ -202,6 +202,7 @@ public:
       page.planes[i] = {info.planes[i].fd, info.planes[i].offset, info.planes[i].stride};
     page.fenceFd = buffer.DupFence();
     page.targetNs = timeNs;
+    page.empty = empty;
     page.hold = std::make_shared<CQtUiBuffer>(std::move(buffer));
     auto times = std::make_shared<STimes>();
     times->key = m_keyNs.exchange(0);

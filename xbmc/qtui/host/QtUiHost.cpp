@@ -349,6 +349,7 @@ struct CQtUiHost::Impl
   bool Draw(int64_t nowMs, SFrameTimes& t);
   void Present();
   bool GpuCaughtUp();
+  bool SceneEmpty() const;
   void EndPresenting();
   void RecoverDevice(int64_t nowMs);
   bool Load(QQmlComponent& component);
@@ -1409,7 +1410,7 @@ void CQtUiHost::Impl::Present()
         if (pageFences[0] >= 0)
           close(pageFences[0]);
         pageFences[0] = std::exchange(pageFences[1], page.DupFence());
-        presenter->Publish(std::move(page), timeNs, startNs);
+        presenter->Publish(std::move(page), timeNs, startNs, SceneEmpty());
         return;
       }
     }
@@ -1443,4 +1444,24 @@ bool CQtUiHost::Impl::GpuCaughtUp()
                      [this] { gpuWait->setEnabled(false); });
   }
   return false;
+}
+
+// Whether the scene draws nothing: no visible item with contents. Conservative: an item with
+// contents may still draw nothing.
+bool CQtUiHost::Impl::SceneEmpty() const
+{
+  std::vector<QQuickItem*> items{window->contentItem()};
+  while (!items.empty())
+  {
+    const QQuickItem* item = items.back();
+    items.pop_back();
+    if (!item->isVisible() || item->opacity() <= 0.0)
+      continue;
+    if (item->flags().testFlag(QQuickItem::ItemHasContents) && item->width() > 0 &&
+        item->height() > 0)
+      return false;
+    const QList<QQuickItem*> children = item->childItems();
+    items.insert(items.end(), children.begin(), children.end());
+  }
+  return true;
 }

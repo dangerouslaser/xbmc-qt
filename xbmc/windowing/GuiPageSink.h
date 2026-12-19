@@ -46,6 +46,8 @@ public:
     int fenceFd{-1}; //!< signals once the page is drawn, or -1; the sink closes it
     //! The vertical blank it is drawn for (CLOCK_MONOTONIC ns): it is not shown before it.
     int64_t targetNs{0};
+    //! Transparent everywhere.
+    bool empty{false};
     //! Released once the page cannot be scanned out any more.
     std::shared_ptr<void> hold;
     //! The page is being shown: the next one can be published. Any thread.

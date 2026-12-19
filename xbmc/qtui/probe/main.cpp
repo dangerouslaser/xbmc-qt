@@ -1588,10 +1588,11 @@ import QtQuick
 Item {
     id: root
     property bool moving: false
+    property bool shown: true
     property int slowMs: 0
     property int frames: 0
     Rectangle {
-        y: 1000; width: 8; height: 40; color: "white"
+        y: 1000; width: 8; height: 40; color: "white"; visible: root.shown
         NumberAnimation on x { running: root.moving; from: 0; to: 3600; duration: 3600 }
         // every fourth frame takes longer than a refresh
         onXChanged: {
@@ -1627,6 +1628,7 @@ public:
     uint64_t id;
     int64_t targetNs;
     int64_t publishedNs;
+    bool empty;
     int64_t shownNs{0};
   };
 
@@ -1646,7 +1648,7 @@ public:
     timeNs = m_start + ((SteadyNs() - m_start) / PERIOD_NS + 1) * PERIOD_NS;
   }
 
-  void Publish(CQtUiBuffer page, int64_t timeNs, int64_t /*startNs*/) override
+  void Publish(CQtUiBuffer page, int64_t timeNs, int64_t /*startNs*/, bool empty) override
   {
     std::lock_guard lock(m_mutex);
     const uint64_t id = page.Info().id;
@@ -1655,7 +1657,7 @@ public:
       held = held || queued.page.Info().id == id;
     if (held)
       ++drawnOverHeld;
-    pages.push_back({page.Serial(), id, timeNs, SteadyNs()});
+    pages.push_back({page.Serial(), id, timeNs, SteadyNs(), empty});
     m_queue.push_back({std::move(page), timeNs, pages.size() - 1});
     maxQueued = std::max(maxQueued.load(), static_cast<int>(m_queue.size()));
   }
@@ -1861,6 +1863,15 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
 
   // A method while presenting runs between pages.
   host.SetRootProperty("moving", false);
+  host.Frame(now += 16);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const bool drawnNotEmpty = !presenter.Pages().back().empty;
+  host.SetRootProperty("shown", false);
+  host.Frame(now += 16);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  Check(drawnNotEmpty && presenter.Pages().back().empty,
+        "a page is empty when no visible item has contents, and only then");
+  host.SetRootProperty("shown", true);
   host.Frame(now += 16);
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
   Check(host.Resize(WIDTH / 2, HEIGHT / 2), "a resize while presenting");

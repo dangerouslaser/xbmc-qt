@@ -107,9 +107,9 @@ public:
   /*!
    * \brief A page drawn for \p timeNs from \p startNs on, held while the handle lives. The host
    * publishes up to two pages the presenter has not taken (CQtUiHost::PageTaken()), each for a
-   * later presentation than the one before.
+   * later presentation than the one before. An \p empty page is transparent everywhere.
    */
-  virtual void Publish(CQtUiBuffer page, int64_t timeNs, int64_t startNs) = 0;
+  virtual void Publish(CQtUiBuffer page, int64_t timeNs, int64_t startNs, bool empty) = 0;
 };
 
 //! Counters of a threaded host since initialisation.
