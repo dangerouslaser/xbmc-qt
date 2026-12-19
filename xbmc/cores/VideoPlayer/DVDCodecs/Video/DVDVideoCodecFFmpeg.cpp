@@ -421,14 +421,17 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
     const bool sdr = hints.hdrType == StreamHdrType::HDR_TYPE_NONE;
     const bool hdr10 = hints.hdrType == StreamHdrType::HDR_TYPE_HDR10 ||
                        hints.hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS;
-    m_dvEngineSDR = sdr && DVBRIDGE::EngineSDROutput();
-    m_dvEngineHDR10 = hdr10 && DVBRIDGE::EngineHDR10Output();
+    // The bridge shows no rotated picture (CRendererVAAPIGLES::GetDVPicture).
+    const bool rotated = hints.orientation != 0;
+    m_dvEngineSDR = sdr && !rotated && DVBRIDGE::EngineSDROutput();
+    m_dvEngineHDR10 = hdr10 && !rotated && DVBRIDGE::EngineHDR10Output();
     if (!m_dvEngineSDR && !m_dvEngineHDR10)
       CLog::Log(LOGINFO, "Engine video: this {} video plays through Kodi's renderer: {}",
                 sdr ? "SDR" : hdr10 ? "HDR10" : "HLG",
-                sdr     ? "the engine's SDR output is not available for this title"
-                : hdr10 ? "the engine's HDR10 to this TV is not available for this title"
-                        : "the engine does not take HLG videos as they are");
+                !sdr && !hdr10 ? "the engine does not take HLG videos as they are"
+                : rotated      ? "its stream is rotated"
+                : sdr          ? "the engine's SDR output is not available for this title"
+                               : "the engine's HDR10 to this TV is not available for this title");
   }
   m_dvHDR10Plus = (asDolbyVision || m_dvPlainPQ) && hints.dovi.dv_profile == 0 &&
                           DVHDR10PlusToDovi::Available()
