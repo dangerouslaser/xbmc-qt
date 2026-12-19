@@ -337,9 +337,13 @@ void CGUIWindow::DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyregi
   if (!IsControlDirty() && CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_guiSmartRedraw)
     return;
 #ifdef HAVE_QTUI
-  // its QML is all that is shown of it
+  // its QML is all that is shown of it; it counts as processed, which starts a dialog's
+  // auto-close timer
   if (CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+  {
+    m_hasProcessed = true;
     return;
+  }
 #endif
 
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);

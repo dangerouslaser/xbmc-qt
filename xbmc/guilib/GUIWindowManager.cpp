@@ -1266,7 +1266,12 @@ bool CGUIWindowManager::HandleAction(CAction const& action) const
         bool fallThrough = (dialog->GetID() == WINDOW_DIALOG_FULLSCREEN_INFO);
 #ifdef HAVE_QTUI
         if (m_qtUi->OnAction(*dialog, action))
+        {
+          // as CGUIDialog::OnAction would have: a key keeps an auto-closing dialog open
+          if (auto* d = dynamic_cast<CGUIDialog*>(dialog.get()); d && !action.IsMouse())
+            d->ResetAutoClose();
           return true;
+        }
 #endif
         if (dialog->OnAction(action))
           return true;
