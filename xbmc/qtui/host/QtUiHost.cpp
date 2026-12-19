@@ -1225,7 +1225,14 @@ void CQtUiHost::Impl::Present()
     int64_t timeNs = 0;
     int64_t periodNs = 0;
     presenter->NextPresentation(timeNs, periodNs);
-    const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
+    int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
+    // The page drawn for this presentation was taken already: draw the one after it now,
+    // not once the presentation has passed.
+    if (nowMs == pageMs)
+    {
+      nowMs += periodNs / 1000000;
+      timeNs += periodNs;
+    }
     if (nowMs > pageMs)
     {
       pageMs = nowMs;
