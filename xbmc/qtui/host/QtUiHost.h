@@ -205,6 +205,16 @@ public:
    */
   bool OpenWindow(int windowId, const std::string& name, bool allowNative = true);
 
+  /*!
+   * \brief Make a native window's root ahead of its first OpenWindow(): compiled off this
+   * thread, then created a little each frame, and kept hidden until the window opens.
+   * \return false if there is nothing to make: the window is open or kept already, another is
+   * being made, or it has no native QML
+   */
+  bool PrepareWindow(int windowId, const std::string& name);
+  //! Whether PrepareWindow() is making a window.
+  bool IsPreparing() const;
+
   //! Start the window's close animation. The scene stays until DestroyWindow().
   void CloseWindow(int windowId);
   /*!

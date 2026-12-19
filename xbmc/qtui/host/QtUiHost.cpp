@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -51,6 +52,7 @@
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQml/QQmlIncubationController>
+#include <QtQml/QQmlIncubator>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickRenderControl>
 #include <QtQuick/QQuickWindow>
@@ -114,6 +116,27 @@ public:
     incubateFor(INCUBATION_MS);
     return true;
   }
+};
+
+// A window's root made over frames, hidden.
+class CPreparedRoot : public QQmlIncubator
+{
+public:
+  explicit CPreparedRoot(QQuickItem* parent) : QQmlIncubator(Asynchronous), m_parent(parent) {}
+
+protected:
+  void setInitialState(QObject* object) override
+  {
+    // in the scene before completion, as OpenWindow() puts it
+    if (auto* item = qobject_cast<QQuickItem*>(object))
+    {
+      item->setVisible(false);
+      item->setParentItem(m_parent);
+    }
+  }
+
+private:
+  QQuickItem* m_parent;
 };
 
 struct SWindow
@@ -262,6 +285,15 @@ struct CQtUiHost::Impl
   QHash<QString, WindowKind> windowKinds;
   std::map<int, SWindow> windows;
   std::map<int, SWindow> kept; //!< closed native windows kept alive, hidden
+  struct SPreparing
+  {
+    int windowId;
+    QString name;
+    QQmlComponent* component;
+    std::unique_ptr<QQmlContext> context;
+    std::unique_ptr<CPreparedRoot> incubator;
+  };
+  std::optional<SPreparing> preparing;
   std::vector<int> order;
   int inputWindow{0};
   bool focusIn{false};
@@ -323,6 +355,11 @@ struct CQtUiHost::Impl
   WindowKind Kind(const QString& name);
   QString WindowFile(const QString& name, WindowKind kind) const;
   QQmlComponent* Component(const QString& name, WindowKind kind);
+  /*!
+   * \brief Carry PrepareWindow() on: create once compiled, and keep the root once made.
+   * \param now complete it at once, or give up on it if it is still being compiled
+   */
+  void Prepare(bool now);
   QSize Logical() const;
   void ApplySize();
   void PlaceWindow(SWindow& w);
@@ -358,6 +395,7 @@ void CQtUiHost::Impl::Stop()
 
   auto bound = renderer->Bind();
   windows.clear();
+  preparing.reset();
   kept.clear();
   root.reset();
   // Textures go while the scene graph that made them still exists.
@@ -556,6 +594,7 @@ void CQtUiHost::SetSkinDir(const std::string& dir)
     return m_impl->OnQt([&] { return SetSkinDir(dir); });
   Impl& d = *m_impl;
   d.shared.skinDir = QString::fromStdString(dir);
+  d.preparing.reset();
   d.kept.clear();
   d.windowKinds.clear();
   qDeleteAll(d.components);
@@ -620,6 +659,7 @@ void CQtUiHost::SetNativeWindowsEnabled(bool enabled)
   if (d.nativeEnabled == enabled)
     return;
   d.nativeEnabled = enabled;
+  d.preparing.reset();
   d.kept.clear();
   d.windowKinds.clear();
   // a name's component is of the kind it was compiled as
@@ -631,7 +671,12 @@ QQmlComponent* CQtUiHost::Impl::Component(const QString& name, WindowKind kind)
 {
   const QString key = kind == WindowKind::Native ? QStringLiteral("native/") + name : name;
   if (QQmlComponent* component = components.value(key))
-    return component;
+  {
+    if (!component->isLoading())
+      return component;
+    // still compiling for PrepareWindow(): a component of its own waits for that
+    delete components.take(key);
+  }
 
   const QUrl url = QUrl::fromLocalFile(WindowFile(name, kind));
   auto* component = new QQmlComponent(engine.get(), url, QQmlComponent::PreferSynchronous);
@@ -757,6 +802,9 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
       QFileInfo::exists(d.WindowFile(qmlName, WindowKind::Converted)))
     kind = WindowKind::Converted;
 
+  if (d.preparing && d.preparing->windowId == windowId)
+    d.Prepare(true);
+
   if (auto kept = d.kept.find(windowId); kept != d.kept.end())
   {
     if (kind == WindowKind::Native && kept->second.name == qmlName)
@@ -817,6 +865,91 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
   return true;
 }
 
+bool CQtUiHost::PrepareWindow(int windowId, const std::string& name)
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return PrepareWindow(windowId, name); });
+  Impl& d = *m_impl;
+  const QString qmlName = QString::fromStdString(name);
+  if (!d.engine || d.preparing || d.windows.contains(windowId) || d.kept.contains(windowId) ||
+      d.Kind(qmlName) != WindowKind::Native)
+    return false;
+
+  const QString key = QStringLiteral("native/") + qmlName;
+  QQmlComponent* component = d.components.value(key);
+  if (!component)
+  {
+    component = new QQmlComponent(d.engine.get());
+    component->loadUrl(QUrl::fromLocalFile(d.WindowFile(qmlName, WindowKind::Native)),
+                       QQmlComponent::Asynchronous);
+    d.components.insert(key, component);
+  }
+  Impl::SPreparing p{windowId, qmlName, component,
+                     std::make_unique<QQmlContext>(d.engine->rootContext()),
+                     std::make_unique<CPreparedRoot>(d.window->contentItem())};
+  p.context->setContextProperty(QStringLiteral("kodiWindowId"), windowId);
+  p.context->setContextProperty(QStringLiteral("kodiNative"), true);
+  d.preparing = std::move(p);
+  d.Prepare(false);
+  return true;
+}
+
+bool CQtUiHost::IsPreparing() const
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return IsPreparing(); });
+  return m_impl->preparing.has_value();
+}
+
+void CQtUiHost::Impl::Prepare(bool now)
+{
+  SPreparing& p = *preparing;
+  QQmlIncubator& incubator = *p.incubator;
+  if (p.component->isLoading() && now)
+  {
+    preparing.reset();
+    return;
+  }
+  if (p.component->isError())
+  {
+    fprintf(stderr, "QtUi: preparing %s: %s\n", qPrintable(p.name),
+            qPrintable(p.component->errorString().trimmed()));
+    preparing.reset();
+    return;
+  }
+  if (!p.component->isReady())
+    return;
+  if (incubator.isNull())
+  {
+    // the window's objects start from the current state
+    state->Update();
+    p.component->create(incubator, p.context.get());
+  }
+  if (incubator.isLoading() && now)
+    incubator.forceCompletion();
+  if (incubator.isLoading())
+    return;
+
+  auto* item = qobject_cast<QQuickItem*>(incubator.object());
+  if (incubator.isError() || !item)
+  {
+    if (incubator.isError())
+      fprintf(stderr, "QtUi: preparing %s: %s\n", qPrintable(p.name),
+              qPrintable(incubator.errors().value(0).toString()));
+    delete incubator.object();
+    preparing.reset();
+    return;
+  }
+  SWindow w;
+  w.native = true;
+  w.name = p.name;
+  w.context = std::move(p.context);
+  w.root.reset(item);
+  PlaceWindow(w);
+  kept.insert_or_assign(p.windowId, std::move(w));
+  preparing.reset();
+}
+
 void CQtUiHost::CloseWindow(int windowId)
 {
   if (m_impl->Away())
@@ -850,6 +983,7 @@ void CQtUiHost::DestroyAllWindows()
   if (m_impl->Away())
     return m_impl->OnQt([&] { return DestroyAllWindows(); });
   m_impl->windows.clear();
+  m_impl->preparing.reset();
   m_impl->kept.clear();
   m_impl->sceneChanged = true;
 }
@@ -915,6 +1049,8 @@ void CQtUiHost::Impl::Update(int64_t nowMs, SFrameTimes& t)
   if (t.stats)
     t.polled = std::chrono::steady_clock::now();
   d.incubation.Incubate();
+  if (d.preparing)
+    d.Prepare(false);
 }
 
 bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
