@@ -34,23 +34,29 @@ Item {
     Image {
         id: image
         visible: false
-        source: Kodi.image(root.source)
-        sourceSize.width: root.width
-        sourceSize.height: root.height
+        // Asked for once the card has its size: each size asked for is a
+        // decode and an upload of its own.
+        source: root.width > 0 && root.height > 0 ? Kodi.image(root.source) : ""
+        sourceSize: Qt.size(root.width, root.height)
         // The focused card's glow reads the smallest mipmaps.
         mipmap: true
     }
 
     ShaderEffect {
-        readonly property real reach: 40
+        // How far the shadow reaches past the card (artwork.frag: at most 24
+        // to the sides, lowered by 12), and no further: every pixel of the
+        // item is shaded.
+        readonly property real side: 24
+        readonly property real above: 12
+        readonly property real below: 36
 
-        x: -reach
-        y: -reach
-        width: root.width + 2 * reach
-        height: root.height + 2 * reach
+        x: -side
+        y: -above
+        width: root.width + 2 * side
+        height: root.height + above + below
 
         property size size: Qt.size(width, height)
-        property rect box: Qt.rect(reach, reach, root.width, root.height)
+        property rect box: Qt.rect(side, above, root.width, root.height)
         property rect crop: root.crop
         property real radius: root.radius
         property real shadow: root.shadow
