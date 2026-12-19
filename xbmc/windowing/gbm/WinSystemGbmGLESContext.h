@@ -121,6 +121,8 @@ public:
   bool EndDVBridgeAtStop();
   bool SetVideoOutput(const VideoPicture* picture) override;
   bool DestroyWindowSystem() override;
+  // Debugging: the next picture of the engine committed is written to this file (raw rows).
+  void RequestScanoutDump(const std::string& path) { m_scanoutDump = path; }
 #endif
 
 protected:
@@ -248,6 +250,7 @@ private:
   bool m_dvVideo = false;
   // The video configured has no Dolby Vision (VideoPicture::doviPlain): the SDR output's.
   bool m_dvPlainVideo = false;
+  std::string m_scanoutDump;
 #endif
 };
 

@@ -181,6 +181,8 @@ inline std::atomic<bool> outputReconfigure{false};
 // restarted title's first picture configures it again, once. Restarts for anything else
 // (audio passthrough) are Kodi's own and stay as they are. (WinSystemGbmGLESContext)
 void RestartForOutput();
+// Debugging: the next engine picture committed is written to this file (raw rows).
+void RequestScanoutDump(const std::string& path);
 
 // The render manager: the first picture of a title restarted for another output.
 inline bool OutputReconfigure()

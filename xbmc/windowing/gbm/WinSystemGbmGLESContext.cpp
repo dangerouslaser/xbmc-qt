@@ -80,6 +80,9 @@ extern "C"
 
 #include <drm_fourcc.h>
 #include <gbm.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 using namespace KODI::WINDOWING::GBM;
@@ -208,6 +211,43 @@ bool CWinSystemGbmGLESContext::SetFullScreen(bool fullScreen,
 
   return true;
 }
+
+#ifdef HAVE_DVBRIDGE
+namespace
+{
+// Debugging: the rows of a linear scanout buffer the display shows, written as they are.
+void DumpScanout(gbm_bo* bo, const std::string& path)
+{
+  const int fd = bo ? gbm_bo_get_fd(bo) : -1;
+  if (fd < 0)
+    return;
+  const uint32_t stride = gbm_bo_get_stride(bo), height = gbm_bo_get_height(bo);
+  const size_t row = static_cast<size_t>(gbm_bo_get_width(bo)) * 4, size = size_t{stride} * height;
+  void* map = mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0);
+  FILE* file = map != MAP_FAILED ? fopen(path.c_str(), "wb") : nullptr;
+  if (file)
+  {
+    dma_buf_sync sync{DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+    ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+    for (uint32_t y = 0; y < height; ++y)
+      fwrite(static_cast<const char*>(map) + size_t{y} * stride, 1, row, file);
+    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+    ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+    fclose(file);
+  }
+  CLog::Log(LOGINFO, "Scanout dump: {} {}", path, file ? "written" : "failed");
+  if (map != MAP_FAILED)
+    munmap(map, size);
+  close(fd);
+}
+} // namespace
+
+void DVBRIDGE::RequestScanoutDump(const std::string& path)
+{
+  if (auto* window = dynamic_cast<CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem()))
+    window->RequestScanoutDump(path);
+}
+#endif
 
 void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 {
@@ -339,6 +379,8 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
         drm->WaitDVRefresh();
       presented = presented && FlipDVBridgePage(m_dvState, false, m_dvBridge->GetPrivateScanout(),
                                                 queue ? &queued : nullptr);
+      if (presented && !m_scanoutDump.empty())
+        DumpScanout(m_dvBridge->GetPrivateScanout(), std::exchange(m_scanoutDump, {}));
       if (packetStaged)
         TunnelHDR10PlusPresented(presented);
       else if (hdr10)

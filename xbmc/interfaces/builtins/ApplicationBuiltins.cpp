@@ -25,6 +25,9 @@
 #include "utils/URIUtils.h"
 #include "utils/Variant.h"
 #include "utils/log.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
+#endif
 
 #include <stdlib.h>
 
@@ -208,9 +211,24 @@ static int WakeOnLAN(const std::vector<std::string>& params)
 ///  \table_end
 ///
 
+#ifdef HAVE_DVBRIDGE
+/*! \brief Debugging: write the next engine picture committed to a file.
+ *  \param params The parameters.
+ *  \details params[0] = the file.
+ */
+static int DumpScanout(const std::vector<std::string>& params)
+{
+  DVBRIDGE::RequestScanoutDump(params[0]);
+  return 0;
+}
+#endif
+
 CBuiltins::CommandMap CApplicationBuiltins::GetOperations() const
 {
   return {
+#ifdef HAVE_DVBRIDGE
+           {"dumpscanout", {"Debugging: write the next engine picture shown to a file", 1, DumpScanout}},
+#endif
            {"extract", {"Extracts the specified archive", 1, Extract}},
            {"mute", {"Mute the player", 0, Mute}},
            {"notifyall", {"Notify all connected clients", 2, NotifyAll}},
