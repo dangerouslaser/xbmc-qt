@@ -1019,8 +1019,9 @@ FocusScope {
     // It comes in when its level is put in front, and goes when another is:
     // going in, the level left recedes and the next rises; going back, the
     // level left sinks and the one before grows back. Only the levels in
-    // sight, the live one and the one before it hold their images; the
-    // others keep their delegates.
+    // sight, the live one and the two before it hold their images (a level
+    // given its images while hidden uploads them all in the frame it shows);
+    // the others keep their delegates.
     Repeater {
         model: media.levels
         delegate: Item {
@@ -1030,7 +1031,7 @@ FocusScope {
             readonly property var shape: nav.shapeOf(level.content, level.view.id, level.path)
             readonly property bool front: nav.frontLevel === level
             readonly property bool imaged: nav.visible && (presence > 0 || level.live
-                                                           || level.depth >= 0 && level.depth === nav.liveDepth - 1)
+                                                           || level.depth >= 0 && level.depth >= nav.liveDepth - 2)
             // its current tile shows focus: in front, or live while the next is awaited
             readonly property bool focused: nav.activeFocus && (front || level.live && nav.frontLevel === null)
             readonly property alias wall: wall
