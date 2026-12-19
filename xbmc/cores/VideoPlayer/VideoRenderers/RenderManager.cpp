@@ -61,6 +61,9 @@ CRenderManager::CRenderManager(CDVDClock &clock, IRenderMsg *player) :
 
 CRenderManager::~CRenderManager()
 {
+#ifdef HAVE_DVBRIDGE
+  ReleasePresenter();
+#endif
   delete m_pRenderer;
 }
 
@@ -197,6 +200,9 @@ bool CRenderManager::Configure(const VideoPicture& picture, float fps, unsigned 
 
 bool CRenderManager::Configure()
 {
+#ifdef HAVE_DVBRIDGE
+  ReleasePresenter();
+#endif
   // lock all interfaces
   std::unique_lock lock(m_statelock);
   std::unique_lock lock2(m_presentlock);
@@ -345,41 +351,10 @@ void CRenderManager::FrameMove()
   }
   {
     std::unique_lock lock2(m_presentlock);
-
-    if (m_queued.empty())
-    {
-      m_presentstep = PRESENT_IDLE;
-    }
-    else
-    {
-      m_presentTimer.Set(1000ms);
-    }
-
-    if (m_presentstep == PRESENT_READY)
-      PrepareNextRender();
-
-    if (m_presentstep == PRESENT_FLIP)
-    {
-      m_presentstep = PRESENT_FRAME;
-      m_presentevent.notifyAll();
-    }
-
-    // release all previous
-    for (std::deque<int>::iterator it = m_discard.begin(); it != m_discard.end(); )
-    {
-      // renderer may want to keep the frame for postprocessing
-      if (!m_pRenderer->NeedBuffer(*it) || !m_bRenderGUI)
-      {
-        m_pRenderer->ReleaseBuffer(*it);
-        m_overlays.Release(*it);
-        m_free.push_back(*it);
-        it = m_discard.erase(it);
-      }
-      else
-        ++it;
-    }
-
-    m_playerPort->UpdateRenderBuffers(m_queued.size(), m_discard.size(), m_free.size());
+#ifdef HAVE_DVBRIDGE
+    if (!m_presenterEngaged)
+#endif
+      AdvancePresentation();
     m_bRenderGUI = true;
   }
 
@@ -409,6 +384,92 @@ void CRenderManager::FrameMove()
   }
 #endif
 }
+
+void CRenderManager::AdvancePresentation()
+{
+  if (m_queued.empty())
+  {
+    m_presentstep = PRESENT_IDLE;
+  }
+  else
+  {
+    m_presentTimer.Set(1000ms);
+  }
+
+  if (m_presentstep == PRESENT_READY)
+    PrepareNextRender();
+
+  if (m_presentstep == PRESENT_FLIP)
+  {
+    m_presentstep = PRESENT_FRAME;
+    m_presentevent.notifyAll();
+  }
+
+  // release all previous
+  for (std::deque<int>::iterator it = m_discard.begin(); it != m_discard.end(); )
+  {
+    // renderer may want to keep the frame for postprocessing
+    if (!m_pRenderer->NeedBuffer(*it) || !m_bRenderGUI)
+    {
+      m_pRenderer->ReleaseBuffer(*it);
+      m_overlays.Release(*it);
+      m_free.push_back(*it);
+      it = m_discard.erase(it);
+    }
+    else
+      ++it;
+  }
+
+  m_playerPort->UpdateRenderBuffers(m_queued.size(), m_discard.size(), m_free.size());
+}
+
+void CRenderManager::PresentationDone()
+{
+  if (m_presentstep == PRESENT_FRAME)
+  {
+    if (m_Queue[m_presentsource].presentmethod == PRESENT_METHOD_BOB)
+      m_presentstep = PRESENT_FRAME2;
+    else
+      m_presentstep = PRESENT_IDLE;
+  }
+  else if (m_presentstep == PRESENT_FRAME2)
+    m_presentstep = PRESENT_IDLE;
+
+  if (m_presentstep == PRESENT_IDLE)
+  {
+    if (!m_queued.empty())
+      m_presentstep = PRESENT_READY;
+  }
+
+  m_presentevent.notifyAll();
+}
+
+#ifdef HAVE_DVBRIDGE
+bool CRenderManager::PresenterTake(DVPresenterFrame& frame)
+{
+  std::unique_lock lock(m_presentlock);
+  if (!m_presenterEngaged || !m_pRenderer)
+    return false;
+  AdvancePresentation();
+  const bool picture = m_pRenderer->GetDVPicture(m_presentsource, frame);
+  PresentationDone();
+  return picture;
+}
+
+void CRenderManager::SetPresenterEngaged(bool engaged)
+{
+  std::unique_lock lock(m_presentlock);
+  m_presenterEngaged = engaged;
+  m_presentevent.notifyAll();
+}
+
+void CRenderManager::ReleasePresenter()
+{
+  if (auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
+          CServiceBroker::GetWinSystem()))
+    window->ReleaseDVPresenterSource(this);
+}
+#endif
 
 void CRenderManager::PreInit()
 {
@@ -461,6 +522,9 @@ void CRenderManager::UnInit()
     }
   }
 
+#ifdef HAVE_DVBRIDGE
+  ReleasePresenter();
+#endif
   std::unique_lock lock(m_statelock);
 
   m_overlays.UnInit();
@@ -489,6 +553,9 @@ bool CRenderManager::Flush(bool wait, bool saveBuffers)
   if (CServiceBroker::GetAppMessenger()->IsProcessThread())
   {
     CLog::Log(LOGDEBUG, "{} - flushing renderer", __FUNCTION__);
+#ifdef HAVE_DVBRIDGE
+    ReleasePresenter();
+#endif
 
 // fix deadlock on Windows only when is enabled 'Sync playback to display'
 #ifndef TARGET_WINDOWS
@@ -690,21 +757,40 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
     return;
 
   bool presented = false;
+  bool presenter = false;
+#ifdef HAVE_DVBRIDGE
+  {
+    std::unique_lock lock(m_presentlock);
+    presenter = m_presenterEngaged;
+  }
+#endif
   if (!gui || m_pRenderer->IsGuiLayer())
   {
 #ifdef HAVE_DVBRIDGE
-    if (auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(CServiceBroker::GetWinSystem()))
+    auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
+        CServiceBroker::GetWinSystem());
+    if (window)
       window->SetDVBridgeOverlays(m_renderDebug || m_overlays.HasVisibleOverlay(m_presentsource),
                                   m_overlays.HasHDROverlay(m_presentsource), m_renderDebug);
-#endif
-    SPresent& m = m_Queue[m_presentsource];
-
-    if( m.presentmethod == PRESENT_METHOD_BOB )
-      PresentFields(clear, flags, alpha);
-    else if( m.presentmethod == PRESENT_METHOD_BLEND )
-      PresentBlend(clear, flags, alpha);
+    // The window's presenter shows the frames: where they go is all that is done here.
+    if (presenter)
+      m_pRenderer->PlaceDVPicture();
     else
-      PresentSingle(clear, flags, alpha);
+#endif
+    {
+      SPresent& m = m_Queue[m_presentsource];
+
+      if( m.presentmethod == PRESENT_METHOD_BOB )
+        PresentFields(clear, flags, alpha);
+      else if( m.presentmethod == PRESENT_METHOD_BLEND )
+        PresentBlend(clear, flags, alpha);
+      else
+        PresentSingle(clear, flags, alpha);
+    }
+#ifdef HAVE_DVBRIDGE
+    if (window && !presenter)
+      window->OfferDVPresenterSource(this);
+#endif
 
     presented = true;
   }
@@ -767,28 +853,10 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
     }
   }
 
-  const SPresent& m = m_Queue[m_presentsource];
-
+  if (!presenter)
   {
     std::unique_lock lock(m_presentlock);
-
-    if (m_presentstep == PRESENT_FRAME)
-    {
-      if (m.presentmethod == PRESENT_METHOD_BOB)
-        m_presentstep = PRESENT_FRAME2;
-      else
-        m_presentstep = PRESENT_IDLE;
-    }
-    else if (m_presentstep == PRESENT_FRAME2)
-      m_presentstep = PRESENT_IDLE;
-
-    if (m_presentstep == PRESENT_IDLE)
-    {
-      if (!m_queued.empty())
-        m_presentstep = PRESENT_READY;
-    }
-
-    m_presentevent.notifyAll();
+    PresentationDone();
   }
 }
 

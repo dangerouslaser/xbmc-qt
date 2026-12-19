@@ -12,6 +12,7 @@
 #include "cores/VideoPlayer/DVDCodecs/DVDCodecUtils.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/VAAPI.h"
 #ifdef HAVE_DVBRIDGE
+#include "../DVPresenterFrame.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
 #endif
 #include "settings/AdvancedSettings.h"
@@ -180,20 +181,19 @@ bool CRendererVAAPIGLES::RenderHook(int idx)
 }
 
 #ifdef HAVE_DVBRIDGE
-bool CRendererVAAPIGLES::RenderDVBridge(int idx)
+bool CRendererVAAPIGLES::GetDVPicture(int idx, DVPresenterFrame& frame)
 {
   // Native decoder surfaces only. Postprocessed/cropped/rotated images need
   // their own explicit metadata/geometry mapping and must not fall back here.
-  if (!m_isVAAPIBuffer || m_textureTarget != GL_TEXTURE_2D || m_renderOrientation != 0)
+  if (!m_dvRequested || !m_isVAAPIBuffer || m_textureTarget != GL_TEXTURE_2D ||
+      m_renderOrientation != 0)
     return false;
-  auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
-      CServiceBroker::GetWinSystem());
   auto& buffer = m_buffers[idx];
   auto* picture = dynamic_cast<CVaapiRenderPicture*>(buffer.videoBuffer);
-  if (!window || !picture || !picture->valid || !buffer.doviMetadata.Data() ||
+  if (!picture || !picture->valid || !buffer.doviMetadata.Data() ||
       buffer.doviPts == DVD_NOPTS_VALUE)
     return false;
-  CDVBridgeGLES::Layer layer{};
+  CDVBridgeGLES::Layer& layer = frame.layer;
   switch (m_vaapiFourcc)
   {
     case VA_FOURCC_NV12: layer.format = CDVBridgeGLES::Format::NV12; break;
@@ -205,19 +205,49 @@ bool CRendererVAAPIGLES::RenderDVBridge(int idx)
   layer.pts = buffer.doviPts;
   layer.vaDisplay = picture->vadsp;
   layer.vaSurface = picture->procPic.videoSurface;
+  picture->Acquire();
   layer.vaOwner = picture;
   layer.chromaPosition = picture->DVDPic.chroma_position;
   layer.pairedSiting = picture->DVDPic.doviElSkipped;
   layer.sequence = buffer.doviSequence;
   layer.hlg = picture->DVDPic.doviPlain == DVBRIDGE::PLAIN_HLG;
+  frame.enhancement = buffer.doviEnhancement;
+  frame.metadata = buffer.doviMetadata;
+  return true;
+}
+
+bool CRendererVAAPIGLES::DVGeometry(dvbridge_geometry& geometry) const
+{
   if (m_sourceRect.x1 != 0 || m_sourceRect.y1 != 0 ||
       m_sourceRect.Width() != m_sourceWidth || m_sourceRect.Height() != m_sourceHeight)
     return false;
-  dvbridge_geometry geometry{layer.width, layer.height,
+  geometry = {static_cast<int>(m_sourceWidth), static_cast<int>(m_sourceHeight),
       static_cast<int>(std::lround(m_destRect.x1)), static_cast<int>(std::lround(m_destRect.y1)),
       static_cast<int>(std::lround(m_destRect.Width())),
       static_cast<int>(std::lround(m_destRect.Height()))};
-  return window->RenderDVBridge(layer, buffer.doviEnhancement.get(), buffer.doviMetadata, geometry);
+  return true;
+}
+
+void CRendererVAAPIGLES::PlaceDVPicture()
+{
+  auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
+      CServiceBroker::GetWinSystem());
+  if (!window || !m_bConfigured)
+    return;
+  ManageRenderArea();
+  dvbridge_geometry geometry;
+  window->PlaceDVPicture(DVGeometry(geometry) ? &geometry : nullptr);
+}
+
+bool CRendererVAAPIGLES::RenderDVBridge(int idx)
+{
+  auto* window = dynamic_cast<KODI::WINDOWING::GBM::CWinSystemGbmGLESContext*>(
+      CServiceBroker::GetWinSystem());
+  DVPresenterFrame frame;
+  dvbridge_geometry geometry;
+  if (!window || !GetDVPicture(idx, frame) || !DVGeometry(geometry))
+    return false;
+  return window->RenderDVBridge(frame.layer, frame.enhancement.get(), frame.metadata, geometry);
 }
 #endif
 

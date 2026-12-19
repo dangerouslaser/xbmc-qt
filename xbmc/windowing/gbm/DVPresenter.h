@@ -1,0 +1,165 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+namespace KODI
+{
+namespace WINDOWING
+{
+namespace GBM
+{
+
+/*!
+ * \brief KODI_PRESENT_THREAD=1: native Dolby Vision playback is presented by a thread of its own
+ *
+ * While engaged, the presenter runs one refresh after another: the video frame for it, the
+ * engine's picture of it with the newest GUI the main loop published, and its commit. The main
+ * loop publishes its GUI and is woken by each refresh; a main loop that is late does not hold
+ * the video back.
+ *
+ * Ownership: the display, the engine and the render manager's presentation belong to the
+ * presenter while it is engaged, and to the main thread otherwise. Anything else that has to
+ * touch them parks it first (Park(): it returns once no refresh runs); only the main thread
+ * engages it again, from a state it has checked.
+ */
+class CDVPresenter
+{
+public:
+  //! One refresh, on the presenter thread. False: the presenter parks itself (Yielded()).
+  using Refresh = std::function<bool()>;
+
+  static bool Enabled();
+
+  explicit CDVPresenter(Refresh refresh);
+  ~CDVPresenter();
+  CDVPresenter(const CDVPresenter&) = delete;
+  CDVPresenter& operator=(const CDVPresenter&) = delete;
+
+  void Engage();
+  //! No-op on the presenter thread itself
+  void Park(const char* reason);
+  bool Engaged() const { return m_engaged.load(); }
+  //! The presenter parked itself since the last call
+  bool TakeYielded();
+  bool OnPresenterThread() const { return std::this_thread::get_id() == m_threadId; }
+
+  //! Main loop: its iteration for this refresh is done, then it waits for the next refresh
+  void MainDone();
+  void WaitRefresh(std::chrono::milliseconds timeout);
+
+  //! Presenter: waits for the main loop's iteration for this refresh, until the deadline
+  bool WaitMain(std::chrono::steady_clock::time_point deadline);
+  //! Presenter: the vertical blank its refresh ended at (CLOCK_MONOTONIC)
+  void Shown(uint64_t sequence, uint64_t ns, int64_t periodNs);
+  uint64_t LastSequence() const { return m_sequence.load(); }
+  uint64_t LastVBlankNs() const { return m_vblankNs.load(); }
+  //! When the GUI published now is shown (the next refresh's vertical blank)
+  bool NextPresentation(int64_t& timeNs, int64_t& periodNs) const;
+
+  //! Presenter: one refresh's account, logged every 10 s with KODI_FRAME_STATS
+  struct Refreshed
+  {
+    bool picture{false}; // a video frame was there
+    bool committed{false}; // a new picture was committed
+    bool held{false}; // the picture on screen stayed
+    bool guiNew{false}; // a newly published GUI went with it
+    bool mainLate{false}; // the main loop missed the deadline
+    double waitMainMs{0}, prepareMs{0}, commitMs{0};
+  };
+  void Account(const Refreshed& refreshed);
+
+private:
+  void Run();
+  void Report();
+
+  Refresh m_refresh;
+  mutable std::mutex m_lock;
+  std::condition_variable m_wake; // to the presenter
+  std::condition_variable m_done; // from the presenter
+  enum class State
+  {
+    PARKED,
+    ENGAGED,
+    STOPPING
+  } m_state{State::PARKED};
+  std::atomic<bool> m_engaged{false};
+  bool m_running{false};
+  bool m_yielded{false};
+  uint64_t m_refreshes{0};
+  uint64_t m_mainSeenRefresh{0};
+  uint64_t m_mainDone{0};
+  uint64_t m_mainMark{0};
+  std::thread m_thread;
+  std::thread::id m_threadId;
+
+  std::atomic<uint64_t> m_sequence{0};
+  std::atomic<uint64_t> m_vblankNs{0};
+  std::atomic<int64_t> m_periodNs{0};
+
+  struct Stats
+  {
+    std::chrono::steady_clock::time_point since{};
+    uint64_t firstSequence{0};
+    unsigned refreshes{0}, committed{0}, held{0}, empty{0}, guiNew{0}, mainLate{0};
+    unsigned missed{0};
+    std::vector<double> waitMain, prepare, commit;
+    double cpuMs{0};
+  } m_stats;
+  uint64_t m_statsSequence{0};
+  double m_cpuStartMs{0};
+};
+
+/*!
+ * \brief The GUI frames the main loop hands to the presenter: three buffers, the newest wins
+ *
+ * One is the presenter's (its engine was given it last), one may wait for it, and the main loop
+ * draws into the third. A frame published before the presenter took the one before replaces it.
+ */
+class CDVGuiMailbox
+{
+public:
+  static constexpr unsigned kSlots = 3;
+  struct Frame
+  {
+    unsigned slot{0};
+    bool empty{true};
+    uint64_t writes{0};
+  };
+
+  //! Presenter parked: it starts with this frame
+  void Start(const Frame& front);
+  //! Main thread: where the next GUI frame is drawn
+  unsigned Back() const;
+  //! Main thread: the frame drawn into Back() is complete and flushed
+  void Publish(bool empty, uint64_t writes);
+  //! Presenter: the newest frame; fresh when published since the last call
+  Frame Take(bool& fresh);
+  //! Presenter parked: the newest frame
+  Frame Latest() const;
+
+private:
+  mutable std::mutex m_lock;
+  Frame m_front;
+  std::optional<Frame> m_pending;
+  unsigned m_back{1};
+};
+
+} // namespace GBM
+} // namespace WINDOWING
+} // namespace KODI

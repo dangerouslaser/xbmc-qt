@@ -12,6 +12,9 @@
 #include "DebugRenderer.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodec.h"
 #include "cores/VideoPlayer/VideoRenderers/BaseRenderer.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/VideoRenderers/DVPresenterSource.h"
+#endif
 #include "cores/VideoPlayer/VideoRenderers/OverlayRenderer.h"
 #include "cores/VideoSettings.h"
 #include "threads/CriticalSection.h"
@@ -63,6 +66,9 @@ protected:
 };
 
 class CRenderManager
+#ifdef HAVE_DVBRIDGE
+  : public IDVPresenterSource
+#endif
 {
 public:
   CRenderManager(CDVDClock &clock, IRenderMsg *player);
@@ -137,6 +143,11 @@ public:
    * Video player call this on flush in order to discard any queued frames
    */
   void DiscardBuffer();
+
+#ifdef HAVE_DVBRIDGE
+  bool PresenterTake(DVPresenterFrame& frame) override;
+  void SetPresenterEngaged(bool engaged) override;
+#endif
 
   void SetDelay(int delay) { m_videoDelay = delay; }
   int GetDelay() { return m_videoDelay; }
@@ -245,6 +256,15 @@ protected:
   bool m_probeControls{true};
   unsigned m_probeFrames{0};
 #endif
+#ifdef HAVE_DVBRIDGE
+  // The window's presenter thread chooses and presents the frames (m_presentlock).
+  bool m_presenterEngaged{false};
+  void ReleasePresenter();
+#endif
+  // FrameMove()'s part: the frame to show next and the release of those shown before.
+  void AdvancePresentation();
+  // Render()'s part: the frame chosen has been presented.
+  void PresentationDone();
   XbmcThreads::EndTime<> m_presentTimer;
   bool m_forceNext = false;
   int m_presentsource = 0;

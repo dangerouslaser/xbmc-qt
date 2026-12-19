@@ -50,6 +50,10 @@ struct CaptureSpec;
 struct CaptureResult;
 } // namespace KODI::RENDERING::CAPTURE
 
+#ifdef HAVE_DVBRIDGE
+struct DVPresenterFrame;
+#endif
+
 class CBaseRenderer
 {
 public:
@@ -99,6 +103,14 @@ public:
   virtual bool Supports(ESCALINGMETHOD method) const = 0;
 
   virtual bool WantsDoublePass() { return false; }
+
+#ifdef HAVE_DVBRIDGE
+  //! KODI_PRESENT_THREAD: the Vulkan engine's input for the picture in buffer idx, for the
+  //! window's presenter thread. False: this renderer's pictures are not the engine's.
+  virtual bool GetDVPicture(int idx, DVPresenterFrame& frame) { return false; }
+  //! Main thread, the presenter engaged: where the pictures go, for the window.
+  virtual void PlaceDVPicture() {}
+#endif
 
   void SetFps(float fps) { m_fps = fps; }
   void SetViewMode(int viewMode);

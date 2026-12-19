@@ -30,6 +30,10 @@ namespace VAAPI
 class IVaapiWinSystem;
 }
 
+#ifdef HAVE_DVBRIDGE
+struct dvbridge_geometry;
+#endif
+
 class CRendererVAAPIGLES : public CLinuxRendererGLES
 {
 public:
@@ -45,12 +49,18 @@ public:
   bool ConfigChanged(const VideoPicture &picture) override;
   void ReleaseBuffer(int idx) override;
   bool NeedBuffer(int idx) override;
+#ifdef HAVE_DVBRIDGE
+  bool GetDVPicture(int idx, DVPresenterFrame& frame) override;
+  void PlaceDVPicture() override;
+#endif
 
 protected:
   bool LoadShadersHook() override;
   bool RenderHook(int idx) override;
 #ifdef HAVE_DVBRIDGE
   bool RenderDVBridge(int idx) override;
+  // False: the engine does not place this picture (a cropped source).
+  bool DVGeometry(dvbridge_geometry& geometry) const;
 #endif
   void AfterRenderHook(int idx) override;
 

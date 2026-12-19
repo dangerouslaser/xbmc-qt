@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "DVPresenter.h"
 #include "WinSystemGbmEGLContext.h"
 #include "cores/VideoPlayer/VideoRenderers/FrameBufferObject.h"
 #include "rendering/gles/RenderSystemGLES.h"
@@ -15,11 +16,15 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 #ifdef HAVE_DVBRIDGE
 #include "cores/VideoPlayer/VideoRenderers/DVBridgeGLES.h"
+#include "cores/VideoPlayer/VideoRenderers/DVPresenterSource.h"
+#include "cores/VideoPlayer/VideoRenderers/DVPrivateOverlay.h"
 #include "drm/DVBridgeState.h"
 
 namespace DVBRIDGE
@@ -44,7 +49,7 @@ class CWinSystemGbmGLESContext : public CWinSystemGbmEGLContext, public CRenderS
 {
 public:
   CWinSystemGbmGLESContext();
-  ~CWinSystemGbmGLESContext() override = default;
+  ~CWinSystemGbmGLESContext() override;
 
   static void Register();
   using CWinSystemGbm::Register;
@@ -68,6 +73,7 @@ public:
   float GetFrameLatencyAdjustment() override;
   void SetViewPort(const CRect& viewPort) override;
   void SetScissors(const CRect& rect) override;
+  bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs) override;
 #ifdef HAVE_DVBRIDGE
   static bool DVBridgeRequested(const VideoPicture* picture);
   bool BeginDVBridge();
@@ -122,7 +128,19 @@ public:
   bool SetVideoOutput(const VideoPicture* picture) override;
   bool DestroyWindowSystem() override;
   // Debugging: the next picture of the engine committed is written to this file (raw rows).
-  void RequestScanoutDump(const std::string& path) { m_scanoutDump = path; }
+  void RequestScanoutDump(const std::string& path)
+  {
+    std::unique_lock lock(m_scanoutDumpLock);
+    m_scanoutDump = path;
+  }
+  // KODI_PRESENT_THREAD=1 (DVPresenter.h): the render manager whose frames went to the engine;
+  // the presenter shows them once the output is steady.
+  void OfferDVPresenterSource(IDVPresenterSource* source) { m_presenterSource = source; }
+  // The presenter stops showing this source's frames, and forgets it.
+  void ReleaseDVPresenterSource(IDVPresenterSource* source);
+  // Main thread, the presenter engaged: where the pictures go (null: the engine cannot place
+  // them).
+  void PlaceDVPicture(const dvbridge_geometry* geometry);
 #endif
 
 protected:
@@ -149,21 +167,40 @@ private:
     GUI_DRIVER,
     GUI_LAYOUT_COUNT
   };
+  // The GUI framebuffer's storage: one buffer, or with the presenter three (CDVGuiMailbox) of
+  // the same layout. The first is the framebuffer's own texture's.
+  struct GuiBuffer
+  {
+    struct gbm_bo* bo{nullptr};
+    EGLImageKHR image{EGL_NO_IMAGE_KHR};
+    int fd{-1};
+    uint32_t planes{0};
+    uint32_t strides[4]{};
+    uint32_t offsets[4]{};
+    uint64_t modifier{0};
+    GLuint texture{0};
+    // Nothing is drawn in it (m_guiFboClean of the frame last drawn into it).
+    bool clean{false};
+  };
   bool ShareGuiBuffer(gbm_device* device,
                       int width,
                       int height,
                       GuiLayout layout,
                       const std::vector<uint64_t>& modifiers,
+                      GuiBuffer& buffer,
                       std::string& failure);
   void ReleaseGuiBuffer();
   void CleanupGuiFbo();
-  struct gbm_bo* m_guiBo{nullptr};
-  EGLImageKHR m_guiImage{EGL_NO_IMAGE_KHR};
-  int m_guiBoFd{-1};
-  uint32_t m_guiBoPlanes{0};
-  uint32_t m_guiBoStrides[4]{};
-  uint32_t m_guiBoOffsets[4]{};
-  uint64_t m_guiBoModifier{0};
+  // The engine could not import the GUI buffer's layout.
+  void RefuseGuiLayout();
+  GuiBuffer m_guiBuffers[CDVGuiMailbox::kSlots];
+  unsigned m_guiBufferCount{0};
+  // The buffer the main thread presents itself, and the one attached to the framebuffer.
+  unsigned m_guiSlot{0};
+  unsigned m_guiAttached{0};
+  // This frame's GUI was drawn into m_guiDrawSlot.
+  bool m_guiSlotDrawn{false};
+  unsigned m_guiDrawSlot{0};
   GuiLayout m_guiLayout{GUI_LINEAR};
   // Layouts the engine could not import (bits by GuiLayout): not allocated again.
   unsigned m_guiLayoutsRefused{0};
@@ -250,7 +287,35 @@ private:
   bool m_dvVideo = false;
   // The video configured has no Dolby Vision (VideoPicture::doviPlain): the SDR output's.
   bool m_dvPlainVideo = false;
+  std::mutex m_scanoutDumpLock;
   std::string m_scanoutDump;
+
+  // The GUI as the engine is given it (its buffer, or none when empty).
+  DVPrivateOverlay GuiOverlay(unsigned slot, bool empty, uint64_t writes) const;
+  // PresentRender()'s commit of the engine's picture (or of the held one), on either thread.
+  bool PresentDVFrame();
+  // KODI_PRESENT_THREAD=1: the presenter runs while native video output is steady.
+  bool PresenterSteady(bool engaging) const;
+  void EngagePresenter();
+  // Any thread: the presenter stops; the main thread presents again.
+  void HoldPresenter(const char* reason);
+  // Main thread: the GUI buffer the presenter was given last is the main thread's again.
+  void ResumeFromPresenter();
+  // Main thread, the presenter engaged: the GUI drawn is published and the next refresh awaited.
+  void PresentWithPresenter();
+  // Presenter thread: one refresh.
+  bool PresenterRefresh();
+  std::unique_ptr<CDVPresenter> m_presenter;
+  CDVGuiMailbox m_guiMailbox;
+  std::atomic<IDVPresenterSource*> m_presenterSource{nullptr};
+  std::mutex m_presenterPlacement;
+  dvbridge_geometry m_presenterGeometry{};
+  bool m_presenterPlaced{false};
+  int64_t m_presenterPeriodNs{0};
+  bool m_presenterWasEngaged{false};
+  std::atomic<bool> m_presenterRefused{false};
+  unsigned m_presenterUnprepared{0};
+  XbmcThreads::EndTime<> m_presenterRetry;
 #endif
 };
 

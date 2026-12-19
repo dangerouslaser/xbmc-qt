@@ -7,6 +7,7 @@
  */
 
 #include "WinSystemGbmGLESContext.h"
+#include "cores/VideoPlayer/VideoRenderers/DVPresenterFrame.h"
 #include "cores/VideoPlayer/VideoRenderers/DVPrivateOverlay.h"
 #include "cores/VideoPlayer/VideoRenderers/DVEngineSettings.h"
 #include "cores/VideoPlayer/VideoRenderers/DVPrivateVulkan.h"
@@ -94,6 +95,14 @@ CWinSystemGbmGLESContext::CWinSystemGbmGLESContext()
 {
 }
 
+CWinSystemGbmGLESContext::~CWinSystemGbmGLESContext()
+{
+#ifdef HAVE_DVBRIDGE
+  HoldPresenter("the window system ends");
+  m_presenter.reset();
+#endif
+}
+
 void CWinSystemGbmGLESContext::Register()
 {
   CWindowSystemFactory::RegisterWindowSystem(CreateWinSystem, "gbm");
@@ -127,6 +136,21 @@ bool CWinSystemGbmGLESContext::InitWindowSystem()
       return false;
     }
   }
+
+#ifdef HAVE_DVBRIDGE
+  if (CDVPresenter::Enabled())
+  {
+    if (!m_presenter)
+      m_presenter = std::make_unique<CDVPresenter>([this] { return PresenterRefresh(); });
+    // The display is the presenter's while it is engaged: anyone else changing it parks it.
+    m_DRM->SetClaim(
+        [this]
+        {
+          if (m_presenter->Engaged() && !m_presenter->OnPresenterThread())
+            HoldPresenter("the display changes");
+        });
+  }
+#endif
 
   bool general, deepColor;
   m_vaapiProxy.reset(GBM::VaapiProxyCreate(m_DRM->GetRenderNodeFileDescriptor()));
@@ -166,6 +190,7 @@ bool CWinSystemGbmGLESContext::SetFullScreen(bool fullScreen,
 {
   bool swap = true;
 #ifdef HAVE_DVBRIDGE
+  HoldPresenter("the mode changes");
   // One HDMI change per transition, when the raster size stays the same: a DV stop held for
   // this refresh restore restores its signal in this mode change, and a refresh switch for a
   // stream that will use native output leaves the mode to the bridge's first commit. Both
@@ -249,6 +274,15 @@ void DVBRIDGE::RequestScanoutDump(const std::string& path)
 }
 #endif
 
+bool CWinSystemGbmGLESContext::GetNextPresentation(int64_t& timeNs, int64_t& periodNs)
+{
+#ifdef HAVE_DVBRIDGE
+  if (m_presenter && m_presenter->Engaged())
+    return m_presenter->NextPresentation(timeNs, periodNs);
+#endif
+  return CWinSystemGbmEGLContext::GetNextPresentation(timeNs, periodNs);
+}
+
 void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 {
   if (!m_bRenderCreated)
@@ -269,6 +303,14 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
       CWinSystemGbm::OnResetDisplay();
     }
   };
+
+  if (m_presenter)
+  {
+    if (m_presenter->Engaged() && !PresenterSteady(false))
+      HoldPresenter("the output changes");
+    if (m_presenterWasEngaged && !m_presenter->Engaged())
+      ResumeFromPresenter();
+  }
 
   if (m_dvExitPending)
   {
@@ -316,85 +358,17 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
   }
   if (m_dvState.Captured())
   {
-    bool presented = false;
-    // EGL's window framebuffer has a bottom-left GL origin, while transport
-    // metadata is indexed from the top-left of the HDMI raster.
-    auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
-    bool queued = false;
-    if (m_dvFrame && m_dvBridge && m_dvBridge->Held())
+    if (m_presenter && m_presenter->Engaged())
     {
-      // The picture on screen was asked for again: there is nothing to commit. The refresh
-      // still passes here, as it does inside a blocking commit, so the main loop keeps its pace.
-      if (drm)
-        drm->WaitDVRefresh();
-      presented = drm != nullptr;
+      PresentWithPresenter();
+      sendPendingDisplayReset();
+      return;
     }
-    else if (m_dvFrame && m_dvBridge && m_dvBridge->GetPrivateScanout())
+    if (PresentDVFrame())
     {
-      // The engine's picture: HDR10 when it made one (its signal), else Dolby Vision; or an
-      // ordinary SDR picture, whose state has no signal to change (SetSignal, SetHDR10Plus).
-      DVBRIDGE::TunnelHDR10Signal signal;
-      const bool hdr10 = DVBRIDGE::playbackTunnelHDR10.load() && DVBRIDGE::CurrentTunnelHDR10(signal);
-      if (DVBRIDGE::playbackTunnelHDR10.load() && !hdr10 && !m_dvTunnelHDR10Warned)
-      {
-        m_dvTunnelHDR10Warned = true;
-        CLog::Log(LOGWARNING, "DVBridge: HDR10 asked for, but the engine made a Dolby Vision picture; sent as Dolby Vision");
-      }
-      // Dolby Vision -> HDR10+: the picture's HDR10+ packet in the same commit as the picture.
-      // Turning HDR10+ on or off is a modeset for the kernel.
-      const bool hdr10plus = hdr10 && DVBRIDGE::playbackTunnelHDR10Plus.load();
-      DVBRIDGE::TunnelHDR10PlusPacket packet;
-      if (hdr10plus)
-        packet = DVBRIDGE::CurrentTunnelHDR10Plus();
-      // Player-led Dolby Vision: the picture the engine made so (DVBRIDGE_TUNNEL_FORMAT lldv).
-      const bool lldvOutput = DVBRIDGE::playbackTunnelLLDV.load();
-      const bool lldv = lldvOutput && DVBRIDGE::pictureLLDV.load();
-      if (lldvOutput && !lldv && !m_dvTunnelLLDVWarned)
-      {
-        m_dvTunnelLLDVWarned = true;
-        CLog::Log(LOGWARNING, "DVBridge: player-led Dolby Vision asked for, but the engine made a "
-                  "Dolby Vision picture; sent as Dolby Vision");
-      }
-      bool toggled = false;
-      presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr, lldv) &&
-                  m_dvState.SetHDR10Plus(*drm, hdr10plus ? &packet : nullptr, toggled);
-      const bool packetStaged = presented && m_dvState.HDR10PlusStaged();
-      if (presented && toggled)
-        drm->RequireDVModeset();
-      // An SDR picture's gamut is signalled with it (the connector's Colorspace); changing it
-      // is a modeset for the kernel.
-      const bool sdrBT2020 = !m_dvState.Tunnel() && DVBRIDGE::pictureSDRBT2020.load();
-      bool gamutChanged = false;
-      presented = presented && m_dvState.SetSDRGamut(*drm, sdrBT2020, gamutChanged);
-      if (presented && gamutChanged)
-        drm->RequireDVModeset();
-      // DV_PRIVATE_NONBLOCK=1: a picture of a stable scanout is queued instead of waited for,
-      // so the next one is prepared while the GPU finishes this one. It is committed one
-      // refresh after its preparation began (the queued flip's completion is that refresh),
-      // always, so every picture takes the same two refreshes from the render manager's
-      // choice to the screen (GetFrameLatencyAdjustment). A mode or signal change and
-      // HDR10+ output commit blocking as ever, after the queued flip.
-      const bool queue = presented && DVQueueing() && drm->DVScanoutStable() && !packetStaged;
-      if (queue)
-        drm->WaitDVRefresh();
-      presented = presented && FlipDVBridgePage(m_dvState, false, m_dvBridge->GetPrivateScanout(),
-                                                queue ? &queued : nullptr);
-      if (presented && !m_scanoutDump.empty())
-        DumpScanout(m_dvBridge->GetPrivateScanout(), std::exchange(m_scanoutDump, {}));
-      if (packetStaged)
-        TunnelHDR10PlusPresented(presented);
-      else if (hdr10)
-        TunnelHDR10Presented(presented);
-      else if (lldvOutput)
-        TunnelLLDVPresented(presented && lldv);
-      else if (sdrBT2020)
-        SDRBT2020Presented(presented);
+      if (m_presenter && m_presenterRetry.IsTimePast() && PresenterSteady(true))
+        EngagePresenter();
     }
-    if (m_dvBridge)
-      m_dvBridge->Presented(presented, queued);
-    m_dvFrame = false;
-    if (presented)
-      m_dvModesetDeferred = false;
     else
     {
       // No commit paced this pass (no picture yet, one the engine does not take, a rejected
@@ -477,6 +451,256 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 }
 
 #ifdef HAVE_DVBRIDGE
+bool CWinSystemGbmGLESContext::PresentDVFrame()
+{
+  bool presented = false;
+  // EGL's window framebuffer has a bottom-left GL origin, while transport
+  // metadata is indexed from the top-left of the HDMI raster.
+  auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  bool queued = false;
+  if (m_dvFrame && m_dvBridge && m_dvBridge->Held())
+  {
+    // The picture on screen was asked for again: there is nothing to commit. The refresh
+    // still passes here, as it does inside a blocking commit, so the main loop keeps its pace.
+    if (drm)
+      drm->WaitDVRefresh();
+    presented = drm != nullptr;
+  }
+  else if (m_dvFrame && m_dvBridge && m_dvBridge->GetPrivateScanout())
+  {
+    // The engine's picture: HDR10 when it made one (its signal), else Dolby Vision; or an
+    // ordinary SDR picture, whose state has no signal to change (SetSignal, SetHDR10Plus).
+    DVBRIDGE::TunnelHDR10Signal signal;
+    const bool hdr10 = DVBRIDGE::playbackTunnelHDR10.load() && DVBRIDGE::CurrentTunnelHDR10(signal);
+    if (DVBRIDGE::playbackTunnelHDR10.load() && !hdr10 && !m_dvTunnelHDR10Warned)
+    {
+      m_dvTunnelHDR10Warned = true;
+      CLog::Log(LOGWARNING, "DVBridge: HDR10 asked for, but the engine made a Dolby Vision picture; sent as Dolby Vision");
+    }
+    // Dolby Vision -> HDR10+: the picture's HDR10+ packet in the same commit as the picture.
+    // Turning HDR10+ on or off is a modeset for the kernel.
+    const bool hdr10plus = hdr10 && DVBRIDGE::playbackTunnelHDR10Plus.load();
+    DVBRIDGE::TunnelHDR10PlusPacket packet;
+    if (hdr10plus)
+      packet = DVBRIDGE::CurrentTunnelHDR10Plus();
+    // Player-led Dolby Vision: the picture the engine made so (DVBRIDGE_TUNNEL_FORMAT lldv).
+    const bool lldvOutput = DVBRIDGE::playbackTunnelLLDV.load();
+    const bool lldv = lldvOutput && DVBRIDGE::pictureLLDV.load();
+    if (lldvOutput && !lldv && !m_dvTunnelLLDVWarned)
+    {
+      m_dvTunnelLLDVWarned = true;
+      CLog::Log(LOGWARNING, "DVBridge: player-led Dolby Vision asked for, but the engine made a "
+                "Dolby Vision picture; sent as Dolby Vision");
+    }
+    bool toggled = false;
+    presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr, lldv) &&
+                m_dvState.SetHDR10Plus(*drm, hdr10plus ? &packet : nullptr, toggled);
+    const bool packetStaged = presented && m_dvState.HDR10PlusStaged();
+    if (presented && toggled)
+      drm->RequireDVModeset();
+    // An SDR picture's gamut is signalled with it (the connector's Colorspace); changing it
+    // is a modeset for the kernel.
+    const bool sdrBT2020 = !m_dvState.Tunnel() && DVBRIDGE::pictureSDRBT2020.load();
+    bool gamutChanged = false;
+    presented = presented && m_dvState.SetSDRGamut(*drm, sdrBT2020, gamutChanged);
+    if (presented && gamutChanged)
+      drm->RequireDVModeset();
+    // DV_PRIVATE_NONBLOCK=1: a picture of a stable scanout is queued instead of waited for,
+    // so the next one is prepared while the GPU finishes this one. It is committed one
+    // refresh after its preparation began (the queued flip's completion is that refresh),
+    // always, so every picture takes the same two refreshes from the render manager's
+    // choice to the screen (GetFrameLatencyAdjustment). A mode or signal change and
+    // HDR10+ output commit blocking as ever, after the queued flip.
+    const bool queue = presented && DVQueueing() && drm->DVScanoutStable() && !packetStaged;
+    if (queue)
+      drm->WaitDVRefresh();
+    presented = presented && FlipDVBridgePage(m_dvState, false, m_dvBridge->GetPrivateScanout(),
+                                              queue ? &queued : nullptr);
+    if (presented)
+    {
+      std::unique_lock lock(m_scanoutDumpLock);
+      if (!m_scanoutDump.empty())
+        DumpScanout(m_dvBridge->GetPrivateScanout(), std::exchange(m_scanoutDump, {}));
+    }
+    if (packetStaged)
+      TunnelHDR10PlusPresented(presented);
+    else if (hdr10)
+      TunnelHDR10Presented(presented);
+    else if (lldvOutput)
+      TunnelLLDVPresented(presented && lldv);
+    else if (sdrBT2020)
+      SDRBT2020Presented(presented);
+  }
+  if (m_dvBridge)
+    m_dvBridge->Presented(presented, queued);
+  m_dvFrame = false;
+  if (presented)
+    m_dvModesetDeferred = false;
+  return presented;
+}
+
+bool CWinSystemGbmGLESContext::PresenterSteady(bool engaging) const
+{
+  const auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  return m_presenterSource.load() && drm && m_dvBridge && m_dvVideo && m_dvState.Captured() &&
+         !m_dvMenu && !m_dvStartup && !m_dvExitPending && !m_dvRestorePending &&
+         !m_dvModesetDeferred && m_nativeGuiCoverage &&
+         m_guiBufferCount == CDVGuiMailbox::kSlots && m_guiRasterReady && !DVQueueing() &&
+         (!engaging || drm->DVScanoutStable());
+}
+
+void CWinSystemGbmGLESContext::EngagePresenter()
+{
+  const drmModeModeInfo* mode = m_DRM->GetSelectedMode();
+  m_presenterPeriodNs = mode && mode->clock ? int64_t{mode->htotal} * mode->vtotal * 1000000 /
+                                                  mode->clock
+                                            : 0;
+  if (m_presenterPeriodNs <= 0)
+    return;
+  m_guiBuffers[m_guiSlot].clean = m_guiFboClean;
+  m_guiMailbox.Start({m_guiSlot, m_guiFboClean, m_guiWrites});
+  m_guiSlotDrawn = false;
+  m_presenterUnprepared = 0;
+  m_presenterSource.load()->SetPresenterEngaged(true);
+  m_presenterWasEngaged = true;
+  m_presenter->Engage();
+}
+
+void CWinSystemGbmGLESContext::HoldPresenter(const char* reason)
+{
+  if (!m_presenter)
+    return;
+  m_presenter->Park(reason);
+  if (auto* source = m_presenterSource.load())
+    source->SetPresenterEngaged(false);
+}
+
+void CWinSystemGbmGLESContext::ResumeFromPresenter()
+{
+  HoldPresenter("resumed");
+  // The newest complete GUI: one drawn this frame and not yet published, else the last published.
+  if (m_guiSlotDrawn)
+    m_guiSlot = m_guiDrawSlot;
+  else
+  {
+    m_guiSlot = m_guiMailbox.Latest().slot;
+    m_guiFboClean = m_guiBuffers[m_guiSlot].clean;
+  }
+  m_guiSlotDrawn = false;
+  m_presenterWasEngaged = false;
+  if (m_presenter->TakeYielded())
+    m_presenterRetry.Set(3s);
+  if (m_presenterRefused.exchange(false))
+    RefuseGuiLayout();
+}
+
+void CWinSystemGbmGLESContext::PresentWithPresenter()
+{
+  if (m_guiSlotDrawn && m_guiRasterReady)
+  {
+    // Implicit sync: flushed, the GUI's writes are fenced on the buffer the engine reads.
+    glFlush();
+    m_guiBuffers[m_guiDrawSlot].clean = m_guiFboClean;
+    m_guiMailbox.Publish(m_guiFboClean, m_guiWrites);
+  }
+  m_guiSlotDrawn = false;
+  m_presenter->MainDone();
+  CFrameStats::CScope stats(CFrameStats::Phase::PRESENT_WAIT);
+  m_presenter->WaitRefresh(100ms);
+}
+
+bool CWinSystemGbmGLESContext::PresenterRefresh()
+{
+  using clock = std::chrono::steady_clock;
+  const auto ms = [](clock::duration duration)
+  { return std::chrono::duration<double, std::milli>(duration).count(); };
+  auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  IDVPresenterSource* source = m_presenterSource.load();
+  if (!drm || !m_dvBridge || !source)
+    return false;
+  CDVPresenter::Refreshed refreshed;
+
+  // The main loop's iteration for this refresh, until a quarter of it (2 to 6 ms) has passed.
+  // (steady_clock is CLOCK_MONOTONIC, the clock of the vertical blank's time.)
+  const auto start = clock::now();
+  uint64_t sequence = 0, vblank = 0;
+  const auto wait = std::chrono::nanoseconds(std::clamp<int64_t>(
+      m_presenterPeriodNs / 4, 2'000'000, 6'000'000));
+  const auto deadline = drm->VBlank(sequence, vblank)
+                            ? clock::time_point(std::chrono::nanoseconds(vblank) + wait)
+                            : start + wait;
+  refreshed.mainLate = !m_presenter->WaitMain(deadline);
+  refreshed.waitMainMs = ms(clock::now() - start);
+
+  const auto prepare = clock::now();
+  DVPresenterFrame frame;
+  refreshed.picture = source->PresenterTake(frame);
+  const CDVGuiMailbox::Frame gui = m_guiMailbox.Take(refreshed.guiNew);
+  dvbridge_geometry geometry;
+  bool placed;
+  {
+    std::unique_lock lock(m_presenterPlacement);
+    geometry = m_presenterGeometry;
+    placed = m_presenterPlaced;
+  }
+  m_dvFrame = false;
+  if (refreshed.picture && placed && drm->DVRetryReady())
+  {
+    DVPrivateOverlay overlay = GuiOverlay(gui.slot, gui.empty, gui.writes);
+    m_dvFrame = m_dvBridge->PrepareHardware(frame.layer, frame.enhancement.get(), frame.metadata,
+                                            geometry, &overlay,
+                                            drm->DVScanoutStable() && !m_dvModesetDeferred);
+    if (!m_dvFrame && m_dvBridge->TakeOverlayRefused())
+    {
+      m_presenterRefused = true;
+      return false;
+    }
+  }
+  // A picture the engine does not prepare again and again (the engine needs the main thread
+  // to start again, or this video is not its): the main loop presents.
+  if (refreshed.picture && !m_dvFrame && ++m_presenterUnprepared > 3)
+    return false;
+  if (m_dvFrame)
+    m_presenterUnprepared = 0;
+  refreshed.prepareMs = ms(clock::now() - prepare);
+
+  const auto commit = clock::now();
+  if (m_dvFrame)
+  {
+    refreshed.held = m_dvBridge->Held();
+    if (!PresentDVFrame())
+    {
+      CLog::Log(LOGWARNING, "Presenter: the commit failed");
+      return false;
+    }
+    refreshed.committed = !refreshed.held;
+  }
+  else
+    drm->WaitDVRefresh();
+  refreshed.commitMs = ms(clock::now() - commit);
+
+  if (drm->VBlank(sequence, vblank))
+    m_presenter->Shown(sequence, vblank, m_presenterPeriodNs);
+  m_presenter->Account(refreshed);
+  return true;
+}
+
+void CWinSystemGbmGLESContext::ReleaseDVPresenterSource(IDVPresenterSource* source)
+{
+  if (m_presenterSource.load() != source)
+    return;
+  HoldPresenter("the video ends");
+  m_presenterSource = nullptr;
+}
+
+void CWinSystemGbmGLESContext::PlaceDVPicture(const dvbridge_geometry* geometry)
+{
+  std::unique_lock lock(m_presenterPlacement);
+  m_presenterPlaced = geometry != nullptr;
+  if (geometry)
+    m_presenterGeometry = *geometry;
+}
+
 bool CWinSystemGbmGLESContext::DVQueueing() const
 {
   return CDRMAtomic::DVNonblock() && m_dvState.Captured() && m_dvVideo && !m_dvMenu &&
@@ -649,14 +873,48 @@ bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& f
     if (layouts[layout].empty() || (m_guiLayoutsRefused & (1u << layout)))
       continue;
     std::string why;
-    if (ShareGuiBuffer(device, width, height, layout, layouts[layout], why))
+    GuiBuffer& first = m_guiBuffers[0];
+    first.texture = m_guiFbo.Texture();
+    if (ShareGuiBuffer(device, width, height, layout, layouts[layout], first, why))
     {
+      m_guiBufferCount = 1;
       CLog::Log(LOGINFO,
                 "Private native GUI raster shared with the Vulkan engine: {}x{} {} layout, "
                 "modifier={:#x}, {} planes{}{}",
-                width, height, GUI_LAYOUT_NAMES[layout], m_guiBoModifier, m_guiBoPlanes,
+                width, height, GUI_LAYOUT_NAMES[layout], first.modifier, first.planes,
                 failure.empty() ? "" : "; not taken: ", failure);
       failure.clear();
+      // The presenter's: two more of the same layout.
+      if (m_presenter)
+      {
+        const std::vector<uint64_t> modifier{first.modifier};
+        for (unsigned slot = 1; slot < CDVGuiMailbox::kSlots; ++slot)
+        {
+          GuiBuffer& buffer = m_guiBuffers[slot];
+          glGenTextures(1, &buffer.texture);
+          glBindTexture(GL_TEXTURE_2D, buffer.texture);
+          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+          glBindTexture(GL_TEXTURE_2D, 0);
+          if (!ShareGuiBuffer(device, width, height, layout, modifier, buffer, why))
+          {
+            CLog::Log(LOGWARNING, "Presenter: no GUI buffer {} ({}); the main loop presents", slot,
+                      why);
+            break;
+          }
+          m_guiBufferCount = slot + 1;
+        }
+        // The framebuffer draws into the first again.
+        if (m_guiFbo.BeginRender())
+        {
+          glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                 first.texture, 0);
+          glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        }
+        m_guiSlot = m_guiAttached = 0;
+      }
       return true;
     }
     failure += StringUtils::Format("{}{} layout: {}", failure.empty() ? "" : "; ",
@@ -668,11 +926,24 @@ bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& f
   return false;
 }
 
+void CWinSystemGbmGLESContext::RefuseGuiLayout()
+{
+  // The engine cannot read this layout: the GUI is drawn again into the next one.
+  CLog::Log(LOGWARNING, "Private native GUI raster: the Vulkan engine refused the {} layout",
+            GUI_LAYOUT_NAMES[m_guiLayout]);
+  m_guiLayoutsRefused |= 1u << m_guiLayout;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  CleanupGuiFbo();
+  m_guiRasterReady = false;
+  CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
+}
+
 bool CWinSystemGbmGLESContext::ShareGuiBuffer(gbm_device* device,
                                               int width,
                                               int height,
                                               GuiLayout layout,
                                               const std::vector<uint64_t>& modifiers,
+                                              GuiBuffer& buffer,
                                               std::string& failure)
 {
   auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
@@ -685,38 +956,38 @@ bool CWinSystemGbmGLESContext::ShareGuiBuffer(gbm_device* device,
     return false;
   }
   if (layout == GUI_DRIVER || layout == GUI_LINEAR)
-    m_guiBo = gbm_bo_create(device, width, height, GBM_FORMAT_ABGR8888,
+    buffer.bo = gbm_bo_create(device, width, height, GBM_FORMAT_ABGR8888,
                             GBM_BO_USE_RENDERING | (layout == GUI_LINEAR ? GBM_BO_USE_LINEAR : 0));
   else
-    m_guiBo = gbm_bo_create_with_modifiers2(device, width, height, GBM_FORMAT_ABGR8888,
+    buffer.bo = gbm_bo_create_with_modifiers2(device, width, height, GBM_FORMAT_ABGR8888,
                                             modifiers.data(), modifiers.size(),
                                             GBM_BO_USE_RENDERING);
-  if (!m_guiBo)
+  if (!buffer.bo)
   {
     failure = StringUtils::Format("GBM buffer failed (errno {})", errno);
     return false;
   }
   m_guiLayout = layout;
-  m_guiBoModifier = gbm_bo_get_modifier(m_guiBo);
-  if (layout == GUI_LINEAR && m_guiBoModifier == DRM_FORMAT_MOD_INVALID)
-    m_guiBoModifier = DRM_FORMAT_MOD_LINEAR;
-  const int planes = gbm_bo_get_plane_count(m_guiBo);
+  buffer.modifier = gbm_bo_get_modifier(buffer.bo);
+  if (layout == GUI_LINEAR && buffer.modifier == DRM_FORMAT_MOD_INVALID)
+    buffer.modifier = DRM_FORMAT_MOD_LINEAR;
+  const int planes = gbm_bo_get_plane_count(buffer.bo);
   if (planes < 1 || planes > static_cast<int>(DVPrivateOverlay::kMaxPlanes) ||
-      (layout == GUI_DRIVER && (planes != 1 || m_guiBoModifier == DRM_FORMAT_MOD_INVALID)))
+      (layout == GUI_DRIVER && (planes != 1 || buffer.modifier == DRM_FORMAT_MOD_INVALID)))
   {
-    failure = StringUtils::Format("{} planes, modifier {:#x}", planes, m_guiBoModifier);
+    failure = StringUtils::Format("{} planes, modifier {:#x}", planes, buffer.modifier);
     return false;
   }
-  m_guiBoPlanes = static_cast<uint32_t>(planes);
+  buffer.planes = static_cast<uint32_t>(planes);
   for (int plane = 0; plane < planes; ++plane)
   {
-    m_guiBoStrides[plane] = gbm_bo_get_stride_for_plane(m_guiBo, plane);
-    m_guiBoOffsets[plane] = gbm_bo_get_offset(m_guiBo, plane);
+    buffer.strides[plane] = gbm_bo_get_stride_for_plane(buffer.bo, plane);
+    buffer.offsets[plane] = gbm_bo_get_offset(buffer.bo, plane);
   }
-  m_guiBoFd = gbm_bo_get_fd(m_guiBo);
-  if (m_guiBoFd < 0)
+  buffer.fd = gbm_bo_get_fd(buffer.bo);
+  if (buffer.fd < 0)
   {
-    failure = StringUtils::Format("dma-buf fd: gbm_bo_get_fd {} (errno {})", m_guiBoFd, errno);
+    failure = StringUtils::Format("dma-buf fd: gbm_bo_get_fd {} (errno {})", buffer.fd, errno);
     return false;
   }
   static constexpr EGLint names[DVPrivateOverlay::kMaxPlanes][5] = {
@@ -732,35 +1003,35 @@ bool CWinSystemGbmGLESContext::ShareGuiBuffer(gbm_device* device,
                             DRM_FORMAT_ABGR8888};
   for (int plane = 0; plane < planes; ++plane)
     attrs.insert(attrs.end(),
-                 {names[plane][0], m_guiBoFd, names[plane][1],
-                  static_cast<EGLint>(m_guiBoOffsets[plane]), names[plane][2],
-                  static_cast<EGLint>(m_guiBoStrides[plane]), names[plane][3],
-                  static_cast<EGLint>(m_guiBoModifier & 0xffffffff), names[plane][4],
-                  static_cast<EGLint>(m_guiBoModifier >> 32)});
+                 {names[plane][0], buffer.fd, names[plane][1],
+                  static_cast<EGLint>(buffer.offsets[plane]), names[plane][2],
+                  static_cast<EGLint>(buffer.strides[plane]), names[plane][3],
+                  static_cast<EGLint>(buffer.modifier & 0xffffffff), names[plane][4],
+                  static_cast<EGLint>(buffer.modifier >> 32)});
   attrs.push_back(EGL_NONE);
-  m_guiImage = create(m_eglContext.GetEGLDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr,
+  buffer.image = create(m_eglContext.GetEGLDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr,
                       attrs.data());
-  if (m_guiImage == EGL_NO_IMAGE_KHR)
+  if (buffer.image == EGL_NO_IMAGE_KHR)
   {
     failure = StringUtils::Format("EGL image: eglCreateImageKHR error {:#x} (modifier {:#x}, {} "
                                   "planes, stride {}, offset {})",
-                                  static_cast<unsigned>(eglGetError()), m_guiBoModifier, planes,
-                                  m_guiBoStrides[0], m_guiBoOffsets[0]);
+                                  static_cast<unsigned>(eglGetError()), buffer.modifier, planes,
+                                  buffer.strides[0], buffer.offsets[0]);
     return false;
   }
-  // The FBO's texture takes the buffer as its storage (its sampling state stays).
+  // The texture takes the buffer as its storage (its sampling state stays).
   GLint texture, framebuffer;
   glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
-  glBindTexture(GL_TEXTURE_2D, m_guiFbo.Texture());
-  target(GL_TEXTURE_2D, m_guiImage);
+  glBindTexture(GL_TEXTURE_2D, buffer.texture);
+  target(GL_TEXTURE_2D, buffer.image);
   glBindTexture(GL_TEXTURE_2D, texture);
   const bool begun = m_guiFbo.BeginRender();
   bool complete = begun;
   GLenum status = 0;
   if (complete)
   {
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_guiFbo.Texture(), 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, buffer.texture, 0);
     status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     complete = status == GL_FRAMEBUFFER_COMPLETE;
   }
@@ -768,14 +1039,14 @@ bool CWinSystemGbmGLESContext::ShareGuiBuffer(gbm_device* device,
   if (!complete)
   {
     failure = begun ? StringUtils::Format("framebuffer: status {:#x} (modifier {:#x})", status,
-                                          m_guiBoModifier)
+                                          buffer.modifier)
                     : "framebuffer: the GUI FBO could not be bound";
     return false;
   }
   // (an error can also be one an earlier GL call left pending)
   if (const GLenum error = glGetError(); error != GL_NO_ERROR)
   {
-    failure = StringUtils::Format("GL error {:#x} pending (modifier {:#x})", error, m_guiBoModifier);
+    failure = StringUtils::Format("GL error {:#x} pending (modifier {:#x})", error, buffer.modifier);
     return false;
   }
   return true;
@@ -783,24 +1054,30 @@ bool CWinSystemGbmGLESContext::ShareGuiBuffer(gbm_device* device,
 
 void CWinSystemGbmGLESContext::ReleaseGuiBuffer()
 {
-  if (m_guiImage != EGL_NO_IMAGE_KHR)
+  auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+  for (unsigned slot = 0; slot < CDVGuiMailbox::kSlots; ++slot)
   {
-    auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
-    if (destroy)
-      destroy(m_eglContext.GetEGLDisplay(), m_guiImage);
+    GuiBuffer& buffer = m_guiBuffers[slot];
+    // The first texture is the framebuffer's (it goes with it).
+    if (slot > 0 && buffer.texture)
+      glDeleteTextures(1, &buffer.texture);
+    if (buffer.image != EGL_NO_IMAGE_KHR && destroy)
+      destroy(m_eglContext.GetEGLDisplay(), buffer.image);
+    if (buffer.fd >= 0)
+      close(buffer.fd);
+    if (buffer.bo)
+      gbm_bo_destroy(buffer.bo);
+    buffer = GuiBuffer{};
   }
-  if (m_guiBoFd >= 0)
-    close(m_guiBoFd);
-  if (m_guiBo)
-    gbm_bo_destroy(m_guiBo);
-  m_guiImage = EGL_NO_IMAGE_KHR;
-  m_guiBoFd = -1;
-  m_guiBoPlanes = 0;
-  m_guiBo = nullptr;
+  m_guiBufferCount = 0;
+  m_guiSlot = m_guiAttached = 0;
 }
 
 void CWinSystemGbmGLESContext::CleanupGuiFbo()
 {
+#ifdef HAVE_DVBRIDGE
+  HoldPresenter("the GUI buffers change");
+#endif
   ++m_guiWrites;
   // The texture goes first, then its storage.
   m_guiFbo.Cleanup();
@@ -822,6 +1099,9 @@ bool CWinSystemGbmGLESContext::CanReuseGuiComposite() const
 bool CWinSystemGbmGLESContext::BeginGuiComposite(bool guiWillRender)
 {
 #ifdef HAVE_DVBRIDGE
+  if (m_presenterWasEngaged && !m_presenter->Engaged())
+    ResumeFromPresenter();
+  m_guiSlotDrawn = false;
   UpdateDVMenu();
 #endif
   if (!m_guiCompositing)
@@ -873,7 +1153,7 @@ bool CWinSystemGbmGLESContext::BeginGuiComposite(bool guiWillRender)
   // create or recreate FBO if size or attachments changed
   const bool attachDepth = GetEnabledFrontToBackRendering();
   if (!m_guiFbo.IsValid() || m_guiFboWidth != width || m_guiFboHeight != height ||
-      m_guiFboAttachDepth != attachDepth || share != (m_guiBo != nullptr))
+      m_guiFboAttachDepth != attachDepth || share != (m_guiBufferCount > 0))
   {
     ++m_guiRevision;
     CleanupGuiFbo();
@@ -941,6 +1221,23 @@ bool CWinSystemGbmGLESContext::BeginGuiComposite(bool guiWillRender)
     return true;
   }
 
+#ifdef HAVE_DVBRIDGE
+  // With the presenter the GUI is drawn into the buffer neither it nor its next frame holds.
+  if (m_guiBufferCount > 1)
+  {
+    const unsigned slot =
+        m_presenter && m_presenter->Engaged() ? m_guiMailbox.Back() : m_guiSlot;
+    if (slot != m_guiAttached && m_guiFbo.BeginRender())
+    {
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                             m_guiBuffers[slot].texture, 0);
+      m_guiAttached = slot;
+      m_guiFboClean = m_guiBuffers[slot].clean;
+    }
+    m_guiDrawSlot = slot;
+    m_guiSlotDrawn = true;
+  }
+#endif
   // From here GL draws into the GUI framebuffer: the clear below, the GUI pass (subtitles
   // and the debug overlay included) and the half-resolution upscale in EndGuiComposite().
   ++m_guiWrites;
@@ -2148,6 +2445,7 @@ bool CWinSystemGbmGLESContext::BeginDVBridge()
 
 bool CWinSystemGbmGLESContext::SetVideoOutput(const VideoPicture* picture)
 {
+  HoldPresenter("the video output changes");
   m_dvVideo = picture != nullptr;
   m_dvPlainVideo = picture && picture->doviPlain != DVBRIDGE::PLAIN_NONE;
   if (picture)
@@ -2188,6 +2486,36 @@ bool CWinSystemGbmGLESContext::SetVideoOutput(const VideoPicture* picture)
   return CWinSystemGbmEGLContext::SetVideoOutput(picture);
 }
 
+DVPrivateOverlay CWinSystemGbmGLESContext::GuiOverlay(unsigned slot, bool empty,
+                                                      uint64_t writes) const
+{
+  DVPrivateOverlay gui;
+  if (!empty)
+  {
+    const GuiBuffer& buffer = m_guiBuffers[slot];
+    gui.texture = slot == 0 ? m_guiFbo.Texture() : buffer.texture;
+    if (buffer.bo)
+    {
+      gui.dmabufFd = buffer.fd;
+      gui.dmabufFormat = DRM_FORMAT_ABGR8888;
+      gui.dmabufPlanes = buffer.planes;
+      std::copy(std::begin(buffer.strides), std::end(buffer.strides), gui.dmabufStrides);
+      std::copy(std::begin(buffer.offsets), std::end(buffer.offsets), gui.dmabufOffsets);
+      gui.dmabufModifier = buffer.modifier;
+    }
+  }
+  gui.flipY = 1;
+  gui.writes = writes;
+  // GUI709 -> BT2020 -> common LMS; the engine inverts the current movie matrices.
+  const double rgb[9]{.6274,.3293,.0433,.0691,.9195,.0114,.0164,.0880,.8956};
+  const double lms[9]{7222,8771,390,2654,12430,1300,0,422,15962};
+  for (unsigned i = 0; i < 3; ++i)
+    for (unsigned j = 0; j < 3; ++j)
+      for (unsigned k = 0; k < 3; ++k)
+        gui.rgbToLms[3*i+j] += lms[3*i+k] * rgb[3*k+j] / 16384.0;
+  return gui;
+}
+
 bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
                                             const AVFrame* enhancement,
                                             const CDVMetadataBuffer& metadata,
@@ -2205,6 +2533,11 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
     return false;
   if (!BeginDVBridge())
     return false;
+  {
+    std::unique_lock lock(m_presenterPlacement);
+    m_presenterGeometry = geometry;
+    m_presenterPlaced = true;
+  }
   // PGS (PQ bitmap) subtitles are drawn into the GUI layer with native coverage
   // (palette converted to sRGB), so the engine composites them like other GUI.
   const bool overlayFree = !m_dvOverlays &&
@@ -2215,31 +2548,10 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
     if (!m_guiRasterReady || !m_guiFbo.IsValid() ||
         m_guiFboWidth != m_nWidth || m_guiFboHeight != m_nHeight)
       return false;
-    if (!overlayFree)
-    {
-      gui.texture = m_guiFbo.Texture();
-      if (m_guiBo)
-      {
-        gui.dmabufFd = m_guiBoFd;
-        gui.dmabufFormat = DRM_FORMAT_ABGR8888;
-        gui.dmabufPlanes = m_guiBoPlanes;
-        std::copy(std::begin(m_guiBoStrides), std::end(m_guiBoStrides), gui.dmabufStrides);
-        std::copy(std::begin(m_guiBoOffsets), std::end(m_guiBoOffsets), gui.dmabufOffsets);
-        gui.dmabufModifier = m_guiBoModifier;
-      }
-    }
-    gui.flipY = 1;
-    gui.writes = m_guiWrites;
+    gui = GuiOverlay(m_guiSlot, overlayFree, m_guiWrites);
     const char* revisionCache = std::getenv("DV_PRIVATE_GUI_REVISION");
     if (revisionCache && std::strcmp(revisionCache, "1") == 0)
       gui.revision = m_guiRevision;
-    // GUI709 -> BT2020 -> common LMS; the engine inverts the current movie matrices.
-    const double rgb[9]{.6274,.3293,.0433,.0691,.9195,.0114,.0164,.0880,.8956};
-    const double lms[9]{7222,8771,390,2654,12430,1300,0,422,15962};
-    for (unsigned i = 0; i < 3; ++i)
-      for (unsigned j = 0; j < 3; ++j)
-        for (unsigned k = 0; k < 3; ++k)
-          gui.rgbToLms[3*i+j] += lms[3*i+k] * rgb[3*k+j] / 16384.0;
   }
   if (!m_nativeGuiCoverage && !overlayFree)
     return false;
@@ -2249,16 +2561,9 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
   const bool mayHold = atomic && atomic->DVScanoutStable() && !m_dvModesetDeferred;
   m_dvFrame = m_dvBridge->PrepareHardware(layer, enhancement, metadata, geometry,
                                          m_nativeGuiCoverage ? &gui : nullptr, mayHold);
-  if (!m_dvFrame && m_dvBridge->TakeOverlayRefused() && m_guiBo)
+  if (!m_dvFrame && m_dvBridge->TakeOverlayRefused() && m_guiBufferCount)
   {
-    // The engine cannot read this layout: the GUI is drawn again into the next one.
-    CLog::Log(LOGWARNING, "Private native GUI raster: the Vulkan engine refused the {} layout",
-              GUI_LAYOUT_NAMES[m_guiLayout]);
-    m_guiLayoutsRefused |= 1u << m_guiLayout;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    CleanupGuiFbo();
-    m_guiRasterReady = false;
-    CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
+    RefuseGuiLayout();
     return false;
   }
   if (m_dvFrame)
@@ -2269,6 +2574,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
 
 bool CWinSystemGbmGLESContext::EndDVBridge()
 {
+  HoldPresenter("the native output ends");
   DVBRIDGE::playbackSDR.store(false);
   DVBRIDGE::playbackSDRBT2020.store(false);
   DVBRIDGE::playbackTunnelHDR10.store(false);
@@ -2334,6 +2640,7 @@ bool CWinSystemGbmGLESContext::EndDVBridge()
 
 bool CWinSystemGbmGLESContext::EndDVBridgeAtStop()
 {
+  HoldPresenter("the video stops");
   m_dvState.RestoreSDR();
   // The menu output continues; a refresh restore is carried by its next frame. (Only the
   // tunnel has a menu output: SDR output's signal is the desktop's own.)
