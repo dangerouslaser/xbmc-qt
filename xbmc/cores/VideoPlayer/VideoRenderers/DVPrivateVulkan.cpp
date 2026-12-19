@@ -1210,7 +1210,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
         gui.offset[plane] = used ? overlay->dmabufOffsets[plane] : 0;
         gui.stride[plane] = used ? overlay->dmabufStrides[plane] : 0;
       }
-      if (m_setOverlayEx(m_engine, &gui, ++m_guiId, DVVK_OVERLAY_FLIP_Y) != 0)
+      if (m_setOverlayEx(m_engine, &gui, ++m_guiId, overlay->flipY ? DVVK_OVERLAY_FLIP_Y : 0) != 0)
       {
         // The engine cannot import this layout: the window allocates another.
         m_overlayRefused = true;
@@ -1222,6 +1222,12 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
     }
     m_gui = *overlay;
     m_guiShown = m_guiDirectSet = true;
+  }
+  else if (overlay && !overlay->texture)
+  {
+    // A buffer with no GL texture can only be read in place.
+    m_overlayRefused = true;
+    return -1;
   }
   else if (overlay)
   {

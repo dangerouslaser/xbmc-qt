@@ -177,7 +177,10 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
                    : DV_SOURCE_TRANSFER_PQ};
     const int result = m_source->Prepare(base.vaDisplay, base.vaSurface, base.vaOwner, enhancement,
                                          metadata.Data(), metadata.Size(), static_cast<int64_t>(base.pts),
-                                         placement, input, overlay && overlay->texture ? overlay : nullptr,
+                                         placement, input,
+                                         overlay && (overlay->texture || overlay->dmabufFd >= 0)
+                                             ? overlay
+                                             : nullptr,
                                          base.sequence, mayHold);
     if (result < 0) return Failure("private-source");
     if (result == 2)

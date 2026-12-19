@@ -372,7 +372,7 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
   const auto entered = std::chrono::steady_clock::now();
   const int acquired = AcquireFrame(display, owner, enhancement, pts, geometry, metadata, size);
   if (acquired != 1) return acquired;
-  if (overlay && !overlay->texture)
+  if (overlay && !overlay->texture && overlay->dmabufFd < 0)
   {
     ReleaseInputs();
     return -1;
