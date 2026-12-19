@@ -195,10 +195,20 @@ FocusScope {
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
             fanart: nav.heroItem && !nav.stale ? nav.heroItem.art.fanart || nav.heroItem.art.landscape || "" : ""
+            // The heading and the hero's text, from the top left; the clock.
+            textArea: {
+                const hero = heroLoader.item
+                if (!hero || hero.textHeight <= 0)
+                    return Qt.rect(0, 0, 0, 0)
+                const right = Math.max(heroLoader.x + hero.textWidth, heading.x + heading.contentWidth)
+                return Qt.rect(0, 0, right / width, (heroLoader.y + heroLoader.height) / height)
+            }
+            clockArea: Qt.rect(clock.x / width, clock.y / height, clock.width / width, clock.height / height)
         }
     }
 
     Text {
+        id: heading
         x: 96
         y: 22
         opacity: nav.reveal
@@ -206,7 +216,7 @@ FocusScope {
         text: media.label + (media.count > 0 ? "  ·  " + media.count : "")
         font.family: Style.font
         font.pixelSize: 26
-        color: Style.dimText
+        color: "#d8f0f0f0"
     }
 
     Text {
@@ -222,6 +232,7 @@ FocusScope {
     }
 
     Loader {
+        id: heroLoader
         x: 96
         y: 60
         width: 1040

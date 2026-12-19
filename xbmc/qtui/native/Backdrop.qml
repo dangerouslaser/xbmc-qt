@@ -24,7 +24,7 @@ Item {
 
     // The encoded luminance a scrim brings the backdrop under text down to,
     // and that of its tint, at most.
-    readonly property real scrimTarget: 0.33
+    readonly property real scrimTarget: 0.31
     readonly property real scrimTint: 0.1
     // Of the skin's background as the shader dims it, at most.
     readonly property real baseLevel: 0.15
