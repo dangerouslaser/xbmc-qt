@@ -37,8 +37,8 @@ enum : unsigned char
 // HDR10, HDR10+ and HLG videos are shown by the SDR output here (the window's
 // PlainSourceSDR): the display is one Kodi would tone-map this video for (hlg: an HLG one).
 bool PlainSourceOutput(bool hlg);
-// KODI_ENGINE_VIDEO=1: the engine shows SDR videos (EngineSDROutput) and, where the TV takes
-// HDR10, HDR10 ones (EngineHDR10Output). A video or setting it does not take plays through
+// KODI_ENGINE_VIDEO=1, unless the output mode is Off: the engine shows SDR videos
+// (EngineSDROutput) and, where the TV takes HDR10, HDR10 ones (EngineHDR10Output). A video or setting it does not take plays through
 // Kodi's renderer, with a log line saying why.
 bool EngineVideo();
 bool EngineSDROutput();

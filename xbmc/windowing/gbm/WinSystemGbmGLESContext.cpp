@@ -2289,11 +2289,7 @@ bool DVBRIDGE::PlainSourceOutput(bool hlg)
 
 bool DVBRIDGE::EngineVideo()
 {
-  static const bool enabled = [] {
-    const char* value = std::getenv("KODI_ENGINE_VIDEO");
-    return value && std::strcmp(value, "1") == 0;
-  }();
-  return enabled;
+  return playbackEngineVideo.load();
 }
 
 bool DVBRIDGE::EngineSDROutput()

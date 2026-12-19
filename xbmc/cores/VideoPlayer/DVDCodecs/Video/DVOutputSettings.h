@@ -8,6 +8,8 @@
 #include "utils/log.h"
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <string>
 
@@ -117,6 +119,10 @@ inline std::atomic<bool> playbackHDR10PlusToDV{false};
 // latched per video: HDR10, HDR10+ and HLG videos are converted by the Vulkan engine's SDR
 // output where Kodi would tone-map them (true), or left to Kodi's tone mapping.
 inline std::atomic<bool> playbackHDRSourcesSDR{true};
+
+// KODI_ENGINE_VIDEO=1, latched per video (DVBRIDGE::EngineVideo). Output mode Off keeps every
+// video on Kodi's renderer whatever it says.
+inline std::atomic<bool> playbackEngineVideo{false};
 
 // The video OSD's Output mode (CGUIDialogVideoSettings, during playback): another output for
 // the playing title alone, applied over the settings above when that title's playback is
@@ -369,6 +375,13 @@ inline void SelectOutputSettings(const std::string& path)
   playbackFallback.store(!settings || settings->GetBool("dvbridge.outputfallback"));
   playbackHDR10PlusToDV.store(settings && settings->GetInt("dvbridge.hdr10plussources") == 1);
   playbackHDRSourcesSDR.store(!settings || settings->GetInt("dvbridge.sdrsources") == 0);
+  const char* engineVideo = std::getenv("KODI_ENGINE_VIDEO");
+  const bool forced = engineVideo && std::strcmp(engineVideo, "1") == 0;
+  const bool off = mode == static_cast<int>(OutputMode::Disabled);
+  playbackEngineVideo.store(forced && !off);
+  if (forced && off)
+    CLog::Log(LOGINFO,
+              "Engine video: the output mode is Off: this title plays through Kodi's renderer");
   playbackHDR10ToDV.store(false);
   playbackPlainSDR.store(false);
   playbackSourceHDR10Plus.store(false);
