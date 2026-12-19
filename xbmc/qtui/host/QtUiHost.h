@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "QtUiBuffer.h"
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -44,13 +46,57 @@ enum class NavKey
   Rewind,
 };
 
+//! What InitializeVulkan() needs to know about the application's GPU and consumers.
+struct VulkanOptions
+{
+  //! An open primary or render node of the GPU the application renders and presents with; the
+  //! host renders on the same GPU and allocates through its render node. Not kept.
+  int drmFd{-1};
+  //! Mixed frames import buffers into GL on this display: only layouts it imports as
+  //! GL_TEXTURE_2D are used. Null: no such restriction.
+  void* eglDisplay{nullptr};
+  //! DRM_FORMAT_ABGR8888 modifiers every consumer takes (the engine, a KMS plane's
+  //! IN_FORMATS); empty: any.
+  std::vector<uint64_t> modifiers;
+  //! At most this many planes; 1 restricts to layouts without compression metadata.
+  int maxPlanes{4};
+  //! 2, or 3 for a mailbox a presentation thread takes from while the host draws.
+  int bufferCount{2};
+  //! Buffers must be allocated for scanout; otherwise scanout is asked for where it costs
+  //! nothing (VulkanInfo::scanout says whether it was granted).
+  bool requireScanout{false};
+  //! The Khronos validation layer, its messages to stderr.
+  bool validation{false};
+};
+
+struct VulkanInfo
+{
+  std::string device; //!< the GPU and driver
+  uint64_t modifier{0};
+  std::string modifierName;
+  uint32_t planeCount{0};
+  int bufferCount{0};
+  bool scanout{false}; //!< allocated with GBM_BO_USE_SCANOUT
+  // Counters since initialisation.
+  uint64_t drawn{0}; //!< frames drawn
+  uint64_t readerWaits{0}; //!< drawn into a buffer readers had not finished with (GPU wait)
+  uint64_t starved{0}; //!< not drawn because every buffer was held
+  uint64_t deviceLosses{0};
+};
+
 /*!
- * \brief A Qt Quick scene rendered into a texture of the host's OpenGL ES context.
+ * \brief A Qt Quick scene, rendered with OpenGL ES (Initialize()) or with Vulkan
+ * (InitializeVulkan()).
  *
- * Qt gets its own context, sharing objects with the host's, so neither side
- * sees the other's GL state. All methods must be called on the thread that
- * owns the host context, with that context current; it is current again when
- * they return.
+ * OpenGL ES: rendered into a texture of the host's context (GetTexture()). Qt gets its own
+ * context, sharing objects with the host's, so neither side sees the other's GL state.
+ *
+ * Vulkan: rendered on a device of the host's own on the application's GPU into dma-bufs
+ * (AcquireBuffer()), which GL imports (CQtUiGlImport) and other APIs and processes can read.
+ *
+ * All methods but AcquireBuffer() must be called on the thread that initialised the host,
+ * with the application's context current if it has one; it is current again when they
+ * return.
  */
 class CQtUiHost
 {
@@ -64,6 +110,18 @@ public:
    */
   bool Initialize(
       void* eglDisplay, void* eglContext, int width, int height, IBackend* backend = nullptr);
+
+  /*!
+   * \brief Render with Vulkan into dma-bufs instead.
+   *
+   * What can fail without Qt (no Vulkan device for the node, no layout all sides take) fails
+   * before Qt's application object exists, so the caller may then fall back to Initialize()
+   * on a new host. False without QTUI_VULKAN.
+   */
+  bool InitializeVulkan(const VulkanOptions& options,
+                        int width,
+                        int height,
+                        IBackend* backend = nullptr);
 
   /*!
    * \brief Name the directory of a converted skin: one QML file per window,
@@ -103,7 +161,11 @@ public:
 
   /*!
    * \brief Advance the scene to \p nowMs and render it if it changed.
-   * \return true if the texture was drawn into
+   *
+   * Vulkan: a drawn frame goes into a buffer no CQtUiBuffer holds, preferring one whose
+   * readers have finished; with every buffer held the frame is drawn by a later call. The
+   * call returns once the frame is complete on the GPU, then AcquireBuffer() gives it.
+   * \return true if the texture or a buffer was drawn into
    */
   bool Frame(int64_t nowMs);
 
@@ -114,8 +176,20 @@ public:
   //! True while textures or images are being loaded; each one draws a frame when it arrives.
   bool IsLoading() const;
 
-  //! Premultiplied RGBA, rows bottom first.
+  //! OpenGL ES: premultiplied RGBA, rows bottom first. 0 in Vulkan mode.
   unsigned int GetTexture() const;
+
+  /*!
+   * \brief Vulkan: the frame drawn last, held until the handle goes (see CQtUiBuffer); empty
+   * before the first frame and in OpenGL ES mode. Any thread.
+   */
+  CQtUiBuffer AcquireBuffer() const;
+
+  //! Vulkan: the device, the buffers' layout and the counters.
+  VulkanInfo GetVulkanInfo() const;
+
+  //! For tests, Vulkan: draw the next frame and handle it as if the device had been lost.
+  void SimulateDeviceLoss();
 
   bool SendKey(int qtKey, const std::string& text);
 
@@ -157,6 +231,7 @@ public:
    */
   void SetDevicePixelRatio(double ratio);
 
+  //! The last error; in Vulkan mode also a device loss, which the host recovers from itself.
   const std::string& GetError() const;
 
 private:

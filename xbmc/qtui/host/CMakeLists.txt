@@ -60,6 +60,8 @@ add_library(qtuihost STATIC
             QtUiState.cpp QtUiState.h
             QtUiCondition.cpp QtUiCondition.h
             QtUiRenderer.h QtUiRendererGl.cpp QtUiEglCurrent.h
+            QtUiBuffer.h QtUiBufferPool.cpp QtUiBufferPool.h
+            QtUiGlImport.cpp QtUiGlImport.h
             ${QTUI_SHADER_HEADER})
 set_target_properties(qtuihost PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20)
 target_compile_definitions(qtuihost PRIVATE QT_NO_KEYWORDS)
@@ -67,6 +69,15 @@ target_include_directories(qtuihost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
                                     PRIVATE ${QTUI_SHADER_DIR})
 target_link_libraries(qtuihost PRIVATE qtuiplatform Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Qml
                                        Qt6::Quick PkgConfig::QTUI_EGL)
+if(QTUI_VULKAN)
+  find_package(Vulkan REQUIRED)
+  pkg_check_modules(QTUI_DMABUF REQUIRED IMPORTED_TARGET gbm libdrm)
+  target_sources(qtuihost PRIVATE QtUiRendererVulkan.cpp
+                                  QtUiVulkanDevice.cpp QtUiVulkanDevice.h
+                                  QtUiDmabuf.cpp QtUiDmabuf.h)
+  target_compile_definitions(qtuihost PRIVATE QTUI_VULKAN)
+  target_link_libraries(qtuihost PRIVATE Vulkan::Vulkan PkgConfig::QTUI_DMABUF)
+endif()
 
 # Qt binds its own symbols at link time (-Bsymbolic-functions), so code that
 # compares addresses of Qt functions, as connect() does, has to stay position

@@ -78,6 +78,13 @@ public:
   void Collect();
   //! Free every texture. The scene's context must be current.
   void Clear();
+  /*!
+   * \brief Drop every scene graph texture, for a new graphics device; textures in use load
+   * again, and the items waiting for them (Wait()) are updated when they are ready.
+   */
+  void ReleaseTextures();
+  //! Tell \p client through TextureReady() when \p entry has loaded.
+  void Wait(STextureEntry* entry, CTextureItem* client);
 
   bool IsLoading() const { return m_loading > 0; }
   size_t Bytes() const { return m_bytes; }
@@ -86,6 +93,7 @@ public:
   std::pair<int, size_t> TakeUploads() { return {std::exchange(m_uploads, 0), std::exchange(m_uploadBytes, 0)}; }
 
 private:
+  void StartLoad(STextureEntry* entry);
   void Loaded(uint64_t id, const QImage& image);
   void Erase(STextureEntry* entry);
 
@@ -173,7 +181,7 @@ public:
   int sourceWidth() const { return m_sourceSize.width(); }
   int sourceHeight() const { return m_sourceSize.height(); }
 
-  //! A loading entry this item acquired is done.
+  //! A loading entry this item acquired or waits for is done.
   void TextureReady(STextureEntry* entry);
 
 Q_SIGNALS:

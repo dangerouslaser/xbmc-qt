@@ -8,6 +8,7 @@
 
 #include "QtUiHost.h"
 
+#include "QtUiBufferPool.h"
 #include "QtUiContext.h"
 #include "QtUiEglCurrent.h"
 #include "QtUiNative.h"
@@ -119,6 +120,9 @@ enum class WindowKind
 // Native windows are written for a scene this tall.
 constexpr qreal NATIVE_HEIGHT = 1080;
 
+// After a failed device reset, the next attempt is this much later on the host's clock.
+constexpr int64_t DEVICE_RETRY_MS = 1000;
+
 int QtKey(NavKey key)
 {
   switch (key)
@@ -180,6 +184,10 @@ struct CQtUiHost::Impl
   std::unique_ptr<QGuiApplication> app;
   std::unique_ptr<CAnimationDriver> driver;
   std::unique_ptr<IRenderer> renderer;
+  std::shared_ptr<CBufferPool> buffers;
+  VulkanInfo vulkanInfo;
+  bool deviceMissing{false};
+  int64_t deviceRetryMs{0};
   std::unique_ptr<QQuickRenderControl> renderControl;
   std::unique_ptr<QQuickWindow> window;
   std::unique_ptr<QQmlEngine> engine;
@@ -206,6 +214,7 @@ struct CQtUiHost::Impl
   std::string error;
 
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
+  void RecoverDevice(int64_t nowMs);
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
   QString WindowFile(const QString& name, WindowKind kind) const;
@@ -248,6 +257,22 @@ bool CQtUiHost::Initialize(
     void* eglDisplay, void* eglContext, int width, int height, IBackend* backend)
 {
   return m_impl->Start(CreateGlRenderer(eglDisplay, eglContext), width, height, backend);
+}
+
+bool CQtUiHost::InitializeVulkan(const VulkanOptions& options,
+                                 int width,
+                                 int height,
+                                 IBackend* backend)
+{
+#ifdef QTUI_VULKAN
+  Impl& d = *m_impl;
+  d.buffers = std::make_shared<CBufferPool>();
+  return d.Start(CreateVulkanRenderer(options, QSize(width, height), d.buffers, d.vulkanInfo),
+                 width, height, backend);
+#else
+  m_impl->error = "built without Vulkan (QTUI_VULKAN)";
+  return false;
+#endif
 }
 
 bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend)
@@ -510,7 +535,9 @@ bool CQtUiHost::Resize(int width, int height)
     return false;
 
   auto bound = d.renderer->Bind();
-  if (!d.renderer->CreateTargets(*d.renderControl, QSize(width, height), d.error))
+  // Without a device the targets are made at the new size once there is one.
+  if (!d.deviceMissing &&
+      !d.renderer->CreateTargets(*d.renderControl, QSize(width, height), d.error))
     return false;
   d.width = width;
   d.height = height;
@@ -633,7 +660,9 @@ bool CQtUiHost::Frame(int64_t nowMs)
     d.shared.registry.PollAll(*d.shared.backend, nowMs, d.state ? d.state->Revision() : 0);
   d.incubation.Incubate();
 
-  if (!d.sceneChanged && !d.renderRequested)
+  if (d.deviceMissing)
+    d.RecoverDevice(nowMs);
+  if (d.deviceMissing || (!d.sceneChanged && !d.renderRequested))
     return false;
 
   if (!d.renderer->BeginFrame(*d.window))
@@ -651,7 +680,12 @@ bool CQtUiHost::Frame(int64_t nowMs)
   d.renderControl->endFrame();
   d.textures->Collect();
   if (!d.renderer->EndFrame())
+  {
+    d.sceneChanged = true;
+    if (d.renderer->DeviceLost())
+      d.RecoverDevice(nowMs);
     return false;
+  }
   if (stats)
   {
     const auto end = std::chrono::steady_clock::now();
@@ -680,6 +714,55 @@ bool CQtUiHost::IsLoading() const
 unsigned int CQtUiHost::GetTexture() const
 {
   return m_impl->renderer ? m_impl->renderer->Texture() : 0;
+}
+
+CQtUiBuffer CQtUiHost::AcquireBuffer() const
+{
+  return m_impl->buffers ? m_impl->buffers->Acquire() : CQtUiBuffer();
+}
+
+VulkanInfo CQtUiHost::GetVulkanInfo() const
+{
+  return m_impl->vulkanInfo;
+}
+
+void CQtUiHost::SimulateDeviceLoss()
+{
+  if (m_impl->renderer)
+  {
+    m_impl->renderer->SimulateDeviceLoss();
+    m_impl->renderRequested = true;
+  }
+}
+
+void CQtUiHost::Impl::RecoverDevice(int64_t nowMs)
+{
+  // The scene stays; its graphics resources are made again on a new device.
+  if (!deviceMissing)
+  {
+    error = "the graphics device was lost";
+    fprintf(stderr, "QtUi: %s, recreating it\n", error.c_str());
+    textures->ReleaseTextures();
+    renderControl->invalidate();
+    deviceMissing = true;
+    deviceRetryMs = nowMs;
+  }
+  if (nowMs < deviceRetryMs)
+    return;
+  std::string failure;
+  if (!renderer->ResetDevice(*window, failure) || !renderControl->initialize() ||
+      !renderer->CreateTargets(*renderControl, QSize(width, height), failure))
+  {
+    if (failure.empty())
+      failure = "QQuickRenderControl::initialize failed";
+    error = "the graphics device was lost and could not be recreated: " + failure;
+    fprintf(stderr, "QtUi: %s\n", error.c_str());
+    deviceRetryMs = nowMs + DEVICE_RETRY_MS;
+    return;
+  }
+  deviceMissing = false;
+  ApplySize();
+  sceneChanged = true;
 }
 
 bool CQtUiHost::SendKey(int qtKey, const std::string& text)

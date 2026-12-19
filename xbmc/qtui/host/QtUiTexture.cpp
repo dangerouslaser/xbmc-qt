@@ -410,12 +410,25 @@ STextureEntry* CTextureCache::Acquire(const QString& source,
     m_entries.emplace(entry->id, std::move(owned));
     m_bySource.insert(source, entry);
     ++m_unused;
+    StartLoad(entry);
+  }
 
-    ++m_loading;
-    if (m_backend)
-    {
-      const uint64_t id = entry->id;
-      m_pool.start([this, id, url = source.toStdString(), request, backend = m_backend] {
+  if (entry->refs++ == 0)
+    --m_unused;
+  if (entry->state == STextureEntry::State::Loading && client)
+    entry->waiting.push_back(client);
+  return entry;
+}
+
+void CTextureCache::StartLoad(STextureEntry* entry)
+{
+  ++m_loading;
+  if (m_backend)
+  {
+    const uint64_t id = entry->id;
+    m_pool.start(
+        [this, id, url = entry->source.toStdString(), request = entry->request,
+         backend = m_backend] {
         Image image;
         QImage result;
         if (backend->LoadImage(url, request.width(), request.height(), image) &&
@@ -428,20 +441,13 @@ STextureEntry* CTextureCache::Acquire(const QString& source,
         }
         QMetaObject::invokeMethod(
             this, [this, id, result] { Loaded(id, result); }, Qt::QueuedConnection);
-      });
-    }
-    else
-    {
-      QMetaObject::invokeMethod(
-          this, [this, id = entry->id] { Loaded(id, QImage()); }, Qt::QueuedConnection);
-    }
+        });
   }
-
-  if (entry->refs++ == 0)
-    --m_unused;
-  if (entry->state == STextureEntry::State::Loading && client)
-    entry->waiting.push_back(client);
-  return entry;
+  else
+  {
+    QMetaObject::invokeMethod(
+        this, [this, id = entry->id] { Loaded(id, QImage()); }, Qt::QueuedConnection);
+  }
 }
 
 void CTextureCache::Release(STextureEntry* entry, CTextureItem* client)
@@ -534,6 +540,36 @@ void CTextureCache::Collect()
       break;
     Erase(entry);
   }
+}
+
+void CTextureCache::ReleaseTextures()
+{
+  std::vector<STextureEntry*> unused;
+  for (auto& [id, entry] : m_entries)
+  {
+    if (!entry->texture)
+      continue;
+    if (entry->refs == 0)
+    {
+      unused.push_back(entry.get());
+      continue;
+    }
+    delete entry->texture;
+    entry->texture = nullptr;
+    // Only the device had its pixels.
+    m_bytes -= static_cast<size_t>(entry->size.width()) * entry->size.height() * 4;
+    entry->state = STextureEntry::State::Loading;
+    StartLoad(entry.get());
+  }
+  for (STextureEntry* entry : unused)
+    Erase(entry);
+}
+
+void CTextureCache::Wait(STextureEntry* entry, CTextureItem* client)
+{
+  auto& waiting = entry->waiting;
+  if (std::find(waiting.begin(), waiting.end(), client) == waiting.end())
+    waiting.push_back(client);
 }
 
 void CTextureCache::Clear()
@@ -756,6 +792,8 @@ void CTextureItem::TextureReady(STextureEntry* entry)
 {
   if (entry == m_pending)
     Apply(entry);
+  else
+    update();
 }
 
 void CTextureItem::Apply(STextureEntry* entry)
@@ -849,6 +887,9 @@ QSGNode* CTextureItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
   {
     QSGTexture* texture =
         cache && entries[i] ? cache->Texture(entries[i], window()) : nullptr;
+    if (!texture && cache && entries[i] &&
+        entries[i]->state == STextureEntry::State::Loading)
+      cache->Wait(entries[i], this);
     if (!texture || alphas[i] <= 0.0f || m_diffuse.alpha() == 0)
     {
       if (node)

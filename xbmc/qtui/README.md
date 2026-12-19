@@ -38,6 +38,52 @@ xbmc/qtui/native/       native windows: Home
 `host/QtUiBackend.h` (`IBackend`) is the only thing the Qt side knows about
 Kodi; `host/QtUiHost.h` is the only thing Kodi knows about Qt.
 
+## Vulkan mode
+
+`CQtUiHost::Initialize()` renders with OpenGL ES into a texture of Kodi's
+context. `InitializeVulkan()` (host built with `-DQTUI_VULKAN=ON`, off by
+default) renders with a Vulkan device of the host's own, on the GPU of the
+DRM node it is given, into 2 or 3 dma-bufs allocated through GBM:
+`DRM_FORMAT_ABGR8888`, premultiplied, row 0 at the top. Their layout is the
+first that Vulkan renders to, EGL imports as a texture (`eglDisplay`) and
+every consumer takes (`modifiers`), in this order: compressed multi-plane
+(AMD DCC, Intel CCS) unless `maxPlanes` is 1, single-plane tiled, linear.
+If no layout fits, Qt has not been started: fall back to `Initialize()` on
+a new host.
+
+`Frame()` draws into a buffer no `CQtUiBuffer` holds, one its readers are
+done with if there is one; otherwise its submission waits on the GPU for
+the dma-buf's read fences. The frame's fence becomes the dma-buf's write
+fence. `Frame()` returns once the frame is complete, because Qt's Vulkan
+backend waits for it: the calling thread pays the GPU time, which only a
+render thread would take off it.
+
+`AcquireBuffer()` gives the frame drawn last, held: the host does not draw
+into a buffer while a handle refers to it. `Info()` has the planes, the
+modifier and an `id` that stays the buffer's and is never reused;
+`Serial()` grows with every frame drawn. Release a buffer once its reads
+are submitted, or later if the reader attaches no fence.
+
+How Kodi's GBM window system is to use it:
+
+* All-Qt frame, the engine composes: pass `Info()` and `id` to
+  `dvvk_set_overlay` (no `DVVK_OVERLAY_FLIP_Y`) and keep the handle until
+  another buffer is set; an unchanged `Serial()` is damage 0. The engine's
+  read fences keep the host from drawing over a buffer before it is read;
+  if `dvvk_implicit_failed()`, hold it until the engine's ticket is done.
+* Mixed frame, Kodi's GL draws: `CQtUiGlImport::Texture(buffer)` imports
+  each buffer once, cached by id; sample it with rows top first and release
+  the handle once the draw is flushed.
+* KMS scanout: `requireScanout` and the plane's `IN_FORMATS` as `modifiers`;
+  hold the buffer until the flip that replaces it has completed.
+* Presentation thread: 3 buffers; it may acquire and release from its own
+  thread while the main thread calls `Frame()`.
+
+A lost device is handled inside `Frame()`: `GetError()` says so, and the
+scene graph is rebuilt on a new device with new buffers (new ids) and its
+textures loaded again. Held buffers of the old device stay readable until
+released.
+
 ## Converted skin directory
 
 ```
