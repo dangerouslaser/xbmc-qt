@@ -405,12 +405,12 @@ FocusScope {
         y: 60
         width: 1040
         height: nav.wallTop - 28 - y
-        // kept while the episodes show: it may have a change of item pending
-        active: nav.visible && !nav.dense
-        visible: !nav.stale && !nav.episodes
+        // kept where it is not shown: it may have a change of item pending
+        active: nav.visible
+        visible: !nav.stale && !nav.heroless
         opacity: nav.reveal
         sourceComponent: Hero {
-            item: nav.episodes ? null : nav.heroItem
+            item: nav.heroless ? null : nav.heroItem
             direction: nav.direction
             repeating: nav.repeating || nav.fast
         }
