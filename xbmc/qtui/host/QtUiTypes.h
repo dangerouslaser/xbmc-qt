@@ -421,7 +421,14 @@ public:
   //! Family of a font file of the skin's fonts directory.
   Q_INVOKABLE QString fontFamily(const QString& fileName);
 
-  void Reset() { m_colors.clear(); }
+  void Reset()
+  {
+    m_colors.clear();
+    m_strings.clear();
+  }
+
+protected:
+  QHash<int, QString> m_strings;
 
 private:
   QHash<QString, QColor> m_colors;

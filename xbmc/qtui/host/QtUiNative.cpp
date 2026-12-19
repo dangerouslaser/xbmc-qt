@@ -521,8 +521,15 @@ bool CKodiNative::execute(const QString& builtin)
 
 QString CKodiNative::localize(int id)
 {
+  auto it = m_strings.constFind(id);
+  if (it != m_strings.constEnd())
+    return *it;
   IBackend* backend = Backend();
-  return backend ? QString::fromStdString(backend->Localize(id)) : QString();
+  if (!backend)
+    return {};
+  const QString text = QString::fromStdString(backend->Localize(id));
+  m_strings.insert(id, text);
+  return text;
 }
 
 bool CKodiNative::evaluate(const QString& condition)
