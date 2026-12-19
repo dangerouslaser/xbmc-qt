@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <QtCore/QDateTime>
 #include <QtQml/QQmlEngine>
 
 using namespace KODI::QTUI;
@@ -131,6 +132,7 @@ void CItemListModel::Attach(int handle)
     hub->RemoveList(m_handle);
   m_handle = handle;
   m_state = ListState{};
+  ForgetInfo();
   if (m_handle >= 0 && hub)
     hub->AddList(m_handle, this);
 }
@@ -164,6 +166,8 @@ void CItemListModel::ApplyState(const ListState& state)
   IBackend* backend = Backend();
   const bool fetch = state.generation != 0 && state.generation != m_state.generation;
   m_state = state;
+  if (fetch)
+    ForgetInfo();
   if (fetch && backend && m_handle >= 0)
     Apply(backend->GetListItems(m_handle));
 }
@@ -174,6 +178,7 @@ void CItemListModel::ApplyRow(const RowUpdate& update)
       update.row >= count() || m_rows[update.row].key != update.item.key)
     return;
   m_rows[update.row] = update.item;
+  m_info.erase(m_keys[update.row]);
   const QModelIndex at = index(update.row);
   Q_EMIT dataChanged(at, at);
   RefreshItems();
@@ -396,6 +401,67 @@ QString CItemListModel::info(int row, const QString& label)
   if (!backend || m_handle < 0 || row < 0 || row >= count())
     return {};
   return QString::fromStdString(backend->GetListItemLabel(m_handle, row, label.toStdString()));
+}
+
+QString CItemListModel::infoLater(int row, const QString& label)
+{
+  IBackend* backend = Backend();
+  if (!backend || m_handle < 0 || row < 0 || row >= count())
+    return {};
+  const std::string& key = m_keys[row];
+  const int64_t minute = QDateTime::currentSecsSinceEpoch() / 60;
+  QHash<QString, SInfo>& answers = m_info[key];
+  const auto it = answers.constFind(label);
+  if (it != answers.constEnd() && it->minute == minute)
+    return it->value;
+  const QString known = it != answers.constEnd() ? it->value : QString();
+  QStringList& asked = m_infoAsked[key];
+  if (asked.contains(label))
+    return known;
+  if (!m_infoScheduled)
+  {
+    m_infoScheduled = backend->Later(
+        [model = QPointer<CItemListModel>(this), backend]
+        {
+          if (model)
+            model->AnswerInfo(*backend);
+        });
+    if (!m_infoScheduled)
+    {
+      // in a rendezvous, or not threaded: at once
+      const QString value =
+          QString::fromStdString(backend->GetListItemLabel(m_handle, row, label.toStdString()));
+      answers.insert(label, {value, minute});
+      return value;
+    }
+  }
+  asked.append(label);
+  return known;
+}
+
+void CItemListModel::AnswerInfo(IBackend& backend)
+{
+  m_infoScheduled = false;
+  const int64_t minute = QDateTime::currentSecsSinceEpoch() / 60;
+  for (auto& [key, labels] : std::exchange(m_infoAsked, {}))
+  {
+    const int row = RowOf(key);
+    if (row < 0 || m_handle < 0)
+      continue;
+    QHash<QString, SInfo>& answers = m_info[key];
+    for (const QString& label : labels)
+      answers.insert(label, {QString::fromStdString(backend.GetListItemLabel(
+                                 m_handle, row, label.toStdString())),
+                             minute});
+  }
+  ++m_infoRevision;
+  Q_EMIT infoRevisionChanged();
+}
+
+void CItemListModel::ForgetInfo()
+{
+  m_info.clear();
+  m_infoAsked.clear();
 }
 
 bool CItemListModel::act(int row, const QVariant& action)

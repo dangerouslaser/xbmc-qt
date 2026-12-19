@@ -17,6 +17,8 @@
 #include <vector>
 
 #include <QtCore/QAbstractListModel>
+#include <QtCore/QHash>
+#include <QtCore/QStringList>
 #include <QtCore/QPointer>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
@@ -39,6 +41,8 @@ class CItemListModel : public QAbstractListModel
 {
   Q_OBJECT
   Q_PROPERTY(int count READ count NOTIFY countChanged)
+  //! Changes when infoLater() has new answers.
+  Q_PROPERTY(int infoRevision READ infoRevision NOTIFY infoRevisionChanged)
 
 public:
   enum Role
@@ -68,6 +72,14 @@ public:
   //! Any info label of the row's item, e.g. "ListItem.Studio"; empty while the list is closed.
   Q_INVOKABLE QString info(int row, const QString& label);
   /*!
+   * \brief info() without waiting for Kodi: what it answered before, empty at first; asked
+   * between two rendezvous, the answer comes at the next one and infoRevision changes.
+   * Answers are kept until the rows change, and asked again once the minute changed (the
+   * EPG's labels and ListItem.Progress move with the clock).
+   */
+  Q_INVOKABLE QString infoLater(int row, const QString& label);
+  int infoRevision() const { return m_infoRevision; }
+  /*!
    * \brief Do what an action does to the row's item.
    * \param action an action's name in Kodi's keymaps ("select", "play", "info",
    * "contextmenu", "queue", ...) or its id
@@ -91,6 +103,7 @@ public:
 
 Q_SIGNALS:
   void countChanged();
+  void infoRevisionChanged();
 
 protected:
   //! The rows are those of the backend's list \p handle from now on (-1: none); kept until fetched.
@@ -112,12 +125,24 @@ private:
   void Apply(std::vector<ItemRow>&& rows);
   int RowOf(const std::string& key) const;
   void RefreshItems();
+  void AnswerInfo(IBackend& backend);
+  void ForgetInfo();
+
+  struct SInfo
+  {
+    QString value;
+    int64_t minute{0};
+  };
 
   int m_handle{-1};
   ListState m_state;
   std::vector<ItemRow> m_rows;
   std::vector<std::string> m_keys; //!< each row's key and which occurrence of it the row is
   std::unordered_map<std::string, QPointer<CMediaItem>> m_items; //!< by m_keys
+  std::unordered_map<std::string, QHash<QString, SInfo>> m_info; //!< infoLater()'s, by m_keys
+  std::unordered_map<std::string, QStringList> m_infoAsked; //!< by m_keys
+  bool m_infoScheduled{false};
+  int m_infoRevision{0};
 };
 
 /*!
