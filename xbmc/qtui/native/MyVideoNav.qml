@@ -45,7 +45,7 @@ FocusScope {
 
     // Offers the focused item to a window opened over the library.
     function offerFocused() {
-        const child = wall.itemAtIndex(media.currentIndex)
+        const child = wall ? wall.itemAtIndex(media.currentIndex) : null
         const art = child ? (nav.episodes ? child.still : child.artwork) : null
         if (!art || !child.image)
             return
@@ -90,14 +90,16 @@ FocusScope {
         // jump) are not moves the user should see.
         onWindowSelected: {
             nav.stale = false
-            if (!nav.rearranging)
-                wall.place(true)
+            if (!nav.rearranging && nav.wall)
+                nav.wall.place(true)
             if (nav.jumping) {
                 nav.jumping = false
                 jumpIn.restart()
             }
         }
-        onNavigating: navigation => nav.leave(navigation)
+        // another directory with no fetch before it (a list cached, Home's jump)
+        onNavigating: navigation => { if (!nav.departed) nav.depart(navigation) }
+        onLevelChanged: nav.arrived()
         onRearranging: {
             nav.flipBefore = nav.tilesOnScreen()
             nav.rearranging = true
@@ -106,29 +108,88 @@ FocusScope {
             wall.forceLayout()
         }
         onRearranged: nav.rearrange()
-        onLoadingChanged: {
-            if (loading) {
-                dimDelay.restart()
-                progressDelay.restart()
-            } else {
-                dimDelay.stop()
-                progressDelay.stop()
-                nav.dimmed = false
-                nav.progressShown = false
-            }
-        }
+        onLoadingChanged: nav.loadingChanged()
     }
 
-    readonly property bool showcase: ["movies", "sets", "tvshows", "seasons"].includes(media.content)
-    readonly property bool episodes: media.content === "episodes"
-    // A set's films (videodb://movies/sets/<id>/), under the set's hero.
-    readonly property string setId: {
-        const id = /^videodb:\/\/movies\/sets\/(\d+)\//.exec(media.path)
-        return media.content === "movies" && id ? id[1] : ""
+    // Each directory of the window's history has a view of its own (a
+    // level), kept as it was while the window is elsewhere: going back, it
+    // is there at once, and the rows Kodi gives it change it in place.
+    // wall is the live level's, levelView what goes with it.
+    property GridView wall: null
+    property Item levelView: null
+    // The level in front: the live one, or the one the window goes to
+    // while it fetches it, if a level has its rows; null while the next
+    // level is awaited.
+    property QtObject frontLevel: null
+    property Item frontView: null
+    property bool instant: true
+    property bool shownOnce: false
+    readonly property QtObject shownLevel: frontLevel || media.level
+    readonly property int liveDepth: media.level ? media.level.depth : 0
+    // How the level in front came: MediaWindow.Down, Up or Jump.
+    property int motion: MediaWindow.Jump
+    // The level left is on its way out, from the key press on.
+    property bool departed: false
+    property int departedTo: MediaWindow.Jump
+    // While the next level is awaited: what was drilled into.
+    property string awaitedLabel
+    property var awaitedShape: null
+    readonly property bool awaiting: media.loading && media.loadingPath !== "" && frontLevel === null
+
+    function loadingChanged() {
+        if (media.loading) {
+            progressDelay.restart()
+            // the directory shown, fetched again
+            if (media.loadingPath === "") {
+                dimDelay.restart()
+                return
+            }
+            depart(media.loadingNavigation)
+            bring(media.loadingLevel, media.loadingNavigation)
+            return
+        }
+        dimDelay.stop()
+        progressDelay.stop()
+        dimmed = false
+        progressShown = false
+        // cancelled: the level it is on comes back
+        if (frontLevel !== media.level) {
+            drill.cancel()
+            bring(media.level, motion === MediaWindow.Down ? MediaWindow.Up
+                               : motion === MediaWindow.Up ? MediaWindow.Down : MediaWindow.Jump)
+        }
+        departed = false
     }
-    readonly property bool inSet: setId !== ""
-    // Each film's year under it.
-    readonly property bool captioned: inSet && !dense
+
+    function depart(navigation) {
+        departed = true
+        departedTo = navigation
+        const it = media.current
+        if (navigation === MediaWindow.Down && it.mediaType === "set")
+            openedSet = { id: String(it.dbId), plot: it.plot || "", clearlogo: it.art.clearlogo || "" }
+        awaitedLabel = navigation === MediaWindow.Down ? Style.plainLabel(it.label) : ""
+        const kinds = { tvshow: "seasons", season: "episodes", set: "movies" }
+        awaitedShape = navigation === MediaWindow.Down ? shapeOf(kinds[it.mediaType] || "", 0, "") : null
+        drill.begin(navigation)
+    }
+
+    function arrived() {
+        if (frontLevel !== media.level)
+            bring(media.level, departed ? departedTo : media.navigation)
+        if (!media.loading)
+            departed = false
+    }
+
+    function bring(level, navigation) {
+        // the first level, and one the window shows when it opens again, are just there
+        instant = !visible || stale || !shownOnce
+        shownOnce = shownOnce || level !== null
+        motion = navigation
+        frontLevel = level
+        // a level there at once: the poster lands on it now
+        if (level && level !== media.level)
+            Qt.callLater(drill.land)
+    }
 
     // The native views of films, sets, shows and seasons, each for the
     // skin's views of its kind: Kodi keeps the one chosen for the content,
@@ -137,15 +198,39 @@ FocusScope {
         { name: "Showcase", ids: [54, 51, 53, 501, 502, 50, 55, 504] },
         { name: "Wall", ids: [500, 52] }
     ]
-    readonly property string layout: {
-        if (episodes)
-            return "Episodes"
-        if (!showcase)
-            return "Cards"
-        const id = media.view.id
-        const found = layouts.find(l => l.ids.includes(id))
-        return found ? found.name : "Showcase"
+    readonly property real episodesTop: 176
+    // How a level of that content, view and path is laid out.
+    function shapeOf(content, viewId, path) {
+        const showcase = ["movies", "sets", "tvshows", "seasons"].includes(content)
+        const episodes = content === "episodes"
+        // a set's films (videodb://movies/sets/<id>/), under the set's hero
+        const set = /^videodb:\/\/movies\/sets\/(\d+)\//.exec(path)
+        const setId = content === "movies" && set ? set[1] : ""
+        const found = layouts.find(l => l.ids.includes(viewId))
+        const layout = episodes ? "Episodes" : !showcase ? "Cards" : found ? found.name : "Showcase"
+        const dense = layout === "Wall"
+        // each film's year under it
+        const captioned = setId !== "" && !dense
+        const tileSize = episodes ? Qt.size(1180, 184) : dense ? Qt.size(172, 258)
+                         : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
+        return {
+            showcase: showcase, episodes: episodes, setId: setId, layout: layout, dense: dense,
+            captioned: captioned, heroless: dense || episodes, tileSize: tileSize,
+            columns: episodes ? 1 : dense ? 9 : showcase ? 8 : 5,
+            gap: episodes ? 0 : dense ? 20 : Style.gap,
+            wallTop: episodes ? episodesTop : dense ? 156 : 452,
+            rowHeight: tileSize.height + (episodes ? 16 : dense ? 24 : 30) + (captioned ? 34 : 0)
+        }
     }
+    // The level in front's.
+    readonly property var shape: shownLevel ? shapeOf(shownLevel.content, shownLevel.view.id, shownLevel.path)
+                                            : shapeOf("", 0, "")
+    readonly property bool showcase: shape.showcase
+    readonly property bool episodes: shape.episodes
+    readonly property string setId: shape.setId
+    readonly property bool inSet: setId !== ""
+    readonly property bool captioned: shape.captioned
+    readonly property string layout: shape.layout
     readonly property var viewChoices: {
         if (!showcase)
             return []
@@ -158,29 +243,34 @@ FocusScope {
         }
         return choices
     }
-    readonly property bool dense: layout === "Wall"
+    readonly property bool dense: shape.dense
     // The rows start at the top, under no hero.
-    readonly property bool heroless: dense || episodes
+    readonly property bool heroless: shape.heroless
     // Another view of the same rows rises in.
     property string shownLayout
+    property QtObject layoutLevel: null
+    onShownLevelChanged: {
+        Qt.callLater(() => { layoutLevel = shownLevel })
+        Qt.callLater(collectSet)
+    }
     onLayoutChanged: {
-        if (["Showcase", "Wall"].includes(shownLayout) && ["Showcase", "Wall"].includes(layout)) {
+        if (layoutLevel === shownLevel && ["Showcase", "Wall"].includes(shownLayout)
+            && ["Showcase", "Wall"].includes(layout)) {
             leaving = MediaWindow.Jump
             arrive = 0
             arrival.restart()
         }
         shownLayout = layout
         // once the measures follow the view
-        Qt.callLater(wall.place, true)
+        if (wall)
+            Qt.callLater(wall.place, true)
     }
 
-    readonly property int columns: episodes ? 1 : dense ? 9 : showcase ? 8 : 5
-    readonly property size tileSize: episodes ? Qt.size(1180, 184) : dense ? Qt.size(172, 258)
-                                     : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
-    readonly property real gap: episodes ? 0 : dense ? 20 : Style.gap
-    readonly property real episodesTop: 176
-    readonly property real wallTop: episodes ? episodesTop : dense ? 156 : 452
-    readonly property real rowHeight: tileSize.height + (episodes ? 16 : dense ? 24 : 30) + (captioned ? 34 : 0)
+    readonly property int columns: shape.columns
+    readonly property size tileSize: shape.tileSize
+    readonly property real gap: shape.gap
+    readonly property real wallTop: shape.wallTop
+    readonly property real rowHeight: shape.rowHeight
     readonly property int pageRows: Math.max(1, (heroless ? Math.floor : Math.round)((height - wallTop) / rowHeight))
 
     // Where focus moved to, for the hero: x -1 left, 1 right; y -1 up, 1 down.
@@ -200,7 +290,8 @@ FocusScope {
         if (repeating)
             repeatEnd.restart()
         media.currentIndex = to
-        wall.place(false)
+        if (wall)
+            wall.place(false)
     }
 
     Delay {
@@ -267,24 +358,33 @@ FocusScope {
         return list
     }
 
+    // The focused item of the level in front: the window's, or the one a
+    // level shown before it is live was left at.
+    readonly property var shownItem: {
+        const level = shownLevel
+        if (!level || level === media.level)
+            return media.current
+        return level.itemAt(level.currentIndex)
+    }
     readonly property var focusedItem: {
-        const it = media.current
-        if (!media.ready || media.currentIndex < 0 || !it.key)
+        const it = shownItem
+        const level = shownLevel
+        if (!media.ready || !level || level.currentIndex < 0 || !it || !it.key)
             return null
         const season = it.mediaType === "season"
-        const show = media.properties.showtitle || it.tvShowTitle
+        const show = level.properties.showtitle || it.tvShowTitle
         return {
             key: it.key, kind: showcase ? "poster" : "category", mediaType: it.mediaType,
             label: Style.plainLabel(it.label), label2: it.label2,
             // a season under its show's name and logo
             title: season && show ? show : it.title,
             tvShowTitle: it.tvShowTitle, season: it.season, episode: it.episode,
-            art: season && !it.art.clearlogo && media.art["tvshow.clearlogo"]
-                 ? Object.assign({ clearlogo: media.art["tvshow.clearlogo"] }, it.art) : it.art,
+            art: season && !it.art.clearlogo && level.art["tvshow.clearlogo"]
+                 ? Object.assign({ clearlogo: level.art["tvshow.clearlogo"] }, it.art) : it.art,
             // a set's is its newest film's
             year: it.mediaType === "set" ? 0 : it.year,
             rating: it.rating, duration: it.duration, genre: it.genre, mpaa: it.mpaa,
-            plot: it.plot || (season ? media.properties.showplot || "" : ""),
+            plot: it.plot || (season ? level.properties.showplot || "" : ""),
             resumePercent: it.resumePercent, badges: showcase ? badges(it) : [],
             lead: lead(it), watched: watchedLine(it)
         }
@@ -324,11 +424,12 @@ FocusScope {
     property var openedSet: null
     property var setState: ({ films: 0, watched: 0, from: 0, to: 0 })
     function collectSet() {
-        if (!inSet)
+        const level = shownLevel
+        if (!inSet || !level)
             return
         const state = { films: 0, watched: 0, from: 0, to: 0 }
-        for (let i = 0; i < media.count; ++i) {
-            const row = media.get(i)
+        for (let i = 0; i < level.count; ++i) {
+            const row = level.get(i)
             if (row.mediaType !== "movie")
                 continue
             ++state.films
@@ -347,16 +448,25 @@ FocusScope {
         const opened = openedSet && openedSet.id === setId ? openedSet : null
         const state = setState
         const years = state.from > 0 ? (state.from === state.to ? String(state.from) : state.from + "–" + state.to) : ""
-        const name = Style.plainLabel(media.label)
+        const level = shownLevel
+        const name = Style.plainLabel(level.label)
         return {
             key: "db:set:" + setId, kind: "poster", mediaType: "set", label: name, title: name,
-            art: { clearlogo: media.art["set.clearlogo"] || (opened ? opened.clearlogo : ""),
-                   fanart: media.art["set.fanart"] || (focusedItem ? focusedItem.art.fanart || "" : "") },
+            art: { clearlogo: level.art["set.clearlogo"] || (opened ? opened.clearlogo : ""),
+                   fanart: level.art["set.fanart"] || (focusedItem ? focusedItem.art.fanart || "" : "") },
             plot: opened ? opened.plot : "",
             lead: [films(state.films), years].filter(part => part).join("  ·  "),
             watched: watchedLine({ totalEpisodes: state.films, watchedEpisodes: state.watched }),
             year: 0, rating: 0, duration: 0, resumePercent: 0, badges: []
         }
+    }
+    onInSetChanged: Qt.callLater(collectSet)
+    Connections {
+        target: nav.inSet ? nav.shownLevel : null
+        function onModelReset() { Qt.callLater(nav.collectSet) }
+        function onRowsInserted() { Qt.callLater(nav.collectSet) }
+        function onRowsRemoved() { Qt.callLater(nav.collectSet) }
+        function onDataChanged() { Qt.callLater(nav.collectSet) }
     }
     readonly property var heroSource: inSet ? setHero : focusedItem
     property var heroItem: null
@@ -389,14 +499,15 @@ FocusScope {
         sourceComponent: Backdrop {
             fanart: nav.stale ? "" : nav.lent && Handoff.fanart ? Handoff.fanart
                                      : nav.heroItem && (nav.heroItem.art.fanart || nav.heroItem.art.landscape)
-                                       || media.art["tvshow.fanart"] || ""
+                                       || (nav.shownLevel ? nav.shownLevel.art["tvshow.fanart"] || "" : "")
             // The heading and the hero's text, the wall's caption or the
             // season's, from the top left; the clock.
             textArea: {
                 if (nav.lent)
                     return Handoff.textArea
-                if (nav.episodes)
-                    return Qt.rect(0, 0, (seasonPanel.x + seasonPanel.width) / width, (seasonPanel.y + seasonPanel.height) / height)
+                const panel = nav.frontView ? nav.frontView.seasonPanel : null
+                if (nav.episodes && panel)
+                    return Qt.rect(0, 0, (panel.x + panel.width) / width, (panel.y + panel.height) / height)
                 if (nav.dense) {
                     const right = Math.max(heading.x + heading.contentWidth,
                                            caption.x + captionTitle.contentWidth,
@@ -411,18 +522,22 @@ FocusScope {
             }
             clockArea: Qt.rect(clock.x / width, clock.y / height, clock.width / width, clock.height / height)
             // the episodes' rows
-            headerArea: nav.episodes ? Qt.rect(wall.x / width, wall.y / height, wall.width / width, 1 - wall.y / height)
-                                     : Qt.rect(0, 0, 0, 0)
+            headerArea: nav.episodes && nav.frontView
+                        ? Qt.rect(nav.frontView.wall.x / width, nav.frontView.wall.y / height,
+                                  nav.frontView.wall.width / width, 1 - nav.frontView.wall.y / height)
+                        : Qt.rect(0, 0, 0, 0)
         }
     }
 
     Text {
         id: heading
-        x: nav.dense ? wall.x : 96
+        x: nav.dense && nav.frontView ? nav.frontView.wall.x : 96
         y: 22
         opacity: nav.shown
         visible: !nav.stale
-        text: Style.plainLabel(media.label) + (media.count > 0 ? "  ·  " + media.count : "")
+        text: nav.awaiting ? nav.awaitedLabel
+              : !nav.shownLevel ? ""
+              : Style.plainLabel(nav.shownLevel.label) + (nav.shownLevel.count > 0 ? "  ·  " + nav.shownLevel.count : "")
         font.family: Style.font
         font.pixelSize: 26
         color: "#d8f0f0f0"
@@ -444,7 +559,7 @@ FocusScope {
     Column {
         id: caption
 
-        x: wall.x
+        x: nav.frontView ? nav.frontView.wall.x : 96
         y: 62
         width: nav.width - 2 * x
         visible: nav.dense && !nav.stale && nav.heroItem !== null
@@ -510,201 +625,9 @@ FocusScope {
         }
     }
 
-    // A season's episodes: how many are watched, and the one to watch next,
-    // the one partly watched or else the first unwatched after the last
-    // watched, in the order they aired (next, its index; -1 for none); what
-    // the season panel shows. Kept as it was while the episodes leave.
-    property var episodeState: ({ watched: 0, total: 0, next: -1, nextRow: null, seasons: 0, season: -1,
-                                  shows: 0, poster: "", logo: "", show: "", label: "" })
-    function countEpisodes() {
-        if (!episodes)
-            return
-        const state = { watched: 0, total: 0, next: -1, nextRow: null, seasons: 0, season: -1, shows: 0,
-                        poster: media.art["season.poster"] || media.art["tvshow.poster"] || "",
-                        logo: media.art["tvshow.clearlogo"] || "", show: media.properties.showtitle || "" }
-        const seasons = new Set(), shows = new Set()
-        let resumed = -1, lastWatched = -1
-        const list = []
-        for (let i = 0; i < media.count; ++i) {
-            const row = media.get(i)
-            if (row.mediaType !== "episode")
-                continue
-            const order = Math.max(0, row.season) * 100000 + row.episode
-            ++state.total
-            seasons.add(row.season)
-            shows.add(row.tvShowTitle)
-            if (row.playCount > 0) {
-                ++state.watched
-                lastWatched = Math.max(lastWatched, order)
-            }
-            if (row.resumePercent > 0 && (resumed < 0 || order < list[resumed].order))
-                resumed = list.length
-            list.push({ index: i, order: order, unwatched: row.playCount <= 0 })
-        }
-        state.seasons = seasons.size
-        if (seasons.size === 1)
-            state.season = seasons.values().next().value
-        state.shows = shows.size
-        const first = rows => rows.reduce((best, row) => !best || row.order < best.order ? row : best, null)
-        const next = resumed >= 0 ? list[resumed]
-                   : first(list.filter(row => row.unwatched && row.order > lastWatched))
-                     || first(list.filter(row => row.unwatched))
-        state.next = next ? next.index : -1
-        state.nextRow = next ? media.get(next.index) : null
-        // a show of one season opens on its episodes, under the show's name
-        state.label = state.season > 0 && media.label === state.show ? "Season " + state.season : Style.plainLabel(media.label)
-        episodeState = state
-    }
-    // A show's season posters, by season, for its "All seasons" tile when
-    // that has none of its own; the show's poster for a season without one.
-    property var seasonPosters: []
-    readonly property var showPoster: media.art["tvshow.poster"] ? [media.art["tvshow.poster"]] : []
     // The image a tile shows, for the drill.
     function shownImage(tile) {
         return tile.image || (tile.mosaic && tile.mosaic.length === 1 ? tile.mosaic[0] : "")
-    }
-    function collectSeasons() {
-        if (media.content !== "seasons")
-            return
-        const seasons = []
-        for (let i = 0; i < media.count; ++i) {
-            const row = media.get(i)
-            if (row.mediaType === "season" && row.season >= 0 && row.art.poster)
-                seasons.push(row)
-        }
-        seasons.sort((a, b) => a.season - b.season)
-        seasonPosters = seasons.slice(0, 4).map(row => row.art.poster)
-    }
-
-    function rowsChanged() {
-        Qt.callLater(countEpisodes)
-        Qt.callLater(collectSeasons)
-        Qt.callLater(collectSet)
-    }
-    onEpisodesChanged: rowsChanged()
-    Connections {
-        target: media
-        function onLevelChanged() { nav.rowsChanged() }
-    }
-    onInSetChanged: rowsChanged()
-    Connections {
-        target: media.level
-        function onModelReset() { nav.rowsChanged() }
-        function onRowsInserted() { nav.rowsChanged() }
-        function onRowsRemoved() { nav.rowsChanged() }
-        function onDataChanged() { nav.rowsChanged() }
-        function onLayoutChanged() { nav.rowsChanged() }
-    }
-
-    // The season the episodes are of: its poster (where the drill lands),
-    // its show, how much of it is watched and what is next.
-    Column {
-        id: seasonPanel
-
-        readonly property string poster: nav.episodeState.poster
-        readonly property string logo: nav.episodeState.logo
-        readonly property string show: nav.episodeState.show
-        readonly property var next: nav.episodeState.nextRow
-        // the episodes are leaving
-        property bool leaving: false
-
-        x: 96
-        y: nav.episodesTop
-        width: 500
-        spacing: 18
-        visible: !nav.stale && (nav.episodes || leaving && ghost.visible)
-        opacity: nav.shown * (nav.episodes ? nav.arrive : 1 - ghost.gone)
-
-        Artwork {
-            id: seasonPoster
-            width: 260
-            height: 390
-            radius: 0
-            source: seasonPanel.poster
-            fallbackIcon: Style.typeIcon("season")
-            // while it flies
-            opacity: nav.drillKey === "season" || drill.from && drill.fromKey === "season" ? 0 : 1
-        }
-
-        Item {
-            width: parent.width
-            height: seasonLogo.status === Image.Ready ? 110 : showName.implicitHeight
-            visible: seasonPanel.show !== "" || seasonLogo.status === Image.Ready
-
-            Image {
-                id: seasonLogo
-                width: Math.min(440, parent.width)
-                height: 110
-                fillMode: Image.PreserveAspectFit
-                horizontalAlignment: Image.AlignLeft
-                sourceSize: Qt.size(width, height)
-                source: seasonPanel.logo ? Kodi.image(seasonPanel.logo) : ""
-            }
-            Text {
-                id: showName
-                width: parent.width
-                visible: seasonLogo.status !== Image.Ready
-                text: seasonPanel.show
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                font.family: Style.boldFont
-                font.bold: true
-                font.pixelSize: 44
-                lineHeight: 0.92
-                color: Style.text
-            }
-        }
-
-        Text {
-            width: parent.width
-            text: nav.episodeState.label + (nav.episodeState.total > 0 ? "  ·  " + nav.episodeCount(nav.episodeState.total) : "")
-            elide: Text.ElideRight
-            font.family: Style.font
-            font.pixelSize: 27
-            color: "#d8f0f0f0"
-        }
-
-        Row {
-            readonly property var counts: nav.episodeState
-            visible: counts.watched > 0
-            height: 26
-            spacing: 18
-
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 220
-                height: 6
-                color: "#38ffffff"
-
-                Rectangle {
-                    width: parent.width * parent.parent.counts.watched / Math.max(1, parent.parent.counts.total)
-                    height: parent.height
-                    color: Style.accent
-                }
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: parent.counts.watched >= parent.counts.total ? "Watched"
-                      : parent.counts.watched + " of " + parent.counts.total + " watched"
-                font.family: Style.font
-                font.pixelSize: 23
-                color: "#d8f0f0f0"
-            }
-        }
-
-        Text {
-            width: parent.width
-            visible: seasonPanel.next !== null
-            text: !seasonPanel.next ? ""
-                  : (seasonPanel.next.resumePercent > 0 ? "Continue  " : "Next up  ")
-                    + (nav.episodeState.seasons > 1 ? "S" + seasonPanel.next.season + " " : "")
-                    + "E" + seasonPanel.next.episode + "  " + (seasonPanel.next.title || seasonPanel.next.label)
-            elide: Text.ElideRight
-            font.family: Style.font
-            font.pixelSize: 23
-            color: Style.accent
-        }
     }
 
     // While Kodi fetches the next level the current one dims, unless it is
@@ -757,14 +680,43 @@ FocusScope {
         }
     }
 
-    // Leaving a level: its visible tiles stay as they were while the next
-    // level comes in, and fade (going in, receding; going back, sinking).
+    // A level slow to come (a source on the network): its frame, the tiles
+    // it will have as placeholders, under what was drilled into.
+    Item {
+        id: placeholder
+
+        readonly property var shape: nav.awaitedShape || nav.shapeOf("", 0, "")
+
+        anchors.fill: parent
+        visible: opacity > 0
+        opacity: nav.awaiting && nav.progressShown ? nav.shown : 0
+        Behavior on opacity { NumberAnimation { duration: Style.quick } }
+
+        Repeater {
+            model: placeholder.visible ? placeholder.shape.columns * (placeholder.shape.episodes ? 4 : 2) : 0
+            delegate: Rectangle {
+                required property int index
+                readonly property var shape: placeholder.shape
+                readonly property real cell: shape.tileSize.width + shape.gap
+
+                x: (shape.episodes ? nav.width - 96 - cell : (nav.width - shape.columns * cell + shape.gap) / 2)
+                   + index % shape.columns * cell
+                y: shape.wallTop + Math.floor(index / shape.columns) * shape.rowHeight
+                width: shape.tileSize.width
+                height: shape.tileSize.height
+                color: Style.glass
+            }
+        }
+    }
+
+    // Rows rearranged: the tiles that leave stay as they were while the
+    // rows come in, and fade.
     property int leaving: MediaWindow.Jump
     property real arrive: 1
 
     // Each tile on screen, with where it is in the window.
     function forTilesOnScreen(visit) {
-        if (stale || wall.opacity <= 0)
+        if (stale || !wall || wall.opacity <= 0)
             return
         // from the row beneath the hero
         const first = Math.max(0, Math.floor((wall.contentY - wall.originY) / nav.rowHeight)) * columns
@@ -798,22 +750,6 @@ FocusScope {
             nextUp: !!child.nextUp, seasonShown: !!child.seasonShown, showShown: !!child.showShown
         }))
         return tiles
-    }
-
-    function leave(navigation) {
-        leaving = navigation
-        const it = media.current
-        if (navigation === MediaWindow.Down && it.mediaType === "set")
-            openedSet = { id: String(it.dbId), plot: it.plot || "", clearlogo: it.art.clearlogo || "" }
-        const tiles = tilesOnScreen()
-        seasonPanel.leaving = episodes
-        drill.begin(navigation, tiles)
-        ghost.shrink = false
-        ghost.tiles = tiles.filter(tile => tile.key !== drill.fromKey)
-        departure.duration = 220
-        departure.restart()
-        arrive = 0
-        arrival.restart()
     }
 
     // The rows rearranged (another sort or order, a filter, an item gone):
@@ -1079,296 +1015,577 @@ FocusScope {
         }
     }
 
-    GridView {
-        id: wall
-        layer.enabled: options.open
-        layer.live: !nav.frozen
+    // A level's view: its wall, and beside a season's episodes the season.
+    // It comes in when its level is put in front, and goes when another is:
+    // going in, the level left recedes and the next rises; going back, the
+    // level left sinks and the one before grows back. Only the levels in
+    // sight, the live one and the one before it hold their images; the
+    // others keep their delegates.
+    Repeater {
+        model: media.levels
+        delegate: Item {
+            id: levelView
 
-        // The row above the focused one scrolls up beneath the hero and fades;
-        // in the dense wall it scrolls out at the top.
-        x: nav.episodes ? nav.width - 96 - cellWidth : (nav.width - nav.columns * cellWidth + nav.gap) / 2
-        y: nav.heroless ? nav.wallTop : nav.wallTop - nav.rowHeight
-        width: nav.columns * cellWidth
-        height: nav.height - y
-        opacity: nav.stale ? 0 : nav.shown * nav.dim * nav.arrive * nav.jump * nav.thaw
-        transform: [
-            Translate {
-                y: (1 - nav.reveal) * 60 + (1 - nav.jump) * 16
-                   + (nav.leaving === MediaWindow.Up ? 0 : (1 - nav.arrive) * 24)
-            },
-            Scale {
-                readonly property real s: nav.leaving === MediaWindow.Up ? 0.97 + 0.03 * nav.arrive : 1
-                origin.x: wall.width / 2
-                origin.y: nav.rowHeight * 2
-                xScale: s
-                yScale: s
-            }
-        ]
+            required property var level
+            readonly property var shape: nav.shapeOf(level.content, level.view.id, level.path)
+            readonly property bool front: nav.frontLevel === level
+            readonly property bool imaged: nav.visible && (presence > 0 || level.live
+                                                           || level.depth >= 0 && level.depth === nav.liveDepth - 1)
+            // its current tile shows focus: in front, or live while the next is awaited
+            readonly property bool focused: nav.activeFocus && (front || level.live && nav.frontLevel === null)
+            readonly property alias wall: wall
+            readonly property Item seasonPanel: panel.item
+            // 0..1, how far it is in; how it came or went
+            property real presence: 0
+            property int motion: MediaWindow.Jump
+            property bool arriving: false
 
-        cellWidth: nav.tileSize.width + nav.gap
-        cellHeight: nav.rowHeight
-        topMargin: nav.heroless ? 0 : nav.rowHeight
-        bottomMargin: height
-        interactive: false
-        reuseItems: true
-        cacheBuffer: filled < 0 ? nav.rowHeight : 0
-        highlightFollowsCurrentItem: false
-        currentIndex: -1
-        keyNavigationEnabled: false
-        model: media.level
-        delegate: nav.episodes ? episodeRow : nav.showcase ? poster : category
+            width: nav.width
+            height: nav.height
+            visible: presence > 0
+            opacity: presence
+            transform: [
+                Translate {
+                    y: levelView.arriving ? (levelView.motion === MediaWindow.Up ? 0 : (1 - levelView.presence) * 24)
+                                          : (levelView.motion === MediaWindow.Up ? 24 * (1 - levelView.presence) : 0)
+                },
+                Scale {
+                    readonly property real s: levelView.arriving
+                                              ? (levelView.motion === MediaWindow.Up ? 0.97 + 0.03 * levelView.presence : 1)
+                                              : (levelView.motion === MediaWindow.Down ? 1 - 0.04 * (1 - levelView.presence) : 1)
+                    origin.x: levelView.arriving ? wall.x + wall.width / 2 : levelView.width / 2
+                    origin.y: levelView.arriving ? wall.y + levelView.shape.rowHeight * 2 : levelView.height / 2
+                    xScale: s
+                    yScale: s
+                }
+            ]
 
-        // Where contentY is headed, from the first row: the focused row a row
-        // below the top. The first row is not always at 0: rows rearranged
-        // out of sight move it.
-        property real scroll: -nav.rowHeight
-        onScrollChanged: {
-            contentY = originY + scroll
-            if (scrollBehavior.enabled && !speed.running)
-                speed.begin()
-        }
-
-        // Where scroll goes for the focused row.
-        function placement() {
-            const row = Math.floor(Math.max(0, media.currentIndex) / nav.columns)
-            // the dense wall and the episodes stay full at their end
-            const last = Math.floor((media.count - 1) / nav.columns)
-            return (nav.heroless ? Math.max(0, Math.min(row - 1, last - nav.pageRows + 1)) : row - 1)
-                   * nav.rowHeight
-        }
-
-        function place(instant) {
-            const to = placement()
-            // laid out from the rows it goes to, not from those it was on
-            if (instant && media.count > 0) {
-                if (to < 0)
-                    positionViewAtBeginning()
+            function present() {
+                motion = nav.motion
+                arriving = front
+                comeIn.stop()
+                goOut.stop()
+                if (front)
+                    nav.frontView = levelView
+                if (nav.instant)
+                    presence = front ? 1 : 0
                 else
-                    positionViewAtIndex(Math.round(to / nav.rowHeight) * nav.columns, GridView.Beginning)
+                    (front ? comeIn : goOut).restart()
             }
-            scrollBehavior.enabled = !instant
-            scroll = to
-            scrollBehavior.enabled = true
-            // the view moves itself back to its start when its rows are reset
-            if (instant)
-                contentY = originY + to
-        }
-
-        Connections {
-            target: media.level
-            function onModelReset() {
-                if (!nav.rearranging)
-                    wall.place(true)
-            }
-        }
-
-        // How many rows from the top it lays out while it fills in; -1 all.
-        // With none it is placed on its first rows.
-        property int filled: -1
-        // A view keeps the rows that touch where it lays out, and one item at
-        // least: for none, where it lays out ends rows before it begins.
-        displayMarginBeginning: filled === 0 ? -3 * nav.rowHeight : 0
-        displayMarginEnd: filled < 0 ? 0 : filled * nav.rowHeight - height
-        FrameAnimation {
-            running: wall.filled >= 0 && !nav.rearranging
-            onTriggered: {
-                const first = wall.filled === 0
-                wall.filled += 2
-                if (first)
-                    wall.place(true)
-                if (wall.filled * nav.rowHeight >= wall.height)
-                    wall.filled = -1
-            }
-        }
-
-        Behavior on scroll {
-            id: scrollBehavior
-            SpringAnimation { spring: 3.2; damping: 0.42; epsilon: 0.25 }
-        }
-
-        // How fast the wall moves, in rows a second, while it does, on the
-        // animation clock (FrameAnimation's frameTime is the wall clock's).
-        NumberAnimation {
-            id: speed
-
-            property real now
-            property real then
-            property real last
-            property int still
-
-            function begin() {
-                now = then = 0
-                last = wall.contentY
-                still = 0
-                restart()
-            }
-
-            target: speed
-            property: "now"
-            from: 0
-            to: 3600000
-            duration: 3600000
-
-            onNowChanged: {
-                const time = now - then
-                if (time <= 0)
+            onFrontChanged: present()
+            function adopt() {
+                if (!level.live)
                     return
-                then = now
-                const moved = Math.abs(wall.contentY - last)
-                last = wall.contentY
-                const rows = moved / time * 1000 / nav.rowHeight
-                if (rows > 24)
-                    nav.fast = true
-                else if (rows < 3 && !nav.repeating)
-                    nav.fast = false
-                still = moved < 0.01 ? still + 1 : 0
-                if (still > 2) {
-                    if (!nav.repeating)
-                        nav.fast = false
-                    stop()
+                nav.wall = wall
+                nav.levelView = levelView
+            }
+            Component.onCompleted: {
+                adopt()
+                if (front)
+                    present()
+                rowsChanged()
+            }
+            Connections {
+                target: levelView.level
+                function onLiveChanged() { levelView.adopt() }
+                function onModelReset() { levelView.rowsChanged() }
+                function onRowsInserted() { levelView.rowsChanged() }
+                function onRowsRemoved() { levelView.rowsChanged() }
+                function onDataChanged() { levelView.rowsChanged() }
+                function onLayoutChanged() { levelView.rowsChanged() }
+                function onDirectoryChanged() { levelView.rowsChanged() }
+            }
+            function rowsChanged() {
+                Qt.callLater(countEpisodes)
+                Qt.callLater(collectSeasons)
+            }
+
+            SequentialAnimation {
+                id: comeIn
+                PauseAnimation { duration: 60 }
+                NumberAnimation {
+                    target: levelView
+                    property: "presence"
+                    to: 1
+                    duration: Style.move
+                    easing.type: Easing.OutCubic
                 }
             }
-        }
+            NumberAnimation {
+                id: goOut
+                target: levelView
+                property: "presence"
+                to: 0
+                duration: 220
+                easing.type: Easing.InCubic
+            }
 
-        // Up to the hero's edge a row shows whole; beneath it, it fades. The
-        // dense wall's and the episodes' top row fades as it leaves.
-        function fade(item) {
-            if (nav.heroless)
-                return Math.max(0, Math.min(1, 1 + (item.y - contentY) / (nav.rowHeight * 0.3)))
-            return Math.max(0, Math.min(1, (item.y - contentY - 40) / (nav.rowHeight - 40)))
-        }
-
-        Component {
-            id: poster
-
-            PosterTile {
-                id: tile
-
-                required property string key
-                required property int season
-                required property int year
-
-                // Images start a few a frame, the focused row's first, then
-                // the nearest; one shown when the wall starts moving fast is
-                // kept, and none start while it does.
-                property bool taken: false
-                readonly property bool wanted: nav.visible && (taken || !nav.fast)
-                readonly property real priority: {
-                    const at = media.currentIndex
-                    const rows = Math.floor(index / nav.columns) - Math.floor(at / nav.columns)
-                    return Math.abs(rows) * 16 + (rows < 0 ? 8 : 0) + Math.abs(index % nav.columns - at % nav.columns)
+        // A season's episodes: how many are watched, and the one to watch next,
+        // the one partly watched or else the first unwatched after the last
+        // watched, in the order they aired (next, its index; -1 for none); what
+        // the season panel shows.
+        property var episodeState: ({ watched: 0, total: 0, next: -1, nextRow: null, seasons: 0, season: -1,
+                                      shows: 0, show: "", label: "" })
+        function countEpisodes() {
+            if (!shape.episodes)
+                return
+            const state = { watched: 0, total: 0, next: -1, nextRow: null, seasons: 0, season: -1, shows: 0,
+                            show: level.properties.showtitle || "" }
+            const seasons = new Set(), shows = new Set()
+            let resumed = -1, lastWatched = -1
+            const list = []
+            for (let i = 0; i < level.count; ++i) {
+                const row = level.get(i)
+                if (row.mediaType !== "episode")
+                    continue
+                const order = Math.max(0, row.season) * 100000 + row.episode
+                ++state.total
+                seasons.add(row.season)
+                shows.add(row.tvShowTitle)
+                if (row.playCount > 0) {
+                    ++state.watched
+                    lastWatched = Math.max(lastWatched, order)
                 }
-                admitted: false
-                mosaic: mediaType !== "season" ? [] : season >= 0 ? nav.showPoster
-                        : nav.seasonPosters.length > 0 ? nav.seasonPosters : nav.showPoster
-                caption: nav.captioned && year > 0 ? String(year) : ""
-                onWantedChanged: wanted ? images.request(tile) : images.release(tile)
-                onImageChanged: if (wanted) images.request(tile)
-                Component.onCompleted: if (wanted) images.request(tile)
+                if (row.resumePercent > 0 && (resumed < 0 || order < list[resumed].order))
+                    resumed = list.length
+                list.push({ index: i, order: order, unwatched: row.playCount <= 0 })
+            }
+            state.seasons = seasons.size
+            if (seasons.size === 1)
+                state.season = seasons.values().next().value
+            state.shows = shows.size
+            const first = rows => rows.reduce((best, row) => !best || row.order < best.order ? row : best, null)
+            const next = resumed >= 0 ? list[resumed]
+                       : first(list.filter(row => row.unwatched && row.order > lastWatched))
+                         || first(list.filter(row => row.unwatched))
+            state.next = next ? next.index : -1
+            state.nextRow = next ? level.get(next.index) : null
+            // a show of one season opens on its episodes, under the show's name
+            state.label = state.season > 0 && level.label === state.show ? "Season " + state.season : Style.plainLabel(level.label)
+            episodeState = state
+        }
+        // A show's season posters, by season, for its "All seasons" tile when
+        // that has none of its own; the show's poster for a season without one.
+        property var seasonPosters: []
+        readonly property var showPoster: level.art["tvshow.poster"] ? [level.art["tvshow.poster"]] : []
+        function collectSeasons() {
+            if (level.content !== "seasons")
+                return
+            const seasons = []
+            for (let i = 0; i < level.count; ++i) {
+                const row = level.get(i)
+                if (row.mediaType === "season" && row.season >= 0 && row.art.poster)
+                    seasons.push(row)
+            }
+            seasons.sort((a, b) => a.season - b.season)
+            seasonPosters = seasons.slice(0, 4).map(row => row.art.poster)
+        }
+
+
+        // The season the episodes are of: its poster (where the drill lands),
+        // its show, how much of it is watched and what is next.
+        Loader {
+            id: panel
+            active: levelView.shape.episodes
+            visible: !nav.stale
+            opacity: nav.shown
+            sourceComponent: Column {
+            id: seasonPanel
+
+            // the directory's, there before its rows are counted: the drill lands on it
+            readonly property string poster: levelView.level.art["season.poster"]
+                                             || levelView.level.art["tvshow.poster"] || ""
+            readonly property string logo: levelView.level.art["tvshow.clearlogo"] || ""
+            readonly property string show: levelView.level.properties.showtitle || ""
+            readonly property var next: levelView.episodeState.nextRow
+            readonly property alias seasonPoster: seasonPoster
+
+            x: 96
+            y: nav.episodesTop
+            width: 500
+            spacing: 18
+
+            Artwork {
+                id: seasonPoster
+                width: 260
+                height: 390
+                radius: 0
+                source: seasonPanel.poster
+                fallbackIcon: Style.typeIcon("season")
+                // while it flies
+                opacity: nav.drillKey === "season" || drill.from && drill.fromKey === "season" ? 0 : 1
+            }
+
+            Item {
+                width: parent.width
+                height: seasonLogo.status === Image.Ready ? 110 : showName.implicitHeight
+                visible: seasonPanel.show !== "" || seasonLogo.status === Image.Ready
+
+                Image {
+                    id: seasonLogo
+                    width: Math.min(440, parent.width)
+                    height: 110
+                    fillMode: Image.PreserveAspectFit
+                    horizontalAlignment: Image.AlignLeft
+                    sourceSize: Qt.size(width, height)
+                    source: seasonPanel.logo ? Kodi.image(seasonPanel.logo) : ""
+                }
+                Text {
+                    id: showName
+                    width: parent.width
+                    visible: seasonLogo.status !== Image.Ready
+                    text: seasonPanel.show
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    font.family: Style.boldFont
+                    font.bold: true
+                    font.pixelSize: 44
+                    lineHeight: 0.92
+                    color: Style.text
+                }
+            }
+
+            Text {
+                width: parent.width
+                text: levelView.episodeState.label + (levelView.episodeState.total > 0 ? "  ·  " + nav.episodeCount(levelView.episodeState.total) : "")
+                elide: Text.ElideRight
+                font.family: Style.font
+                font.pixelSize: 27
+                color: "#d8f0f0f0"
+            }
+
+            Row {
+                readonly property var counts: levelView.episodeState
+                visible: counts.watched > 0
+                height: 26
+                spacing: 18
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 220
+                    height: 6
+                    color: "#38ffffff"
+
+                    Rectangle {
+                        width: parent.width * parent.parent.counts.watched / Math.max(1, parent.parent.counts.total)
+                        height: parent.height
+                        color: Style.accent
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: parent.counts.watched >= parent.counts.total ? "Watched"
+                          : parent.counts.watched + " of " + parent.counts.total + " watched"
+                    font.family: Style.font
+                    font.pixelSize: 23
+                    color: "#d8f0f0f0"
+                }
+            }
+
+            Text {
+                width: parent.width
+                visible: seasonPanel.next !== null
+                text: !seasonPanel.next ? ""
+                      : (seasonPanel.next.resumePercent > 0 ? "Continue  " : "Next up  ")
+                        + (levelView.episodeState.seasons > 1 ? "S" + seasonPanel.next.season + " " : "")
+                        + "E" + seasonPanel.next.episode + "  " + (seasonPanel.next.title || seasonPanel.next.label)
+                elide: Text.ElideRight
+                font.family: Style.font
+                font.pixelSize: 23
+                color: Style.accent
+            }
+        }
+        }
+
+            GridView {
+                id: wall
+                layer.enabled: options.open && levelView.level.live
+                layer.live: !nav.frozen
+
+                // The row above the focused one scrolls up beneath the hero and fades;
+                // in the dense wall it scrolls out at the top.
+                readonly property var level: levelView.level
+                readonly property var shape: levelView.shape
+                readonly property int pageRows: Math.max(1, (shape.heroless ? Math.floor : Math.round)((nav.height - shape.wallTop) / shape.rowHeight))
+
+                x: shape.episodes ? nav.width - 96 - cellWidth : (nav.width - shape.columns * cellWidth + shape.gap) / 2
+                y: shape.heroless ? shape.wallTop : shape.wallTop - shape.rowHeight
+                width: shape.columns * cellWidth
+                height: nav.height - y
+                opacity: nav.stale ? 0 : nav.shown * (level.live ? nav.dim * nav.arrive * nav.jump * nav.thaw : 1)
+                transform: Translate {
+                    y: (1 - nav.reveal) * 60 + (wall.level.live ? (1 - nav.jump) * 16 + (1 - nav.arrive) * 24 : 0)
+                }
+
+                cellWidth: shape.tileSize.width + shape.gap
+                cellHeight: shape.rowHeight
+                topMargin: shape.heroless ? 0 : shape.rowHeight
+                bottomMargin: height
+                interactive: false
+                reuseItems: true
+                cacheBuffer: filled < 0 ? shape.rowHeight : 0
+                highlightFollowsCurrentItem: false
+                currentIndex: -1
+                keyNavigationEnabled: false
+                model: level
+                delegate: shape.episodes ? episodeRow : shape.showcase ? poster : category
+
+                // Where contentY is headed, from the first row: the focused row a row
+                // below the top. The first row is not always at 0: rows rearranged
+                // out of sight move it.
+                property real scroll: -shape.rowHeight
+                onScrollChanged: {
+                    contentY = originY + scroll
+                    if (scrollBehavior.enabled && !speed.running)
+                        speed.begin()
+                }
+
+                // Where scroll goes for the focused row.
+                function placement() {
+                    const row = Math.floor(Math.max(0, level.currentIndex) / shape.columns)
+                    // the dense wall and the episodes stay full at their end
+                    const last = Math.floor((level.count - 1) / shape.columns)
+                    return (shape.heroless ? Math.max(0, Math.min(row - 1, last - pageRows + 1)) : row - 1)
+                           * shape.rowHeight
+                }
+
+                function place(instant) {
+                    const to = placement()
+                    // laid out from the rows it goes to, not from those it was on
+                    if (instant && level.count > 0) {
+                        if (to < 0)
+                            positionViewAtBeginning()
+                        else
+                            positionViewAtIndex(Math.round(to / shape.rowHeight) * shape.columns, GridView.Beginning)
+                    }
+                    scrollBehavior.enabled = !instant
+                    scroll = to
+                    scrollBehavior.enabled = true
+                    // the view moves itself back to its start when its rows are reset
+                    if (instant)
+                        contentY = originY + to
+                }
+
                 Connections {
-                    target: nav
-                    function onFastChanged() { if (nav.fast) tile.taken = nav.visible }
+                    target: wall.level
+                    function onModelReset() {
+                        if (!nav.rearranging || !wall.level.live)
+                            wall.place(true)
+                    }
                 }
-                GridView.onReused: {
-                    taken = false
-                    wanted ? images.request(tile) : images.release(tile)
+
+                // How many rows from the top it lays out while it fills in; -1 all.
+                // With none it is placed on its first rows.
+                property int filled: -1
+                // A view keeps the rows that touch where it lays out, and one item at
+                // least: for none, where it lays out ends rows before it begins.
+                displayMarginBeginning: filled === 0 ? -3 * shape.rowHeight : 0
+                displayMarginEnd: filled < 0 ? 0 : filled * shape.rowHeight - height
+                FrameAnimation {
+                    running: wall.filled >= 0 && !nav.rearranging
+                    onTriggered: {
+                        const first = wall.filled === 0
+                        wall.filled += 2
+                        if (first)
+                            wall.place(true)
+                        if (wall.filled * wall.shape.rowHeight >= wall.height)
+                            wall.filled = -1
+                    }
                 }
-                // keeps its image until another row takes it over
-                GridView.onPooled: images.withdraw(tile)
 
-                property int flipAt: -1
-                property bool fresh: false
-                property real flipX: 0
-                property real flipY: 0
-                readonly property bool flipping: flipAt === nav.flipGeneration
+                Behavior on scroll {
+                    id: scrollBehavior
+                    SpringAnimation { spring: 3.2; damping: 0.42; epsilon: 0.25 }
+                }
 
-                width: nav.tileSize.width
-                height: nav.tileSize.height
-                lit: index === media.currentIndex && nav.activeFocus
-                opacity: nav.drillKey === key || Handoff.taken && Handoff.key === key ? 0
-                         : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
-                visible: opacity > 0
-                transform: Translate {
-                    x: tile.flipping ? tile.flipX * (1 - nav.flip) : 0
-                    y: tile.flipping ? tile.flipY * (1 - nav.flip) : 0
+                // How fast the wall moves, in rows a second, while it does, on the
+                // animation clock (FrameAnimation's frameTime is the wall clock's).
+                NumberAnimation {
+                    id: speed
+
+                    property real now
+                    property real then
+                    property real last
+                    property int still
+
+                    function begin() {
+                        now = then = 0
+                        last = wall.contentY
+                        still = 0
+                        restart()
+                    }
+
+                    target: speed
+                    property: "now"
+                    from: 0
+                    to: 3600000
+                    duration: 3600000
+
+                    onNowChanged: {
+                        const time = now - then
+                        if (time <= 0)
+                            return
+                        then = now
+                        const moved = Math.abs(wall.contentY - last)
+                        last = wall.contentY
+                        const rows = moved / time * 1000 / wall.shape.rowHeight
+                        if (rows > 24)
+                            nav.fast = true
+                        else if (rows < 3 && !nav.repeating)
+                            nav.fast = false
+                        still = moved < 0.01 ? still + 1 : 0
+                        if (still > 2) {
+                            if (!nav.repeating)
+                                nav.fast = false
+                            stop()
+                        }
+                    }
+                }
+
+                // Up to the hero's edge a row shows whole; beneath it, it fades. The
+                // dense wall's and the episodes' top row fades as it leaves.
+                function fade(item) {
+                    if (shape.heroless)
+                        return Math.max(0, Math.min(1, 1 + (item.y - contentY) / (shape.rowHeight * 0.3)))
+                    return Math.max(0, Math.min(1, (item.y - contentY - 40) / (shape.rowHeight - 40)))
+                }
+
+                Component {
+                    id: poster
+
+                    PosterTile {
+                        id: tile
+
+                        required property string key
+                        required property int season
+                        required property int year
+
+                        // Images start a few a frame, the focused row's first, then
+                        // the nearest; one shown when the wall starts moving fast is
+                        // kept, and none start while it does.
+                        property bool taken: false
+                        readonly property bool wanted: levelView.imaged && (taken || !nav.fast)
+                        readonly property real priority: {
+                            const at = wall.level.currentIndex
+                            const columns = wall.shape.columns
+                            const rows = Math.floor(index / columns) - Math.floor(at / columns)
+                            return Math.abs(rows) * 16 + (rows < 0 ? 8 : 0) + Math.abs(index % columns - at % columns)
+                        }
+                        admitted: false
+                        mosaic: mediaType !== "season" ? [] : season >= 0 ? levelView.showPoster
+                                : levelView.seasonPosters.length > 0 ? levelView.seasonPosters : levelView.showPoster
+                        caption: wall.shape.captioned && year > 0 ? String(year) : ""
+                        onWantedChanged: wanted ? images.request(tile) : images.release(tile)
+                        onImageChanged: if (wanted) images.request(tile)
+                        Component.onCompleted: if (wanted) images.request(tile)
+                        Connections {
+                            target: nav
+                            function onFastChanged() { if (nav.fast) tile.taken = levelView.imaged }
+                        }
+                        GridView.onReused: {
+                            taken = false
+                            wanted ? images.request(tile) : images.release(tile)
+                        }
+                        // keeps its image until another row takes it over
+                        GridView.onPooled: images.withdraw(tile)
+
+                        property int flipAt: -1
+                        property bool fresh: false
+                        property real flipX: 0
+                        property real flipY: 0
+                        readonly property bool flipping: flipAt === nav.flipGeneration
+
+                        width: wall.shape.tileSize.width
+                        height: wall.shape.tileSize.height
+                        lit: index === wall.level.currentIndex && levelView.focused
+                        opacity: nav.drillKey === key || nav.liftedKey === key || Handoff.taken && Handoff.key === key ? 0
+                                 : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
+                        visible: opacity > 0
+                        transform: Translate {
+                            x: tile.flipping ? tile.flipX * (1 - nav.flip) : 0
+                            y: tile.flipping ? tile.flipY * (1 - nav.flip) : 0
+                        }
+                    }
+                }
+
+                Component {
+                    id: episodeRow
+
+                    EpisodeRow {
+                        id: episodeTile
+
+                        required property string key
+
+                        // as the posters'
+                        property bool taken: false
+                        readonly property bool wanted: levelView.imaged && (taken || !nav.fast)
+                        readonly property real priority: Math.abs(index - wall.level.currentIndex)
+                        admitted: false
+                        onWantedChanged: wanted ? images.request(episodeTile) : images.release(episodeTile)
+                        onImageChanged: if (wanted) images.request(episodeTile)
+                        Component.onCompleted: if (wanted) images.request(episodeTile)
+                        Connections {
+                            target: nav
+                            function onFastChanged() { if (nav.fast) episodeTile.taken = levelView.imaged }
+                        }
+                        GridView.onReused: {
+                            taken = false
+                            wanted ? images.request(episodeTile) : images.release(episodeTile)
+                        }
+                        GridView.onPooled: images.withdraw(episodeTile)
+
+                        property int flipAt: -1
+                        property bool fresh: false
+                        property real flipX: 0
+                        property real flipY: 0
+                        readonly property bool flipping: flipAt === nav.flipGeneration
+
+                        // a re-sort can give this row another item at the same index
+                        item: { key; return wall.level.itemAt(index) }
+                        nextUp: index === levelView.episodeState.next
+                        seasonShown: levelView.episodeState.seasons > 1
+                        showShown: levelView.episodeState.shows > 1
+                        width: wall.shape.tileSize.width
+                        height: wall.shape.tileSize.height
+                        lit: index === wall.level.currentIndex && levelView.focused
+                        opacity: Handoff.taken && Handoff.key === key ? 0
+                                 : wall.fade(episodeTile) * (flipping && fresh ? nav.flip : 1)
+                        visible: opacity > 0
+                        transform: Translate {
+                            x: episodeTile.flipping ? episodeTile.flipX * (1 - nav.flip) : 0
+                            y: episodeTile.flipping ? episodeTile.flipY * (1 - nav.flip) : 0
+                        }
+                    }
+                }
+
+                Component {
+                    id: category
+
+                    CategoryTile {
+                        id: card
+
+                        required property string key
+
+                        property int flipAt: -1
+                        property bool fresh: false
+                        property real flipX: 0
+                        property real flipY: 0
+                        readonly property bool flipping: flipAt === nav.flipGeneration
+
+                        width: wall.shape.tileSize.width
+                        height: wall.shape.tileSize.height
+                        lit: index === wall.level.currentIndex && levelView.focused
+                        opacity: wall.fade(card) * (flipping && fresh ? nav.flip : 1)
+                        visible: opacity > 0
+                        transform: Translate {
+                            x: card.flipping ? card.flipX * (1 - nav.flip) : 0
+                            y: card.flipping ? card.flipY * (1 - nav.flip) : 0
+                        }
+                    }
                 }
             }
-        }
 
-        Component {
-            id: episodeRow
-
-            EpisodeRow {
-                id: episodeTile
-
-                required property string key
-
-                // as the posters'
-                property bool taken: false
-                readonly property bool wanted: nav.visible && (taken || !nav.fast)
-                readonly property real priority: Math.abs(index - media.currentIndex)
-                admitted: false
-                onWantedChanged: wanted ? images.request(episodeTile) : images.release(episodeTile)
-                onImageChanged: if (wanted) images.request(episodeTile)
-                Component.onCompleted: if (wanted) images.request(episodeTile)
-                Connections {
-                    target: nav
-                    function onFastChanged() { if (nav.fast) episodeTile.taken = nav.visible }
-                }
-                GridView.onReused: {
-                    taken = false
-                    wanted ? images.request(episodeTile) : images.release(episodeTile)
-                }
-                GridView.onPooled: images.withdraw(episodeTile)
-
-                property int flipAt: -1
-                property bool fresh: false
-                property real flipX: 0
-                property real flipY: 0
-                readonly property bool flipping: flipAt === nav.flipGeneration
-
-                // a re-sort can give this row another item at the same index
-                item: { key; return media.itemAt(index) }
-                nextUp: index === nav.episodeState.next
-                seasonShown: nav.episodeState.seasons > 1
-                showShown: nav.episodeState.shows > 1
-                width: nav.tileSize.width
-                height: nav.tileSize.height
-                lit: index === media.currentIndex && nav.activeFocus
-                opacity: Handoff.taken && Handoff.key === key ? 0
-                         : wall.fade(episodeTile) * (flipping && fresh ? nav.flip : 1)
-                visible: opacity > 0
-                transform: Translate {
-                    x: episodeTile.flipping ? episodeTile.flipX * (1 - nav.flip) : 0
-                    y: episodeTile.flipping ? episodeTile.flipY * (1 - nav.flip) : 0
-                }
-            }
-        }
-
-        Component {
-            id: category
-
-            CategoryTile {
-                id: card
-
-                required property string key
-
-                property int flipAt: -1
-                property bool fresh: false
-                property real flipX: 0
-                property real flipY: 0
-                readonly property bool flipping: flipAt === nav.flipGeneration
-
-                width: nav.tileSize.width
-                height: nav.tileSize.height
-                lit: index === media.currentIndex && nav.activeFocus
-                opacity: wall.fade(card) * (flipping && fresh ? nav.flip : 1)
-                visible: opacity > 0
-                transform: Translate {
-                    x: card.flipping ? card.flipX * (1 - nav.flip) : 0
-                    y: card.flipping ? card.flipY * (1 - nav.flip) : 0
-                }
-            }
         }
     }
 
@@ -1433,12 +1650,14 @@ FocusScope {
         }
     }
 
-    // Going into a show or season, or back out of one: its poster flies
-    // from its tile to where the next level shows it (the season's poster
-    // beside its episodes, a season's tile, the show's tile), turning into
-    // the poster there as it goes. The tile it lands on is hidden until it
-    // has.
+    // Going into a show or season, or back out of one: from the key press,
+    // its poster flies from its tile to where the next level shows it (the
+    // season's poster beside its episodes, a season's tile, the show's
+    // tile), turning into the poster there as it goes. The tile it leaves
+    // and the one it lands on are hidden until it has.
     property string drillKey: ""
+    // as soon as the poster flying is there to take its place
+    readonly property string liftedKey: drill.from && flyingFrom.loaded ? drill.fromKey : ""
     Item {
         id: drill
 
@@ -1457,52 +1676,72 @@ FocusScope {
                      width: width * s, height: height * s, source: source, lit: lit }
         }
 
-        function begin(navigation, tiles) {
+        // The season's poster beside its episodes, in the window.
+        function panelRect(panel, lit) {
+            return drill.rectOf(panel.x, panel.y, panel.seasonPoster.width, panel.seasonPoster.height,
+                                panel.poster, lit)
+        }
+        // A level's tile at row, as laid out, in the window.
+        function tileRect(view, row) {
+            const wall = view.wall
+            wall.forceLayout()
+            const child = wall.itemAtIndex(row)
+            if (!child || !nav.shownImage(child) || wall.fade(child) <= 0)
+                return null
+            const rect = drill.rectOf(wall.x + child.x - wall.contentX, wall.y + child.y - wall.contentY,
+                                      child.width, child.height, nav.shownImage(child), row === view.level.currentIndex)
+            rect.key = child.key
+            return rect
+        }
+
+        // From the live level, as it is left.
+        function begin(navigation) {
             flight.stop()
             vanish.stop()
             opacity = 1
             t = 0
             from = to = null
             fromKey = nav.drillKey = ""
-            if (navigation === MediaWindow.Up && nav.episodes) {
-                if (!seasonPanel.poster)
+            const view = nav.levelView
+            if (!view)
+                return
+            if (navigation === MediaWindow.Up && view.shape.episodes) {
+                const panel = view.seasonPanel
+                if (!panel || !panel.poster)
                     return
-                from = drill.rectOf(seasonPanel.x, seasonPanel.y, seasonPoster.width, seasonPoster.height,
-                              seasonPanel.poster, false)
+                from = panelRect(panel, false)
                 fromKey = "season"
                 landing.restart()
                 return
             }
             const it = media.current
-            if (!nav.showcase || ![MediaWindow.Down, MediaWindow.Up].includes(navigation)
-                || !["tvshow", "season", "set"].includes(it.mediaType) && !(nav.inSet && navigation === MediaWindow.Up))
+            if (!view.shape.showcase || ![MediaWindow.Down, MediaWindow.Up].includes(navigation)
+                || !["tvshow", "season", "set"].includes(it.mediaType)
+                   && !(view.shape.setId !== "" && navigation === MediaWindow.Up))
                 return
-            const tile = tiles.find(tile => tile.key === it.key)
-            if (!tile || !nav.shownImage(tile))
+            const rect = tileRect(view, media.currentIndex)
+            if (!rect)
                 return
-            from = drill.rectOf(tile.x, tile.y, tile.width, tile.height, nav.shownImage(tile), tile.lit)
-            fromKey = tile.key
+            from = rect
+            fromKey = rect.key
             landing.restart()
         }
 
-        // Once the next level is laid out.
+        // Once the next level is in front and laid out.
         function land() {
             if (!from || to)
                 return
+            const view = nav.frontView
+            if (!view || view.level !== nav.frontLevel)
+                return
             landing.stop()
             let target = null
-            if (nav.episodes && seasonPanel.poster) {
-                target = drill.rectOf(seasonPanel.x, seasonPanel.y, seasonPoster.width, seasonPoster.height,
-                                seasonPanel.poster, false)
+            const panel = view.seasonPanel
+            if (view.shape.episodes && panel && panel.poster) {
+                target = panelRect(panel, false)
                 target.key = "season"
-            } else if (nav.showcase && media.currentIndex >= 0) {
-                wall.forceLayout()
-                const child = wall.itemAtIndex(media.currentIndex)
-                if (child && nav.shownImage(child)) {
-                    target = drill.rectOf(wall.x + child.x - wall.contentX, wall.y + child.y - wall.contentY,
-                                    child.width, child.height, nav.shownImage(child), child.lit)
-                    target.key = child.key
-                }
+            } else if (view.shape.showcase && view.level.currentIndex >= 0) {
+                target = tileRect(view, view.level.currentIndex)
             }
             if (!target) {
                 vanish.restart()
@@ -1562,6 +1801,12 @@ FocusScope {
                 nav.drillKey = ""
                 drill.from = drill.to = null
             }
+        }
+        // Going nowhere after all (a fetch cancelled).
+        function cancel() {
+            landing.stop()
+            if (from && !to)
+                vanish.restart()
         }
         // the next level not there in time
         Delay {
