@@ -9,6 +9,7 @@
 // Renders a window of a converted skin to a PNG, with a fixture in place of Kodi.
 
 #include "FixtureBackend.h"
+#include "QtUiGlImport.h"
 #include "QtUiHost.h"
 
 #include <algorithm>
@@ -43,7 +44,9 @@ void Usage()
                "<file.png>\n"
                "                   [--size WxH] [--frames N] [--time ms] [--background RRGGBB]\n"
                "                   [--idle N] [--device /dev/dri/renderD128]\n"
-               "                   [--dpr R] [--script file] [--log file]\n");
+               "                   [--dpr R] [--script file] [--log file]\n"
+               "                   [--vulkan [--buffers N] [--max-planes N] [--modifiers M,M...]\n"
+               "                    [--validation]]\n");
 }
 
 struct SOptions
@@ -62,6 +65,8 @@ struct SOptions
   double dpr{0}; //!< 0: output height / 1080
   std::string script;
   std::string log;
+  bool vulkan{false};
+  KODI::QTUI::VulkanOptions vulkanOptions;
 };
 
 bool ParseOptions(int argc, char** argv, SOptions& o)
@@ -72,6 +77,11 @@ bool ParseOptions(int argc, char** argv, SOptions& o)
     const char* value = i + 1 < argc ? argv[i + 1] : nullptr;
     if (arg == "-h" || arg == "--help")
       return false;
+    if (arg == "--vulkan" || arg == "--validation")
+    {
+      (arg == "--vulkan" ? o.vulkan : o.vulkanOptions.validation) = true;
+      continue;
+    }
     if (!value)
     {
       std::fprintf(stderr, "%s needs a value\n", arg.c_str());
@@ -108,6 +118,18 @@ bool ParseOptions(int argc, char** argv, SOptions& o)
       o.script = value;
     else if (arg == "--log")
       o.log = value;
+    else if (arg == "--buffers")
+      o.vulkanOptions.bufferCount = std::atoi(value);
+    else if (arg == "--max-planes")
+      o.vulkanOptions.maxPlanes = std::atoi(value);
+    else if (arg == "--modifiers")
+    {
+      std::istringstream list(value);
+      std::string m;
+      while (std::getline(list, m, ','))
+        o.vulkanOptions.modifiers.push_back(std::strtoull(m.c_str(), nullptr, 0));
+    }
+
     else if (arg == "--background")
       o.background = static_cast<uint32_t>(std::strtoul(value[0] == '#' ? value + 1 : value,
                                                         nullptr, 16));
@@ -126,10 +148,10 @@ bool ParseOptions(int argc, char** argv, SOptions& o)
 }
 
 // A GBM/EGL OpenGL ES 3 context made current, as Kodi's GBM window system makes its own.
-bool CreateContext(const std::string& node, int width, int height, EGLDisplay& display,
+bool CreateContext(const std::string& node, int width, int height, int& fd, EGLDisplay& display,
                    EGLContext& context)
 {
-  const int fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
+  fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
   if (fd < 0)
   {
     std::perror(node.c_str());
@@ -180,9 +202,36 @@ bool CreateContext(const std::string& node, int width, int height, EGLDisplay& d
   return true;
 }
 
-// The scene's premultiplied texture over an opaque background colour.
-QImage ReadBack(unsigned int texture, int width, int height, uint32_t background)
+// What the host drew last as a texture of the player's context; in Vulkan mode its newest
+// buffer, imported and held until Release().
+class CScene
 {
+public:
+  CScene(KODI::QTUI::CQtUiHost& host, EGLDisplay display, bool vulkan)
+    : m_host(host), m_import(display), m_vulkan(vulkan)
+  {
+  }
+  GLuint Texture()
+  {
+    if (!m_vulkan)
+      return m_host.GetTexture();
+    m_held = m_host.AcquireBuffer();
+    return m_import.Texture(m_held);
+  }
+  void Release() { m_held.Reset(); }
+  bool TopFirst() const { return m_vulkan; }
+
+private:
+  KODI::QTUI::CQtUiHost& m_host;
+  KODI::QTUI::CQtUiGlImport m_import;
+  KODI::QTUI::CQtUiBuffer m_held;
+  bool m_vulkan;
+};
+
+// The scene, premultiplied, over an opaque background colour.
+QImage ReadBack(CScene& scene, int width, int height, uint32_t background)
+{
+  const GLuint texture = scene.Texture();
   GLuint fbo = 0;
   glGenFramebuffers(1, &fbo);
   glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -191,6 +240,7 @@ QImage ReadBack(unsigned int texture, int width, int height, uint32_t background
   glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDeleteFramebuffers(1, &fbo);
+  scene.Release();
 
   const int bg[3] = {static_cast<int>((background >> 16) & 0xff),
                      static_cast<int>((background >> 8) & 0xff),
@@ -198,8 +248,8 @@ QImage ReadBack(unsigned int texture, int width, int height, uint32_t background
   QImage image(width, height, QImage::Format_RGB888);
   for (int y = 0; y < height; ++y)
   {
-    // Texture rows are bottom first.
-    const unsigned char* src = rgba.data() + static_cast<size_t>(height - 1 - y) * width * 4;
+    const unsigned char* src =
+        rgba.data() + static_cast<size_t>(scene.TopFirst() ? y : height - 1 - y) * width * 4;
     unsigned char* dst = image.scanLine(y);
     for (int x = 0; x < width; ++x, src += 4, dst += 3)
     {
@@ -219,8 +269,8 @@ constexpr double MAX_MS = 30000.0;
 class CClock
 {
 public:
-  CClock(KODI::QTUI::CQtUiHost& host, KODI::QTUI::CFixtureBackend& backend)
-    : m_host(host), m_backend(backend)
+  CClock(KODI::QTUI::CQtUiHost& host, KODI::QTUI::CFixtureBackend& backend, CScene& scene)
+    : m_host(host), m_backend(backend), m_scene(scene)
   {
     m_backend.SetClock(m_now);
   }
@@ -280,10 +330,11 @@ private:
       glGenFramebuffers(1, &m_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           m_host.GetTexture(), 0);
+                           m_scene.Texture(), 0);
     unsigned char pixel[4];
     glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_scene.Release();
   }
 
 public:
@@ -362,6 +413,7 @@ public:
 private:
   KODI::QTUI::CQtUiHost& m_host;
   KODI::QTUI::CFixtureBackend& m_backend;
+  CScene& m_scene;
   double m_now{1000};
   int m_frames{0};
   int m_draws{0};
@@ -453,6 +505,7 @@ std::string Dir(const std::string& path)
 bool RunScript(const SOptions& o,
                KODI::QTUI::CQtUiHost& host,
                KODI::QTUI::CFixtureBackend& backend,
+               CScene& scene,
                CClock& clock)
 {
   std::ifstream in(o.script);
@@ -507,7 +560,7 @@ bool RunScript(const SOptions& o,
     else if (command == "shot")
     {
       const std::string path = arg[0] == '/' ? arg : Dir(o.out) + "/" + arg;
-      if (!ReadBack(host.GetTexture(), o.width, o.height, o.background)
+      if (!ReadBack(scene, o.width, o.height, o.background)
                .save(QString::fromStdString(path), "PNG"))
       {
         std::fprintf(stderr, "qtui-player: cannot write %s\n", path.c_str());
@@ -519,12 +572,12 @@ bool RunScript(const SOptions& o,
       const std::string dir = arg[0] == '/' ? arg : Dir(o.out) + "/" + arg;
       const int every = std::max(1, std::atoi(rest.c_str()));
       QDir().mkpath(QString::fromStdString(dir));
-      clock.onFrame = [&o, &host, dir, every, frame = 0, saved = 0]() mutable {
+      clock.onFrame = [&o, &scene, dir, every, frame = 0, saved = 0]() mutable {
         if (frame++ % every != 0)
           return;
         char name[32];
         std::snprintf(name, sizeof(name), "/%04d.png", saved++);
-        ReadBack(host.GetTexture(), o.width, o.height, o.background)
+        ReadBack(scene, o.width, o.height, o.background)
             .save(QString::fromStdString(dir + name), "PNG");
       };
     }
@@ -600,9 +653,10 @@ int main(int argc, char** argv)
     return 2;
   }
 
+  int fd = -1;
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
-  if (!CreateContext(options.device, options.width, options.height, display, context))
+  if (!CreateContext(options.device, options.width, options.height, fd, display, context))
     return 2;
 
   FILE* log = nullptr;
@@ -619,11 +673,23 @@ int main(int argc, char** argv)
 
   KODI::QTUI::CQtUiHost host;
   host.SetDevicePixelRatio(options.dpr > 0 ? options.dpr : options.height / 1080.0);
-  if (!host.Initialize(display, context, options.width, options.height, &backend))
+  options.vulkanOptions.drmFd = fd;
+  options.vulkanOptions.eglDisplay = display;
+  if (!(options.vulkan
+            ? host.InitializeVulkan(options.vulkanOptions, options.width, options.height, &backend)
+            : host.Initialize(display, context, options.width, options.height, &backend)))
   {
     std::fprintf(stderr, "qtui-player: %s\n", host.GetError().c_str());
     return 2;
   }
+  if (options.vulkan)
+  {
+    const KODI::QTUI::VulkanInfo info = host.GetVulkanInfo();
+    std::printf("vulkan: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
+                info.bufferCount, info.modifierName.c_str(), info.planeCount,
+                info.scanout ? "" : "no ");
+  }
+  CScene scene(host, display, options.vulkan);
   host.SetSkinDir(options.skin);
   if (!host.OpenWindow(backend.WindowId(), options.window))
   {
@@ -632,7 +698,7 @@ int main(int argc, char** argv)
   }
 
   // Simulated time: textures arrive within the frame that asked for them.
-  CClock clock(host, backend);
+  CClock clock(host, backend, scene);
   const double start = clock.Now();
   const auto wallStart = std::chrono::steady_clock::now();
   if (options.frames > 0 || options.timeMs > 0)
@@ -650,14 +716,13 @@ int main(int argc, char** argv)
       std::fprintf(stderr, "qtui-player: still animating after %.0f ms; rendering anyway\n",
                    MAX_MS);
   }
-  if (!options.script.empty() && !RunScript(options, host, backend, clock))
+  if (!options.script.empty() && !RunScript(options, host, backend, scene, clock))
     return 2;
   const double wallMs =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wallStart)
           .count();
 
-  const QImage image =
-      ReadBack(host.GetTexture(), options.width, options.height, options.background);
+  const QImage image = ReadBack(scene, options.width, options.height, options.background);
   if (!image.save(QString::fromStdString(options.out), "PNG"))
   {
     std::fprintf(stderr, "qtui-player: cannot write %s\n", options.out.c_str());

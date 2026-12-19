@@ -10,6 +10,7 @@ qtui-player --skin <converted skin dir> --window Home --fixture f.json --out hom
             [--size 1920x1080] [--frames N] [--time ms] [--background RRGGBB]
             [--idle N] [--device /dev/dri/renderD128]
             [--dpr R] [--script file] [--log file]
+            [--vulkan [--buffers N] [--max-planes N] [--modifiers M,M...] [--validation]]
 ```
 
 * `--size`: the output, default 1920x1080. The window root is scaled from
@@ -20,6 +21,9 @@ qtui-player --skin <converted skin dir> --window Home --fixture f.json --out hom
   is written when it ends.
 * `--log`: where keys, item actions and `Kodi.execute()` calls are written,
   one per line.
+* `--vulkan`: `InitializeVulkan` instead, with `VulkanOptions` from the
+  options after it (`--modifiers`: the consumer's list, hex); the layout
+  chosen is printed. Frames are read back through `CQtUiGlImport`.
 * Frames advance the clock by 16.67 ms. Without `--frames` or `--time` the
   player stops once the scene has drawn nothing and run no animation for
   `--idle` frames (default 10), or after 30 s of simulated time.

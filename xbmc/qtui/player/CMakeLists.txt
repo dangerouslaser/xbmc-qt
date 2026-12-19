@@ -4,6 +4,11 @@ project(qtui-player LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Vulkan mode where the toolchain has it, unless chosen with -DQTUI_VULKAN.
+if(NOT DEFINED QTUI_VULKAN)
+  find_package(Vulkan QUIET)
+  set(QTUI_VULKAN ${Vulkan_FOUND})
+endif()
 # The host exactly as Kodi links it.
 add_subdirectory(../host host)
 add_subdirectory(../native native)
