@@ -396,7 +396,11 @@ own (stepped, held keys stepping further, made once the keys rest); Kodi's
 own seeking (keys in full screen) is drawn by the seek bar from
 `seekTarget`. The seek bar is empty while the OSD is up, as the OSD has a
 bar of its own. Both follow playback time only while shown, so neither
-costs a frame while closed. `VideoFullScreen` stays converted: guilib
+costs a frame while closed. Both are native only for what is not live TV
+or a recording (`qtui-when`). A native window counts as processed, so a
+dialog's auto-close (`SetAutoClose`, as the OSD opened by the mouse has)
+runs, and a key its QML takes restarts it, as `CGUIDialog::OnAction`
+does. `VideoFullScreen` stays converted: guilib
 renders the video from that window's `Render()` and marks its dirty
 regions in `Process()`, which a native window skips.
 

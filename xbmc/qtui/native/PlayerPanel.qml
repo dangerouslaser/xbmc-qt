@@ -2,8 +2,8 @@ import QtQuick
 import Kodi
 
 // What is playing, over the bottom of the video: its logo or title, what
-// it is, its stream badges, the times and the bar. The OSD and the seek bar
-// dialog share it. It follows the player's time only while `following`,
+// it is, its stream badges, the clock, the times and the bar. The OSD and
+// the seek bar dialog share it. It follows the player's time only while `following`,
 // so a closed window costs nothing per frame.
 Item {
     id: panel
@@ -12,6 +12,8 @@ Item {
     // A seek the owner is choosing, in ms, or -1: shown in place of Kodi's.
     property real scrubTarget: -1
     property bool barLit: false
+    // Something is open over the facts and times (a stream list): they step back.
+    property bool quiet: false
     readonly property alias bar: bar
 
     readonly property var player: Kodi.player
@@ -28,9 +30,10 @@ Item {
     readonly property real target: scrubTarget >= 0 ? scrubTarget : following ? player.seekTarget : -1
     readonly property int chapter: bar.chapterAt(position)
     readonly property bool paused: player.paused && !player.caching
-    readonly property string kicker: paused ? "PAUSED"
-                                     : player.speed > 1 ? "FAST FORWARD  \u00d7" + player.speed
-                                     : player.speed < 0 ? "REWIND  \u00d7" + (-player.speed)
+    readonly property string kicker: player.caching ? Kodi.localize(15107) + "  " + player.cacheLevel + "%"
+                                     : paused ? Kodi.localize(112)
+                                     : player.speed > 1 ? Kodi.localize(31039) + "  \u00d7" + player.speed
+                                     : player.speed < 0 ? Kodi.localize(31038) + "  \u00d7" + (-player.speed)
                                      : ""
 
     readonly property var badges: {
@@ -57,18 +60,12 @@ Item {
         return parts.join("  \u00b7  ")
     }
 
-    // Ends at, in the clock's style; minute by minute while time is followed.
-    readonly property string endsAt: {
-        if (!following || duration <= 0)
-            return ""
-        const left = Math.max(duration - player.seconds * 1000, 0) / Math.max(player.speed, 1)
-        const twelve = /[ap]m/i.test(Kodi.clock.time)
-        return Qt.formatTime(new Date(Date.now() + left), twelve ? "h:mm AP" : "hh:mm")
-    }
+    // Whole seconds, so that the times change together, once a second.
+    readonly property real seconds: following ? player.seconds : 0
 
     height: 300
 
-    // Paused, or winding and how fast.
+    // Buffering, paused, or winding and how fast.
     Row {
         y: -height - 20
         spacing: 14
@@ -83,6 +80,7 @@ Item {
         }
         Text {
             text: panel.kicker
+            font.capitalization: Font.AllUppercase
             font.family: Style.boldFont
             font.bold: true
             font.pixelSize: 22
@@ -142,6 +140,8 @@ Item {
         y: heading.height + 18
         height: 32
         spacing: 22
+        opacity: panel.quiet ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
@@ -163,6 +163,16 @@ Item {
         }
     }
 
+    Text {
+        anchors.right: parent.right
+        anchors.verticalCenter: factRow.verticalCenter
+        opacity: factRow.opacity
+        text: Kodi.clock.time
+        font.family: Style.font
+        font.pixelSize: 30
+        color: Style.text
+    }
+
     // The times: where it is, and how long is left with when it ends. A seek
     // being chosen shows its own above the bar instead.
     Item {
@@ -171,12 +181,12 @@ Item {
         anchors.bottomMargin: 2
         width: parent.width
         height: positionText.height
-        opacity: panel.target >= 0 ? 0 : 1
+        opacity: panel.target >= 0 || panel.quiet ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
         Text {
             id: positionText
-            text: Style.playTime(panel.following ? panel.player.seconds * 1000 : 0, panel.duration)
+            text: Style.playTime(panel.seconds * 1000, panel.duration)
             font.family: Style.boldFont
             font.bold: true
             font.pixelSize: 30
@@ -193,8 +203,9 @@ Item {
         Text {
             anchors.right: parent.right
             anchors.baseline: positionText.baseline
-            text: (panel.following ? "\u2212" + Style.playTime(panel.player.remaining, panel.duration) : "")
-                  + (panel.endsAt ? "    Ends at " + panel.endsAt : "")
+            text: (panel.following ? "\u2212" + Style.playTime(Math.max(panel.duration - panel.seconds * 1000, 0),
+                                                                 panel.duration) : "")
+                  + (panel.player.endTime ? "    " + Kodi.localize(31080) + " " + panel.player.endTime : "")
             font.family: Style.font
             font.pixelSize: 26
             color: Style.text

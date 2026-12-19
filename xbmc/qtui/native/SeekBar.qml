@@ -23,10 +23,10 @@ Item {
     function fraction(ms) {
         return duration > 0 ? Math.min(Math.max(ms / duration, 0), 1) : 0
     }
-    // Snapped to an eighth of a pixel (a quarter of a device pixel at 4K),
-    // so the scene changes only when the drawing would.
+    // Snapped to half a pixel (a device pixel at 4K), so that the scene
+    // changes only when the drawing would.
     function xOf(ms) {
-        return Math.round(fraction(ms) * width * 8) / 8
+        return Math.round(fraction(ms) * width * 2) / 2
     }
     function chapterAt(ms) {
         let found = -1

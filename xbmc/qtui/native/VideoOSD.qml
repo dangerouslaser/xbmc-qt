@@ -1,12 +1,15 @@
+// qtui-when: !VideoPlayer.Content(LiveTV) + !PVR.IsPlayingRecording
 import QtQuick
 import Kodi
 
-// The video OSD. CGUIDialogVideoOSD stays its controller: Kodi opens and
+// The video OSD, but for live TV and recordings, which keep the converted
+// one. CGUIDialogVideoOSD stays its controller: Kodi opens and
 // closes it (Back, the OSD key, the DVD menu) and closes its settings
 // dialogs with it. This draws it and plays the player through Kodi.player,
 // whose commands Kodi applies on its main loop; the dialogs it opens (audio,
 // subtitle and video settings, bookmarks, process info) are opened by
-// built-ins and stay converted.
+// built-ins and stay converted, and give the keys back to it when they
+// close.
 FocusScope {
     id: osd
 
@@ -16,7 +19,6 @@ FocusScope {
     property bool keepAlive: true
 
     readonly property var player: Kodi.player
-    readonly property bool live: player.isLive
 
     width: 1920
     height: 1080
@@ -114,12 +116,9 @@ FocusScope {
         player.setSpeed(direction * (next || 1))
     }
 
-    // The buttons by key; what they show and do is below, so the rows are
-    // made again only when a live programme's buttons come or go.
+    // The buttons by key; what they show and do is below.
     readonly property var transport: ["previous", "rewind", "play", "stop", "forward", "next"]
-                                     .concat(live && player.live.canRecord ? ["record"] : [])
-    readonly property var tools: (live ? ["channels", "guide"] : [])
-                                 .concat(["subtitle", "audio", "bookmarks", "settings", "info"])
+    readonly property var tools: ["subtitle", "audio", "bookmarks", "settings", "info"]
     readonly property var buttons: transport.concat(tools)
 
     // The stream lists: Kodi's streams, the current one marked, then the
@@ -129,27 +128,30 @@ FocusScope {
             return player.audioStreams.map(s => ({ label: streamLabel(s), detail: streamDetail(s),
                                                    current: s.id === player.audioStream,
                                                    run: () => player.setAudioStream(s.id) }))
-                   .concat([{ label: "Audio settings\u2026", detail: "", current: false,
+                   .concat([{ label: Kodi.localize(13396), detail: "", current: false,
                               run: () => Kodi.execute("ActivateWindow(osdaudiosettings)") }])
         if (picker === "subtitle")
-            return [{ label: "Off", detail: "", current: !player.subtitlesOn,
+            return [{ label: Kodi.localize(351), detail: "", current: !player.subtitlesOn,
                       run: () => player.setSubtitle(-1) }]
                    .concat(player.subtitleStreams.map(s => ({ label: streamLabel(s), detail: streamDetail(s),
                                                              current: player.subtitlesOn && s.id === player.subtitleStream,
                                                              run: () => player.setSubtitle(s.id) })))
-                   .concat([{ label: "Subtitle settings\u2026", detail: "", current: false,
+                   .concat([{ label: Kodi.localize(24133), detail: "", current: false,
                               run: () => Kodi.execute("ActivateWindow(osdsubtitlesettings)") }])
         return []
     }
     function streamLabel(stream) {
-        return stream.language || stream.name || "Unknown"
+        return stream.language || stream.name || Kodi.localize(13205)
     }
+    // The stream's name, then its codec, channels and flags where the name
+    // does not already say them.
     function streamDetail(stream) {
-        const channels = { 1: "mono", 2: "stereo", 6: "5.1", 8: "7.1" }
-        return [stream.language && stream.name !== stream.language ? stream.name : "",
-                stream.codec.toUpperCase(), channels[stream.channels] || "",
-                stream.forced ? "forced" : "", stream.external ? "external" : ""]
-               .filter((part, i, parts) => part && parts.findIndex(p => p.toLowerCase() === part.toLowerCase()) === i)
+        const channels = { 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" }
+        const name = stream.language && stream.name !== stream.language ? stream.name : ""
+        const said = name.toLowerCase().split(/[\s()]+/)
+        return [name, stream.codec.toUpperCase(), channels[stream.channels] || "",
+                stream.forced ? Kodi.localize(39106) : "", stream.external ? Kodi.localize(21602) : ""]
+               .filter((part, i) => part && (i === 0 || !said.includes(part.toLowerCase())))
                .join("  \u00b7  ")
     }
     function openPicker(kind) {
@@ -158,7 +160,7 @@ FocusScope {
         pickerRow = Math.max(rows.findIndex(r => r.current), 0)
     }
 
-    // The bottom of the video darkened under the panel, the top under the clock.
+    // The bottom of the video darkened under the panel.
     Rectangle {
         anchors.bottom: parent.bottom
         width: parent.width
@@ -170,27 +172,6 @@ FocusScope {
             GradientStop { position: 1; color: "#eb000000" }
         }
     }
-    Rectangle {
-        width: parent.width
-        height: 220
-        opacity: osd.appear
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#99000000" }
-            GradientStop { position: 1; color: "#00000000" }
-        }
-    }
-
-    Text {
-        anchors.right: parent.right
-        anchors.rightMargin: 96
-        y: 48
-        opacity: osd.appear
-        text: Kodi.clock.time
-        font.family: Style.font
-        font.pixelSize: 44
-        color: Style.text
-    }
-
     Item {
         id: content
         x: 96
@@ -201,16 +182,18 @@ FocusScope {
 
         PlayerPanel {
             id: panel
-            y: parent.height - 172 - height
+            y: transportRow.y - 36 - height
             width: parent.width
             following: osd.visible && osd.appear > 0
             scrubTarget: osd.scrub
             barLit: osd.region === "bar"
+            quiet: osd.picker !== ""
         }
 
         Row {
             id: transportRow
-            y: parent.height - 136
+            // the captions under the buttons end 48 px above the bottom
+            y: parent.height - 48 - 30 - 10 - 84
             spacing: 18
             Repeater {
                 id: transportButtons
@@ -265,13 +248,12 @@ FocusScope {
         switch (key) {
         case "play": return playing ? "pause" : "play"
         case "subtitle": return "settings-subtitle"
-        case "audio": return "streams"
-        case "info": return "information"
+        case "info": return "processinfo"
         }
         return key
     }
     function buttonOn(key) {
-        return key === "subtitle" ? player.subtitlesOn : key === "record" ? !!player.live.recording : false
+        return key === "subtitle" && player.subtitlesOn
     }
     function buttonEnabled(key) {
         switch (key) {
@@ -289,9 +271,6 @@ FocusScope {
         case "forward": faster(1); break
         case "play": player.speed !== 1 && !player.paused ? player.setSpeed(1) : player.playPause(); break
         case "stop": player.stop(); break
-        case "record": Kodi.execute("PlayerControl(Record)"); break
-        case "channels": Kodi.execute("ActivateWindow(pvrosdchannels)"); break
-        case "guide": Kodi.execute("ActivateWindow(pvrchannelguide)"); break
         case "subtitle":
         case "audio": openPicker(key); break
         case "bookmarks": Kodi.execute("ActivateWindow(videobookmarks)"); break
@@ -300,22 +279,14 @@ FocusScope {
         }
     }
 
+    // Captions for the tools; the player's own buttons are known by their icons.
     function buttonLabel(key) {
         switch (key) {
-        case "previous": return player.chapters.length > 0 ? "Previous chapter" : "Previous"
-        case "next": return player.chapters.length > 0 ? "Next chapter" : "Next"
-        case "rewind": return "Rewind"
-        case "forward": return "Fast forward"
-        case "play": return playing ? "Pause" : "Play"
-        case "stop": return "Stop"
-        case "record": return "Record"
-        case "channels": return "Channels"
-        case "guide": return "Guide"
-        case "subtitle": return "Subtitles"
-        case "audio": return "Audio"
-        case "bookmarks": return "Bookmarks"
-        case "settings": return "Video settings"
-        case "info": return "Player info"
+        case "subtitle": return Kodi.localize(287)
+        case "audio": return Kodi.localize(292)
+        case "bookmarks": return Kodi.localize(298)
+        case "settings": return Kodi.localize(13395)
+        case "info": return Kodi.localize(31597)
         }
         return ""
     }

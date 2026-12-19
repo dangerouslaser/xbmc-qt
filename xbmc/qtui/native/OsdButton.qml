@@ -1,7 +1,7 @@
 import QtQuick
 import Kodi
 
-// A round player button with one of the skin's OSD icons
+// A player button with one of the skin's OSD icons
 // (media/osd/fullscreen/buttons): focused, the accent frame and a slight
 // growth, as cards have.
 Item {
@@ -37,9 +37,17 @@ Item {
         width: 56
         height: 56
         sourceSize: Qt.size(56, 56)
-        source: button.visible && button.icon ? Kodi.image("osd/fullscreen/buttons/" + button.icon + ".png") : ""
+        visible: button.icon !== "audio"
+        source: button.visible && visible && button.icon
+                ? Kodi.image("osd/fullscreen/buttons/" + button.icon + ".png") : ""
         fillMode: Image.PreserveAspectFit
         smooth: true
+    }
+    // The skin has no audio icon among these: a speaker, drawn in their style.
+    Loader {
+        anchors.centerIn: parent
+        active: button.icon === "audio"
+        sourceComponent: SpeakerIcon { size: 56 }
     }
 
     Rectangle {
