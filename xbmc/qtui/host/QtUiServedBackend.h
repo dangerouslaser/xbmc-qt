@@ -9,6 +9,7 @@
 #pragma once
 
 #include "QtUiBackend.h"
+#include "QtUiContext.h"
 #include "QtUiThread.h"
 
 #include <type_traits>
@@ -21,8 +22,10 @@ class CServedBackend : public IBackend
 {
   // Declared first: the methods below deduce their results from it.
   template<typename F>
-  auto Serve(const char* name, F&& work)
+  auto Serve(const char* name, F&& work, const std::string& detail = {})
   {
+    if (UnscheduledTraceEnabled() && m_thread.OnThread() && !m_thread.InCall())
+      TraceUnscheduled(name, detail);
     using Result = std::invoke_result_t<F>;
     if constexpr (std::is_void_v<Result>)
       m_thread.Serve(work, name);
@@ -39,7 +42,8 @@ public:
 
   int RegisterBool(int windowId, const std::string& expression) override
   {
-    return Serve(__func__, [&] { return m_backend.RegisterBool(windowId, expression); });
+    return Serve(
+        __func__, [&] { return m_backend.RegisterBool(windowId, expression); }, expression);
   }
   bool GetBool(int handle, const ItemRef& item) override
   {
@@ -119,7 +123,8 @@ public:
   }
   std::string GetListItemLabel(int handle, int row, const std::string& label) override
   {
-    return Serve(__func__, [&] { return m_backend.GetListItemLabel(handle, row, label); });
+    return Serve(
+        __func__, [&] { return m_backend.GetListItemLabel(handle, row, label); }, label);
   }
   bool DoListItemAction(int handle, int row, int action) override
   {

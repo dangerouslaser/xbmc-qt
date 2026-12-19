@@ -17,11 +17,13 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QUrl>
 #include <QtGui/QFontDatabase>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
+#include <QtQml/private/qv4engine_p.h>
 
 using namespace KODI::QTUI;
 
@@ -295,6 +297,25 @@ SHostContext* KODI::QTUI::HostContext()
 void KODI::QTUI::SetHostContext(SHostContext* context)
 {
   g_context = context;
+}
+
+bool KODI::QTUI::UnscheduledTraceEnabled()
+{
+  static const bool enabled = qEnvironmentVariableIntValue("QTUI_UNSCHEDULED_TRACE") != 0;
+  return enabled;
+}
+
+void KODI::QTUI::TraceUnscheduled(const char* name, const std::string& detail)
+{
+  std::string stack;
+  if (g_context && g_context->engine)
+  {
+    for (const QV4::StackFrame& frame : g_context->engine->handle()->stackTrace(6))
+      stack += " < " + frame.function.toStdString() + "@" +
+               QUrl(frame.source).fileName().toStdString() + ":" + std::to_string(frame.line);
+  }
+  std::fprintf(stderr, "QtUi unscheduled: %s(%s)%s\n", name, detail.c_str(),
+               stack.empty() ? " (no QML on the stack)" : stack.c_str());
 }
 
 int KODI::QTUI::WindowIdOf(const QObject* object)

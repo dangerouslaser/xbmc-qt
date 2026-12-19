@@ -407,6 +407,7 @@ void CQtUiHost::Impl::Stop()
   renderControl->invalidate();
   qDeleteAll(components);
   components.clear();
+  shared.engine = nullptr;
   engine.reset();
   shared.state = nullptr;
   state.reset();
@@ -567,6 +568,7 @@ bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend
   RegisterQmlTypes();
 
   d.engine = std::make_unique<QQmlEngine>();
+  d.shared.engine = d.engine.get();
   d.engine->addImageProvider(QStringLiteral("kodi"), new CKodiImageProvider(backend));
   d.engine->setIncubationController(&d.incubation);
   d.defaultImportPaths = d.engine->importPathList();

@@ -10,11 +10,13 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <QtCore/QHash>
 #include <QtCore/QString>
 
+class QJSEngine;
 class QObject;
 class QQuickItem;
 
@@ -107,6 +109,7 @@ struct SHostContext
   CStateHub* state{nullptr};
   CPollRegistry registry;
   CTextureCache* textures{nullptr};
+  QJSEngine* engine{nullptr};
   QString skinDir;
   //! path of a font file -> its family; fonts stay loaded for the process
   QHash<QString, QString> fontFamilies;
@@ -118,6 +121,11 @@ void RecordEventTime(std::chrono::steady_clock::duration time);
 
 //! null while no host exists
 SHostContext* HostContext();
+
+//! Debug: QTUI_UNSCHEDULED_TRACE=1 prints, for a backend call the Qt thread makes outside a
+//! rendezvous, its name, \p detail and the QML stack, to stderr.
+bool UnscheduledTraceEnabled();
+void TraceUnscheduled(const char* name, const std::string& detail);
 void SetHostContext(SHostContext* context);
 
 //! The window an object of a window's scene belongs to: its context's kodiWindowId.
