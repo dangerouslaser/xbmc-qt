@@ -339,13 +339,13 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 320
                     height: 6
-                    radius: 3
+                    radius: Math.min(Style.radius, height / 2)
                     color: "#38ffffff"
 
                     Rectangle {
                         width: parent.width * Math.min(1, parent.parent.value)
                         height: parent.height
-                        radius: 3
+                        radius: parent.radius
                         color: Style.accent
                     }
                 }

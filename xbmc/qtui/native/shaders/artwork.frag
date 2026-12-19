@@ -1,7 +1,8 @@
 #version 440
 
-// Artwork as a card: a rounded image (or a plain fill until it has loaded)
-// with its soft shadow, a resume bar and a focus outline, in one pass.
+// Artwork as a card: an image (or a plain fill until it has loaded), its
+// corners rounded and its shadow if asked for, a resume bar and a focus
+// outline, in one pass.
 // Lengths are in item units; colours are premultiplied.
 
 layout(location = 0) in vec2 qt_TexCoord0;
@@ -36,7 +37,9 @@ void main()
   vec2 halfSize = box.zw * 0.5;
   vec2 centre = box.xy + halfSize;
   float d = roundedBox(p - centre, halfSize, radius);
-  float aa = max(fwidth(d), 0.0001);
+  // A pixel's size, the same over the card: d's own derivatives jump at square
+  // corners, where APIs take them differently.
+  float aa = max(length(fwidth(p)) * 0.7071, 0.0001);
   float inside = clamp(0.5 - d / aa, 0.0, 1.0);
 
   vec2 local = (p - box.xy) / box.zw;
@@ -51,15 +54,18 @@ void main()
       colour = local.x <= progress ? accent : mix(colour, vec4(0.0, 0.0, 0.0, 1.0), 0.6);
   }
 
-  float stroke = max(box.w * 0.008, 2.5);
+  float stroke = max(box.w * 0.013, 4.0);
   float ring = clamp(0.5 - (abs(d + stroke * 0.5) - stroke * 0.5) / aa, 0.0, 1.0) * lit;
   colour = mix(colour, accent, ring);
 
-  // Outside the card: a shadow below it, lifted and widened by focus.
-  float reach = 14.0 + 10.0 * lit;
-  float ds = roundedBox(p - centre - vec2(0.0, 6.0 + 6.0 * lit), halfSize, radius);
-  float shade = shadow * (0.55 + 0.2 * lit) * (1.0 - smoothstep(-reach * 0.5, reach, ds));
-  vec4 outside = vec4(0.0, 0.0, 0.0, shade);
+  // Outside the card: a tight shadow below it, where it meets what is
+  // behind it.
+  vec4 outside = vec4(0.0);
+  if (shadow > 0.0)
+  {
+    float ds = roundedBox(p - centre - vec2(0.0, 3.0), halfSize, radius);
+    outside.a = shadow * 0.6 * (1.0 - smoothstep(-3.0, 8.0, ds));
+  }
 
   fragColor = (colour * inside + outside * (1.0 - inside)) * qt_Opacity;
 }

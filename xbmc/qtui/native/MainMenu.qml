@@ -123,8 +123,7 @@ FocusScope {
                 width: menu.collapsed ? menu.railWidth - 32 : menu.expandedWidth - 32
                 height: 72
                 fill: menu.collapsed ? "#30ffffff" : Style.accent
-                shadow: menu.collapsed ? 0 : 0.9
-                radius: 14
+                shadow: menu.collapsed ? 0 : Style.focusShadow
                 Behavior on width { NumberAnimation { duration: Style.move; easing.type: Easing.OutCubic } }
                 Behavior on fill { ColorAnimation { duration: Style.quick } }
             }
@@ -226,7 +225,7 @@ FocusScope {
                     anchors.fill: parent
                     radius: width / 2
                     fill: button.activeFocus ? Style.accent : "#1effffff"
-                    shadow: button.activeFocus ? 0.9 : 0
+                    shadow: button.activeFocus ? Style.focusShadow : 0
                     lit: 0
                 }
 

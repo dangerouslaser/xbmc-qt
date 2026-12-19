@@ -53,7 +53,7 @@ FocusScope {
                     Artwork {
                         anchors.fill: parent
                         fill: button.activeFocus ? Style.accent : "#26ffffff"
-                        shadow: button.activeFocus ? 0.9 : 0.3
+                        shadow: button.activeFocus ? Style.focusShadow : Style.shadow
                         Behavior on fill { ColorAnimation { duration: Style.quick } }
                     }
                     Text {

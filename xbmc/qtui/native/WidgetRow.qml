@@ -219,7 +219,7 @@ FocusScope {
         artwork: list.currentItem ? list.currentItem.artwork : null
         x: list.currentItem ? list.currentItem.x - spread : 0
         y: -spread
-        strength: row.lit ? 0.75 : 0
+        strength: row.lit ? Style.glow : 0
         Behavior on strength { NumberAnimation { duration: Style.move } }
     }
 

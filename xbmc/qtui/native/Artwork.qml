@@ -1,16 +1,16 @@
 import QtQuick
 import Kodi
 
-// An image as a rounded card with its shadow, drawn by one shader. Until the
-// image has loaded, and without one, the card shows its fill colour; without
-// one, also the fallback icon and title, if given.
+// An image as a card, with Style's corners and shadow, drawn by one shader.
+// Until the image has loaded, and without one, the card shows its fill
+// colour; without one, also the fallback icon and title, if given.
 Item {
     id: root
 
     property string source
     property color fill: "#26ffffff"
     property real radius: Style.radius
-    property real shadow: 1
+    property real shadow: Style.shadow + (Style.focusShadow - Style.shadow) * lit
     // Focus, 0..1.
     property real lit: 0
     // Resume position, 0..1; < 0 for none.
@@ -57,12 +57,12 @@ Item {
     }
 
     ShaderEffect {
-        // How far the shadow reaches past the card (artwork.frag: at most 24
-        // to the sides, lowered by 12), and no further: every pixel of the
+        // How far the shadow reaches past the card (artwork.frag: at most 8
+        // to the sides, lowered by 3), and no further: every pixel of the
         // item is shaded.
-        readonly property real side: 24
-        readonly property real above: 12
-        readonly property real below: 36
+        readonly property real side: root.shadow > 0 ? 8 : 0
+        readonly property real above: root.shadow > 0 ? 5 : 0
+        readonly property real below: root.shadow > 0 ? 11 : 0
 
         x: -side
         y: -above

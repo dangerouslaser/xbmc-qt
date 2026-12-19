@@ -17,7 +17,16 @@ QtObject {
     readonly property string boldFont: Kodi.fontFamily("NotoSans-Regular.bold.ttf")
     readonly property string thinFont: Kodi.fontFamily("Roboto-Thin.ttf")
 
-    readonly property real radius: 12
+    // Corners of cards, tiles, panels and bars; 0 is square, as Estuary's.
+    // What is round by nature stays round: the progress ring, the menu's
+    // round buttons, dots.
+    readonly property real radius: 0
+    // The shadow under resting cards and panels, and the contact shadow
+    // under a focused one, 0..1.
+    readonly property real shadow: 0
+    readonly property real focusShadow: 0
+    // The light a focused artwork casts around it (Glow), 0..1.
+    readonly property real glow: 0
     readonly property real gap: 28
     // Where the focused row starts; the hero is above it.
     readonly property real rowsTop: 588

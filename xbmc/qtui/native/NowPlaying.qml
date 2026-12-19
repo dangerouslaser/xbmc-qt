@@ -52,7 +52,7 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         anchors.margins: -4
-        radius: Style.radius + 4
+        radius: Style.radius > 0 ? Style.radius + 4 : 0
         color: "transparent"
         border.color: Style.accent
         border.width: 3
@@ -67,7 +67,6 @@ FocusScope {
         y: 12
         width: 157
         height: 88
-        radius: 8
         shadow: 0
         source: card.episode ? card.art.thumb || card.art.landscape || card.art.fanart || ""
                              : card.art.landscape || card.art.fanart || card.art.thumb || card.art.poster || ""
@@ -83,8 +82,8 @@ FocusScope {
         opacity: card.player.paused ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
-        Rectangle { width: 9; height: 30; radius: 2; color: Style.text }
-        Rectangle { width: 9; height: 30; radius: 2; color: Style.text }
+        Rectangle { width: 9; height: 30; radius: Math.min(Style.radius, 2); color: Style.text }
+        Rectangle { width: 9; height: 30; radius: Math.min(Style.radius, 2); color: Style.text }
     }
 
     Item {
@@ -148,7 +147,7 @@ FocusScope {
             anchors.bottom: parent.bottom
             width: parent.width
             height: 5
-            radius: 2.5
+            radius: Math.min(Style.radius, height / 2)
             color: "#38ffffff"
 
             Rectangle {
