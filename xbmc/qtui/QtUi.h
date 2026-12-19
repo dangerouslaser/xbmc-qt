@@ -58,8 +58,10 @@ class CQtUiHost;
  *
  * Without a converted skin directory nothing happens.
  *
- * KODI_QTUI_THREAD=1 (or vulkan; gl for OpenGL ES): Qt runs on a thread of its own and draws into
- * buffers. The main loop draws the newest of them with what guilib draws. While Qt shows every
+ * Qt runs on a thread of its own and draws into buffers with Vulkan, else with OpenGL ES, else
+ * (while Qt has not started on its thread) it draws on the main loop's thread; each step down
+ * is logged with its reason. KODI_QTUI_THREAD=gl starts at OpenGL ES, =0 on the main loop's
+ * thread. Threaded, the main loop draws the newest buffer with what guilib draws. While Qt shows every
  * window guilib renders, nothing is drawn below it and the window system takes pages drawn
  * outside the main loop (IGuiPageSink), Qt's thread hands its pages to the window system itself
  * and the main loop draws nothing.
@@ -174,7 +176,7 @@ private:
   std::unique_ptr<CQtUiHost> m_host;
   bool m_hostFailed{false};
 
-  const Threading m_threading;
+  Threading m_threading; //!< asked for; after CreateHost(), what it reached
   std::unique_ptr<CQtUiGlImport> m_import;
   CQtUiBuffer m_drawn; //!< threaded: the buffer the main loop draws, held until the next frame
   unsigned int m_drawnTexture{0};

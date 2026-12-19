@@ -80,6 +80,9 @@ public:
   virtual unsigned int Texture() const { return 0; }
 };
 
+//! Debug: whether KODI_DEBUG_FAIL (comma-separated) names \p step, which then fails.
+bool DebugFail(const char* step);
+
 std::unique_ptr<IRenderer> CreateGlRenderer(void* eglDisplay, void* eglContext);
 
 /*!

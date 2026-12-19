@@ -36,6 +36,11 @@ public:
 
   bool PrepareApplication(std::string& error) override
   {
+    if (DebugFail("unthreaded"))
+    {
+      error = "KODI_DEBUG_FAIL=unthreaded";
+      return false;
+    }
     GLint major = 0;
     GLint minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);

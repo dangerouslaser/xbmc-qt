@@ -60,6 +60,11 @@ public:
 
   bool PrepareApplication(std::string& error) override
   {
+    if (DebugFail("vulkan"))
+    {
+      error = "KODI_DEBUG_FAIL=vulkan";
+      return false;
+    }
     if (m_options.bufferCount < 2 || m_options.bufferCount > 8)
     {
       error = "bufferCount must be 2 to 8";
@@ -68,6 +73,8 @@ public:
     m_constraints.useEgl = m_options.eglDisplay != nullptr;
     if (m_constraints.useEgl)
       m_constraints.egl = EglImportableModifiers(m_options.eglDisplay);
+    if (DebugFail("vulkan-modifiers"))
+      m_constraints.egl.clear();
     m_constraints.consumer = m_options.modifiers;
     m_constraints.maxPlanes = static_cast<uint32_t>(std::max(1, m_options.maxPlanes));
     m_constraints.requireScanout = m_options.requireScanout;
@@ -96,6 +103,11 @@ public:
 
   bool CreateDevice(QQuickWindow& window, std::string& error) override
   {
+    if (DebugFail("vulkan-start"))
+    {
+      error = "KODI_DEBUG_FAIL=vulkan-start";
+      return false;
+    }
     if (!m_qtInstance)
     {
       m_qtInstance = std::make_unique<QVulkanInstance>();

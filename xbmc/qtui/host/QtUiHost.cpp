@@ -329,6 +329,8 @@ struct CQtUiHost::Impl
 
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
   void Stop();
+  //! After a failed Start(): what it made goes, but for Qt's application object.
+  void Unwind();
   //! Threaded and not on Qt's thread: methods have to run there.
   bool Away() const { return thread && !thread->OnThread(); }
   template<typename F>
@@ -423,6 +425,29 @@ void CQtUiHost::Impl::Stop()
   }
 }
 
+void CQtUiHost::Impl::Unwind()
+{
+  Stop();
+  renderer.reset();
+  vulkanInfo = {};
+}
+
+bool CQtUiHost::HasApplication() const
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return HasApplication(); });
+  return m_impl->app != nullptr;
+}
+
+bool KODI::QTUI::DebugFail(const char* step)
+{
+  static const std::string steps = [] {
+    const char* value = std::getenv("KODI_DEBUG_FAIL");
+    return value ? "," + std::string(value) + "," : std::string();
+  }();
+  return steps.find("," + std::string(step) + ",") != std::string::npos;
+}
+
 void CQtUiHost::SetThreaded(bool threaded)
 {
   m_impl->threaded = threaded;
@@ -446,12 +471,13 @@ bool CQtUiHost::Initialize(
     void* eglDisplay, void* eglContext, int width, int height, IBackend* backend)
 {
   Impl& d = *m_impl;
-  if (d.threaded && !m_thread)
+  if (d.threaded)
   {
     d.buffers = std::make_shared<CBufferPool>();
     auto renderer =
         CreateGlBufferRenderer(eglDisplay, eglContext, d.bufferOptions, d.buffers, d.vulkanInfo);
-    IBackend* served = StartThread(backend);
+    // after InitializeVulkan() failed, on its thread
+    IBackend* served = m_thread ? m_served.get() : StartThread(backend);
     return d.OnQt([&] { return d.Start(std::move(renderer), width, height, served); });
   }
   return d.Start(CreateGlRenderer(eglDisplay, eglContext), width, height, backend);
@@ -470,8 +496,11 @@ bool CQtUiHost::InitializeVulkan(const VulkanOptions& options,
     return d.OnQt([&] { return InitializeVulkan(options, width, height, served); });
   }
   d.buffers = std::make_shared<CBufferPool>();
-  return d.Start(CreateVulkanRenderer(options, QSize(width, height), d.buffers, d.vulkanInfo),
-                 width, height, backend);
+  if (d.Start(CreateVulkanRenderer(options, QSize(width, height), d.buffers, d.vulkanInfo), width,
+              height, backend))
+    return true;
+  d.Unwind();
+  return false;
 #else
   m_impl->error = "built without Vulkan (QTUI_VULKAN)";
   return false;
@@ -495,16 +524,20 @@ bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend
 
   auto bound = d.renderer->Bind();
 
-  // QCoreApplication adopts the environment's locale; the host keeps its own.
-  const std::string locale = std::setlocale(LC_ALL, nullptr);
-  qputenv("QT_QPA_PLATFORM", PLATFORM_NAME);
-  d.app = std::make_unique<QGuiApplication>(d.argc, d.argv);
-  std::setlocale(LC_ALL, locale.c_str());
-  if (d.thread)
-    d.pixmapCache = MakePixmapCache();
+  // A renderer that failed before this one may have made them.
+  if (!d.app)
+  {
+    // QCoreApplication adopts the environment's locale; the host keeps its own.
+    const std::string locale = std::setlocale(LC_ALL, nullptr);
+    qputenv("QT_QPA_PLATFORM", PLATFORM_NAME);
+    d.app = std::make_unique<QGuiApplication>(d.argc, d.argv);
+    std::setlocale(LC_ALL, locale.c_str());
+    if (d.thread)
+      d.pixmapCache = MakePixmapCache();
 
-  d.driver = std::make_unique<CAnimationDriver>();
-  d.driver->install();
+    d.driver = std::make_unique<CAnimationDriver>();
+    d.driver->install();
+  }
 
   d.renderControl = std::make_unique<QQuickRenderControl>();
   d.window = std::make_unique<QQuickWindow>(d.renderControl.get());

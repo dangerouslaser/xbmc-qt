@@ -181,13 +181,20 @@ public:
    * \brief Render with Vulkan into dma-bufs instead.
    *
    * What can fail without Qt (no Vulkan device for the node, no layout all sides take) fails
-   * before Qt's application object exists, so the caller may then fall back to Initialize()
-   * on a new host. False without QTUI_VULKAN.
+   * before Qt's application object exists. After a failure the host is as before, but for that
+   * object if it was made (HasApplication()); threaded, Initialize() then renders with OpenGL
+   * ES on the same thread. False without QTUI_VULKAN.
    */
   bool InitializeVulkan(const VulkanOptions& options,
                         int width,
                         int height,
                         IBackend* backend = nullptr);
+
+  /*!
+   * \brief Whether Qt's application object exists. Qt's GUI thread is the first thread that
+   * used Qt, for the whole process: after a threaded host made it, no host can run unthreaded.
+   */
+  bool HasApplication() const;
 
   /*!
    * \brief Name the directory of a converted skin: one QML file per window,

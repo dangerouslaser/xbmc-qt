@@ -280,11 +280,11 @@ CQtUi::CQtUi(CGUIWindowManager& windowManager)
         {
           const char* value = std::getenv("KODI_QTUI_THREAD");
           const std::string mode = value ? value : "";
-          if (mode == "1" || mode == "vulkan")
-            return Threading::Vulkan;
+          if (mode == "0")
+            return Threading::Off;
           if (mode == "gl")
             return Threading::Gl;
-          return Threading::Off;
+          return Threading::Vulkan;
         }())
 {
 }
@@ -378,21 +378,42 @@ bool CQtUi::CreateHost()
     return !m_hostFailed;
 
   const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
-  m_host = std::make_unique<CQtUiHost>();
-  m_host->SetDevicePixelRatio(DevicePixelRatio(res));
-  m_host->SetNativeWindowsEnabled(!m_nativeOff);
-  if (m_threading != Threading::Off ? !InitializeThreaded(res.iWidth, res.iHeight)
-                                    : !m_host->Initialize(eglGetCurrentDisplay(),
-                                                          eglGetCurrentContext(), res.iWidth,
-                                                          res.iHeight, m_backend.get()))
+  const auto newHost = [&]
   {
-    CLog::Log(LOGERROR, "QtUi: {}", m_host->GetError());
-    // Qt's application object cannot be created a second time; keep what exists.
-    m_hostFailed = true;
-    return false;
+    m_host = std::make_unique<CQtUiHost>();
+    m_host->SetDevicePixelRatio(DevicePixelRatio(res));
+    m_host->SetNativeWindowsEnabled(!m_nativeOff);
+  };
+  const auto name = [](Threading threading)
+  {
+    return threading == Threading::Vulkan ? "threaded Vulkan"
+           : threading == Threading::Gl   ? "threaded OpenGL ES"
+                                          : "unthreaded OpenGL ES";
+  };
+  newHost();
+  while (m_threading != Threading::Off ? !InitializeThreaded(res.iWidth, res.iHeight)
+                                       : !m_host->Initialize(eglGetCurrentDisplay(),
+                                                             eglGetCurrentContext(), res.iWidth,
+                                                             res.iHeight, m_backend.get()))
+  {
+    const Threading next = m_threading == Threading::Vulkan ? Threading::Gl : Threading::Off;
+    if (m_threading == Threading::Off || (next == Threading::Off && m_host->HasApplication()))
+    {
+      CLog::Log(LOGERROR, "QtUi: {} failed ({}){}", name(m_threading), m_host->GetError(),
+                m_threading == Threading::Off ? "" : "; Qt started on its thread, so stays there");
+      // Qt's application object cannot be created a second time; keep what exists.
+      m_hostFailed = true;
+      return false;
+    }
+    CLog::Log(LOGWARNING, "QtUi: {} not available ({}), {} instead", name(m_threading),
+              m_host->GetError(), name(next));
+    // Vulkan's host gives OpenGL ES its thread; unthreaded, Qt starts on this one.
+    if (next == Threading::Off)
+      newHost();
+    m_threading = next;
   }
 
-  CLog::Log(LOGINFO, "QtUi: scene at {}x{}", res.iWidth, res.iHeight);
+  CLog::Log(LOGINFO, "QtUi: scene at {}x{}, {}", res.iWidth, res.iHeight, name(m_threading));
   m_host->SetSkinDir(m_skinDir);
   return true;
 }
@@ -411,34 +432,23 @@ bool CQtUi::InitializeThreaded(int width, int height)
     options.consumersOptional = true;
   }
 
-  bool initialized = false;
+  m_host->SetThreaded(true);
   if (m_threading == Threading::Vulkan)
   {
     options.drmFd = OpenRenderNode(options.eglDisplay);
-    m_host->SetThreaded(true);
-    initialized = m_host->InitializeVulkan(options, width, height, m_backend.get());
+    const bool initialized = m_host->InitializeVulkan(options, width, height, m_backend.get());
     if (options.drmFd >= 0)
       close(options.drmFd);
-    options.drmFd = -1;
     if (!initialized)
-    {
-      CLog::Log(LOGWARNING, "QtUi: no Vulkan ({}), OpenGL ES instead", m_host->GetError());
-      // what failed, failed before Qt's application object existed
-      const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
-      m_host = std::make_unique<CQtUiHost>();
-      m_host->SetDevicePixelRatio(DevicePixelRatio(res));
-      m_host->SetNativeWindowsEnabled(!m_nativeOff);
-    }
+      return false;
   }
-  if (!initialized)
+  else
   {
-    m_host->SetThreaded(true);
     m_host->SetBufferOptions(options);
-    initialized = m_host->Initialize(options.eglDisplay, eglGetCurrentContext(), width, height,
-                                     m_backend.get());
+    if (!m_host->Initialize(options.eglDisplay, eglGetCurrentContext(), width, height,
+                            m_backend.get()))
+      return false;
   }
-  if (!initialized)
-    return false;
 
   const VulkanInfo info = m_host->GetVulkanInfo();
   m_scanout = m_sink && info.scanout;

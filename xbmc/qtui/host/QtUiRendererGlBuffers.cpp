@@ -124,6 +124,8 @@ public:
       return false;
     }
     m_eglModifiers = EglImportableModifiers(m_display);
+    if (DebugFail("gl-modifiers"))
+      m_eglModifiers.clear();
     if (m_eglModifiers.empty())
     {
       error = "EGL imports no ABGR8888 modifier as GL_TEXTURE_2D";
@@ -180,6 +182,11 @@ public:
 
   bool CreateDevice(QQuickWindow& window, std::string& error) override
   {
+    if (DebugFail("gl-start"))
+    {
+      error = "KODI_DEBUG_FAIL=gl-start";
+      return false;
+    }
     m_qtContext = std::make_unique<QOpenGLContext>();
     if (!m_qtContext->create())
     {
