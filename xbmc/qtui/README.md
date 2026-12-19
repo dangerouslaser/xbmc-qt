@@ -554,3 +554,7 @@ object, flat names to values (`"skin.bool.<name>"`, `"property.home.<name>"`,
 `player/StateStore.cpp` lists them), and its `"expressions"` give skin
 expressions for `$EXP[name]`. The script command `state <name> <value>`
 changes one and runs a frame.
+Its `"player"` object gives the player's details (`chapters`, `audioStreams`,
+`subtitleStreams`, ..., named as `Kodi.player` has them) and `seekDelay`:
+the fixture applies player commands itself, a seek that many ms after it
+is sent, and logs each (`player <command> <value>`).

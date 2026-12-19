@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -68,6 +69,8 @@ public:
 
   void SubscribeState(uint32_t domains) override { m_state.Subscribe(domains); }
   StateValue WatchState(const StateKey& key) override { return m_state.Watch(key); }
+  //! Applied at the next TakeStateChanges(), as Kodi applies them at its next frame; logged.
+  void SendPlayerCommand(const PlayerCommand& command) override;
   bool TakeStateChanges(StateBatch& batch) override;
   //! Change the state model, as a fixture's "state" does. \return false for an unknown name
   bool SetState(const std::string& name, const std::string& value);
@@ -200,6 +203,16 @@ private:
   double m_clock{0};
   FILE* m_log{nullptr};
   CStateStore m_state;
+  std::mutex m_commandMutex;
+  std::vector<PlayerCommand> m_commands; //!< from the scene's thread
+  //! A seek being made: the time it goes to and when it is done
+  struct Seek
+  {
+    int64_t targetMs;
+    double doneAt;
+  };
+  std::vector<Seek> m_seeks;
+  int m_seekDelay{150}; //!< ms a seek takes, "player.seekDelay" of the fixture
 
   std::vector<std::shared_ptr<Node>> m_boolHandles;
   std::map<std::string, int> m_boolIndex;

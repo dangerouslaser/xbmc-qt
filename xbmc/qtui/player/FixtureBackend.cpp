@@ -390,6 +390,63 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     }
     return value;
   };
+  const QJsonObject playerObject = fixture.value("player").toObject();
+  if (!playerObject.isEmpty())
+  {
+    PlayerDetails& details = m_state.state.playerDetails;
+    for (const QJsonValue& value : playerObject.value("chapters").toArray())
+    {
+      const QJsonObject o = value.toObject();
+      details.chapters.push_back(
+          {o.value("name").toString().toStdString(),
+           static_cast<int64_t>(o.value("start").toDouble())});
+    }
+    const auto streams = [](const QJsonArray& array)
+    {
+      std::vector<PlayerStream> list;
+      for (const QJsonValue& value : array)
+      {
+        const QJsonObject o = value.toObject();
+        list.push_back({o.value("id").toInt(static_cast<int>(list.size())),
+                        o.value("name").toString().toStdString(),
+                        o.value("language").toString().toStdString(),
+                        o.value("codec").toString().toStdString(), o.value("channels").toInt(),
+                        o.value("forced").toBool(), o.value("external").toBool()});
+      }
+      return list;
+    };
+    details.audioStreams = streams(playerObject.value("audioStreams").toArray());
+    details.audioStream = playerObject.value("audioStream").toInt(-1);
+    details.subtitleStreams = streams(playerObject.value("subtitleStreams").toArray());
+    details.subtitleStream = playerObject.value("subtitleStream").toInt(-1);
+    details.subtitlesOn = playerObject.value("subtitlesOn").toBool();
+    const QJsonObject video = playerObject.value("video").toObject();
+    details.videoWidth = video.value("width").toInt();
+    details.videoHeight = video.value("height").toInt();
+    details.videoCodec = video.value("codec").toString().toStdString();
+    details.hdrType = video.value("hdrType").toString().toStdString();
+    details.videoAspect = static_cast<float>(video.value("aspect").toDouble());
+    details.audioCodec = video.value("audioCodec").toString().toStdString();
+    details.audioChannels = video.value("audioChannels").toInt();
+    details.audioLanguage = video.value("audioLanguage").toString().toStdString();
+    details.hasMenu = playerObject.value("hasMenu").toBool();
+    details.playlistPosition = playerObject.value("playlistPosition").toInt();
+    details.playlistLength = playerObject.value("playlistLength").toInt();
+    const QJsonObject live = playerObject.value("live").toObject();
+    details.live.channelName = live.value("channelName").toString().toStdString();
+    details.live.channelNumber = live.value("channelNumber").toString().toStdString();
+    details.live.channelIcon = live.value("channelIcon").toString().toStdString();
+    details.live.title = live.value("title").toString().toStdString();
+    details.live.startEpochMs = static_cast<int64_t>(live.value("start").toDouble());
+    details.live.endEpochMs = static_cast<int64_t>(live.value("end").toDouble());
+    details.live.nextTitle = live.value("nextTitle").toString().toStdString();
+    details.live.recording = live.value("recording").toBool();
+    details.live.canRecord = live.value("canRecord").toBool();
+    details.live.timeshift = live.value("timeshift").toBool();
+    m_seekDelay = playerObject.value("seekDelay").toInt(m_seekDelay);
+    m_state.Touch(STATE_PLAYER_DETAILS);
+  }
+
   const QJsonObject stateValues = fixture.value("state").toObject();
   for (auto it = stateValues.begin(); it != stateValues.end(); ++it)
   {
@@ -1132,8 +1189,101 @@ bool CFixtureBackend::ToggleWatched()
   return false;
 }
 
+void CFixtureBackend::SendPlayerCommand(const PlayerCommand& command)
+{
+  std::lock_guard lock(m_commandMutex);
+  m_commands.push_back(command);
+}
+
 bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
 {
+  std::vector<PlayerCommand> commands;
+  {
+    std::lock_guard lock(m_commandMutex);
+    commands.swap(m_commands);
+  }
+  const int64_t now = static_cast<int64_t>(m_clock);
+  StateBatch& state = m_state.state;
+  PlaybackSample& sample = state.playback;
+  const auto resample = [&]
+  {
+    int64_t time = sample.timeMs + std::llround(static_cast<double>(now - sample.sampledAt) *
+                                                sample.rate);
+    if (sample.maxMs > sample.minMs)
+      time = std::clamp(time, sample.minMs, sample.maxMs);
+    sample.timeMs = std::max<int64_t>(time, 0);
+    sample.sampledAt = now;
+  };
+  // as Kodi plays them: seeks take m_seekDelay, the rest are made at once
+  static const char* const NAMES[] = {"playpause", "stop",     "seekto", "seekby",   "chapter",
+                                      "audio",     "subtitle", "speed",  "next",     "previous"};
+  for (const PlayerCommand& command : commands)
+  {
+    Log("player " + std::string(NAMES[static_cast<int>(command.kind)]) + " " +
+        std::to_string(command.kind == PlayerCommandKind::Speed
+                           ? static_cast<int64_t>(command.speed * 100)
+                           : command.value));
+    resample();
+    PlayerDetails& details = state.playerDetails;
+    switch (command.kind)
+    {
+      case PlayerCommandKind::PlayPause:
+        state.player.paused = !state.player.paused;
+        state.player.speed = state.player.paused ? 0.0f : 1.0f;
+        sample.rate = state.player.speed;
+        break;
+      case PlayerCommandKind::Stop:
+        state.player = {};
+        sample = {};
+        break;
+      case PlayerCommandKind::SeekTo:
+        m_seeks.push_back({command.value, m_clock + m_seekDelay});
+        break;
+      case PlayerCommandKind::SeekBy:
+        m_seeks.push_back({sample.timeMs + command.value, m_clock + m_seekDelay});
+        break;
+      case PlayerCommandKind::Chapter:
+        if (command.value >= 0 && command.value < static_cast<int64_t>(details.chapters.size()))
+          m_seeks.push_back({details.chapters[command.value].startMs, m_clock + m_seekDelay});
+        break;
+      case PlayerCommandKind::AudioStream:
+        details.audioStream = static_cast<int>(command.value);
+        m_state.Touch(STATE_PLAYER_DETAILS);
+        break;
+      case PlayerCommandKind::Subtitle:
+        details.subtitlesOn = command.value >= 0;
+        if (command.value >= 0)
+          details.subtitleStream = static_cast<int>(command.value);
+        m_state.Touch(STATE_PLAYER_DETAILS);
+        break;
+      case PlayerCommandKind::Speed:
+        state.player.speed = command.speed;
+        state.player.paused = false;
+        sample.rate = command.speed;
+        break;
+      case PlayerCommandKind::Next:
+      case PlayerCommandKind::Previous:
+        break;
+    }
+    state.player.command = command.id;
+    m_state.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK);
+  }
+  for (auto it = m_seeks.begin(); it != m_seeks.end();)
+  {
+    if (m_clock < it->doneAt)
+    {
+      ++it;
+      continue;
+    }
+    resample();
+    sample.timeMs = it->targetMs;
+    if (sample.maxMs > sample.minMs)
+      sample.timeMs = std::clamp(sample.timeMs, sample.minMs, sample.maxMs);
+    ++sample.jump;
+    m_state.Touch(STATE_PLAYBACK_CLOCK);
+    it = m_seeks.erase(it);
+  }
+
   bool changed = m_state.Take(batch);
   if (!m_detailRequests.empty())
   {

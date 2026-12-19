@@ -305,7 +305,9 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
              QTUI_B(PlayerState, hasGame), QTUI_B(PlayerState, isRemote),
              QTUI_B(PlayerState, isLive), QTUI_B(PlayerState, caching),
              QTUI_B(PlayerState, canSeek), QTUI_B(PlayerState, canPause),
-             QTUI_F(PlayerState, speed), QTUI_F(PlayerState, tempo)},
+             QTUI_F(PlayerState, speed), QTUI_F(PlayerState, tempo),
+             QTUI_B(PlayerState, seeking), QTUI_I(PlayerState, seekStep),
+             QTUI_I(PlayerState, cacheLevel)},
             state.player, field, value))
       return false;
     m_dirty |= STATE_PLAYER;
@@ -324,6 +326,10 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
       s.totalMs = s.maxMs = ms;
     else if (field == "rate")
       s.rate = std::atof(value.c_str());
+    else if (field == "cached")
+      s.cachedMs = ms;
+    else if (field == "jump")
+      ++s.jump;
     else
       return false;
     m_dirty |= STATE_PLAYBACK_CLOCK;
@@ -391,6 +397,7 @@ bool CStateStore::Take(StateBatch& batch)
   batch.player = state.player;
   batch.playback = state.playback;
   batch.playingItem = state.playingItem;
+  batch.playerDetails = state.playerDetails;
   for (const Key& key : m_changed)
     batch.values.push_back(m_values[key]);
   m_changed.clear();
