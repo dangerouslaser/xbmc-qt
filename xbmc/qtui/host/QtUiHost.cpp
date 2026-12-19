@@ -1372,6 +1372,15 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   return info;
 }
 
+TextureInfo CQtUiHost::GetTextureInfo()
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return GetTextureInfo(); });
+  const CTextureCache* textures = m_impl->textures.get();
+  return textures ? TextureInfo{textures->Bytes(), textures->Count(), textures->Unused()}
+                  : TextureInfo{};
+}
+
 // Qt thread, while presenting: draw a page when one is due, else wait for what makes one due.
 // Pages are drawn ahead, each for the presentation after the last one's: with two queued, a
 // frame that takes longer than a refresh is not missed as long as the next ones take less.

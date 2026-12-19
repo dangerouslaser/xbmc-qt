@@ -89,6 +89,7 @@ public:
   bool IsLoading() const { return m_loading > 0; }
   size_t Bytes() const { return m_bytes; }
   size_t Count() const { return m_entries.size(); }
+  size_t Unused() const { return m_unused; }
   //! Textures made since the last call and their bytes.
   std::pair<int, size_t> TakeUploads() { return {std::exchange(m_uploads, 0), std::exchange(m_uploadBytes, 0)}; }
 

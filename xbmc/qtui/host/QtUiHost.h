@@ -125,6 +125,14 @@ struct PresentInfo
   std::map<std::string, uint64_t> unscheduledByName; //!< by IBackend method
 };
 
+//! The scene's texture cache (CTextureCache).
+struct TextureInfo
+{
+  size_t bytes{0}; //!< of the images it holds, loaded or made into textures
+  size_t entries{0};
+  size_t unused{0}; //!< of the entries, kept until the cache exceeds its budget
+};
+
 /*!
  * \brief A Qt Quick scene, rendered with OpenGL ES (Initialize()) or with Vulkan
  * (InitializeVulkan()).
@@ -329,6 +337,7 @@ public:
   //! Any thread: whether a published page was shown, \p late or not, or dropped.
   void PageShown(bool shown, bool late = false);
   PresentInfo GetPresentInfo() const;
+  TextureInfo GetTextureInfo();
 
 private:
   IBackend* StartThread(IBackend* backend);

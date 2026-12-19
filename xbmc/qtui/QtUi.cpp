@@ -915,6 +915,9 @@ void CQtUi::LogStatistics()
             m_frames, m_draws, m_draws ? FloatMs(m_drawTime).count() / m_draws : 0.0,
             FloatMs(m_drawTimeMax).count(), idle ? FloatMs(m_idleTime).count() / idle : 0.0,
             m_order.size());
+  const TextureInfo textures = m_host->GetTextureInfo();
+  CLog::Log(LOGINFO, "QtUi: textures {:.1f} MB in {} entries, {} unused",
+            textures.bytes / 1048576.0, textures.entries, textures.unused);
   if (m_threading != Threading::Off)
   {
     const PresentInfo info = m_host->GetPresentInfo();
