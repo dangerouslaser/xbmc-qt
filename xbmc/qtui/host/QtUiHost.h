@@ -125,6 +125,12 @@ public:
    */
   bool IsNativeWindow(const std::string& name) const;
 
+  /*!
+   * \brief Whether native windows win over converted ones of the same name (the default). Takes
+   * effect for windows opened afterwards; destroy the open ones first.
+   */
+  void SetNativeWindowsEnabled(bool enabled);
+
   //! True while the window's root runs its own open or close transition (its property busy).
   bool IsWindowBusy(int windowId) const;
 

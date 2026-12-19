@@ -1262,6 +1262,10 @@ bool CGUIWindowManager::HandleAction(CAction const& action) const
       if (!dialog->IsAnimating(ANIM_TYPE_WINDOW_CLOSE))
       {
         bool fallThrough = (dialog->GetID() == WINDOW_DIALOG_FULLSCREEN_INFO);
+#ifdef HAVE_QTUI
+        if (m_qtUi->OnAction(*dialog, action))
+          return true;
+#endif
         if (dialog->OnAction(action))
           return true;
         // dialog didn't want the action - we'd normally return false
@@ -1285,6 +1289,10 @@ bool CGUIWindowManager::HandleAction(CAction const& action) const
   }
   lock.unlock();
   CGUIWindow* window = GetWindow(GetActiveWindow());
+#ifdef HAVE_QTUI
+  if (window && m_qtUi->OnAction(*window, action))
+    return true;
+#endif
   if (window)
     return window->OnAction(action);
   return false;
@@ -1712,6 +1720,16 @@ void CGUIWindowManager::DestroyQtUi()
 bool CGUIWindowManager::IsDrawnByQtUi(const CGUIWindow& window) const
 {
   return m_qtUi->DrawsWindow(window);
+}
+
+bool CGUIWindowManager::IsNativeQtUi(const CGUIWindow& window) const
+{
+  return m_qtUi->IsNative(window);
+}
+
+bool CGUIWindowManager::IsQtUiClosing(const CGUIWindow& window) const
+{
+  return m_qtUi->IsClosing(window);
 }
 #endif
 

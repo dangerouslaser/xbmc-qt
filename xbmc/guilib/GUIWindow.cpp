@@ -335,6 +335,11 @@ void CGUIWindow::DoProcess(unsigned int currentTime, CDirtyRegionList &dirtyregi
 {
   if (!IsControlDirty() && CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_guiSmartRedraw)
     return;
+#ifdef HAVE_QTUI
+  // its QML is all that is shown of it
+  if (CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+    return;
+#endif
 
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
   CServiceBroker::GetWinSystem()->GetGfxContext().AddGUITransform();
@@ -384,6 +389,14 @@ void CGUIWindow::AfterRender()
   // We check after the controls have finished rendering, as we may have to close due to
   // the controls rendering after the window has finished it's animation
   // we call the base class instead of this class so that we can find the change
+#ifdef HAVE_QTUI
+  if (m_closing && CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+  {
+    if (!CServiceBroker::GetGUI()->GetWindowManager().IsQtUiClosing(*this))
+      Close(true);
+    return;
+  }
+#endif
   if (m_closing && !CGUIControlGroup::IsAnimating(ANIM_TYPE_WINDOW_CLOSE))
     Close(true);
 
@@ -399,7 +412,13 @@ void CGUIWindow::Close_Internal(bool forceClose /*= false*/, int nextWindowID /*
   forceClose |= (nextWindowID == WINDOW_FULLSCREEN_VIDEO ||
                  nextWindowID == WINDOW_FULLSCREEN_GAME);
 
-  if (!forceClose && HasAnimation(ANIM_TYPE_WINDOW_CLOSE))
+#ifdef HAVE_QTUI
+  // its QML plays its own close transition, which AfterRender() waits for
+  const bool native = CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this);
+#else
+  const bool native = false;
+#endif
+  if (!forceClose && (native || HasAnimation(ANIM_TYPE_WINDOW_CLOSE)))
   {
     if (!m_closing)
     {
@@ -407,7 +426,8 @@ void CGUIWindow::Close_Internal(bool forceClose /*= false*/, int nextWindowID /*
         CServiceBroker::GetGUI()->GetAudioManager().PlayWindowSound(GetID(), SOUND_DEINIT);
 
       // Perform the window out effect
-      QueueAnimation(ANIM_TYPE_WINDOW_CLOSE);
+      if (!native)
+        QueueAnimation(ANIM_TYPE_WINDOW_CLOSE);
       m_closing = true;
     }
     return;
@@ -438,6 +458,16 @@ void CGUIWindow::Close(bool forceClose /*= false*/, int nextWindowID /*= 0*/, bo
 
 bool CGUIWindow::OnAction(const CAction &action)
 {
+#ifdef HAVE_QTUI
+  // its QML has declined the action; its controls are not shown, so only the window handles it
+  if (CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+  {
+    if (action.GetID() == ACTION_NAV_BACK || action.GetID() == ACTION_PREVIOUS_MENU)
+      return OnBack(action.GetID());
+    return false;
+  }
+#endif
+
   if (action.IsMouse() || action.IsGesture())
     return EVENT_RESULT_UNHANDLED != OnMouseAction(action);
 

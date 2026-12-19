@@ -235,6 +235,7 @@ struct CQtUiHost::Impl
   std::vector<int> order;
   int inputWindow{0};
   bool focusIn{false};
+  bool nativeEnabled{true};
 
   GLuint texture{0};
   int width{0};
@@ -438,7 +439,7 @@ WindowKind CQtUiHost::Impl::Kind(const QString& name)
   if (it == windowKinds.constEnd())
   {
     WindowKind kind = WindowKind::None;
-    if (QFileInfo::exists(WindowFile(name, WindowKind::Native)))
+    if (nativeEnabled && QFileInfo::exists(WindowFile(name, WindowKind::Native)))
       kind = WindowKind::Native;
     else if (QFileInfo::exists(WindowFile(name, WindowKind::Converted)))
       kind = WindowKind::Converted;
@@ -462,6 +463,18 @@ bool CQtUiHost::HasWindow(const std::string& name) const
 bool CQtUiHost::IsNativeWindow(const std::string& name) const
 {
   return m_impl->Kind(QString::fromStdString(name)) == WindowKind::Native;
+}
+
+void CQtUiHost::SetNativeWindowsEnabled(bool enabled)
+{
+  Impl& d = *m_impl;
+  if (d.nativeEnabled == enabled)
+    return;
+  d.nativeEnabled = enabled;
+  d.windowKinds.clear();
+  // a name's component is of the kind it was compiled as
+  qDeleteAll(d.components);
+  d.components.clear();
 }
 
 QQmlComponent* CQtUiHost::Impl::Component(const QString& name)
@@ -559,10 +572,9 @@ bool CQtUiHost::Resize(int width, int height)
   const GLuint old = d.texture;
   d.width = width;
   d.height = height;
-  d.window->setGeometry(0, 0, width, height);
   d.texture = CreateTarget(*d.window, width, height);
   glDeleteTextures(1, &old);
-  d.sceneChanged = true;
+  d.ApplySize();
   return true;
 }
 

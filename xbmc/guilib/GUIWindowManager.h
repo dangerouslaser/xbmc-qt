@@ -202,6 +202,10 @@ public:
   void DestroyQtUi();
   //! Whether the Qt Quick UI draws the window in place of guilib.
   bool IsDrawnByQtUi(const CGUIWindow& window) const;
+  //! Whether the window is drawn by native QML: its controls are neither processed nor navigated.
+  bool IsNativeQtUi(const CGUIWindow& window) const;
+  //! Whether a native QML window that is closing still plays its close transition.
+  bool IsQtUiClosing(const CGUIWindow& window) const;
 #endif
 
   /*! \brief Register a dialog as active dialog

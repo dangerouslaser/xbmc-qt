@@ -15,6 +15,7 @@
 #include <unordered_set>
 #include <vector>
 
+class CAction;
 class CGUIWindow;
 class CGUIWindowManager;
 
@@ -38,6 +39,11 @@ class CQtUiHost;
  * it. guilib still processes such a window, but of its controls renders only
  * those Kodi draws below the scene: video, visualisation, game and add-on
  * rendering.
+ *
+ * A native window (native/<name>.qml) is the window's QML alone: guilib keeps
+ * the window's lifecycle but neither processes, renders nor navigates its
+ * controls. Actions go to its QML first, and its close waits for the QML's
+ * close transition.
  *
  * Without a converted skin directory nothing happens.
  */
@@ -66,37 +72,67 @@ public:
 
   //! Whether the scene draws the window in place of guilib, once guilib renders it.
   bool DrawsWindow(const CGUIWindow& window);
+  //! Whether the window is a native window, which guilib neither processes nor navigates.
+  bool IsNative(const CGUIWindow& window);
+  //! Whether a native window that guilib closes still plays its close transition.
+  bool IsClosing(const CGUIWindow& window);
+
+  /*!
+   * \brief Offer an action guilib hands to a window to its QML first.
+   * \return true if a native window's QML accepted it
+   */
+  bool OnAction(const CGUIWindow& window, const CAction& action);
 
   //! Render pass of CGUIWindowManager while the scene shows a window.
   void RenderPass(CGUIWindow* activeWindow,
                   const std::vector<std::shared_ptr<CGUIWindow>>& dialogs) const;
 
 private:
+  enum class Kind
+  {
+    None, //!< guilib draws the window
+    Converted,
+    Native,
+  };
+
   struct Window
   {
     CGUIWindow* window;
     int id;
     std::string name; //!< empty: guilib draws the window
+    bool native{false};
     bool open{false};
     bool closing{false};
+    bool closed{false}; //!< a native window's close transition is over
+    std::chrono::steady_clock::time_point closeStart{};
   };
 
   bool CreateHost();
   bool IsOff();
-  std::string FindQmlName(const CGUIWindow& window) const;
+  bool IsNativeOff();
+  Kind KindOf(const CGUIWindow& window);
+  std::string FindQmlName(const CGUIWindow& window, bool& native) const;
+  Window* FindEntry(const CGUIWindow& window);
+  void Reset();
+  void SetInputWindow(int windowId);
   bool IsPresented(const CGUIWindow* window) const;
   void RenderWindow(CGUIWindow& window) const;
   void DrawScene() const;
   void LogStatistics();
 
+  CGUIWindowManager& m_windowManager;
   std::unique_ptr<CGuilibBackend> m_backend;
   std::unique_ptr<CQtUiHost> m_host;
   bool m_hostFailed{false};
 
   std::string m_skinDir;
   std::unordered_map<std::string, std::string> m_qmlNames; //!< lower case -> as on disk
+  std::unordered_map<std::string, std::string> m_nativeNames; //!< as m_qmlNames, of native/
   std::unordered_set<std::string> m_failedNames;
   std::shared_ptr<INFO::InfoBool> m_offCondition;
+  std::shared_ptr<INFO::InfoBool> m_nativeOffCondition;
+  bool m_nativeOff{false};
+  int m_inputWindow{-1};
 
   std::vector<Window> m_windows;
   std::vector<CGUIWindow*> m_rendered;

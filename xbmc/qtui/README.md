@@ -51,6 +51,12 @@ Kodi looks in `$QTUI_SKIN_DIR`, else `special://skin/qml`. Only windows
 whose XML is the current skin's are matched; add-on windows with XML of
 their own are drawn by guilib.
 
+Two skin settings switch Qt off at run time, in place:
+
+* `Skin.HasSetting(QtUiOff)`: guilib draws every window.
+* `Skin.HasSetting(QtUiNativeOff)`: native windows (below) are not used;
+  their windows are drawn from their converted QML, or by guilib.
+
 ## QML module `Kodi` (C++, in host/)
 
 Every object finds its window through the context property `kodiWindowId`,
@@ -166,6 +172,17 @@ keys; held keys are auto-repeat). Other actions go to the singleton's
 action that QML does not accept returns false, and Kodi handles it as
 usual.
 
+On the Kodi side a native window stays a `CGUIWindow`: it is activated,
+initialised and closed as before, keeps its properties, history and
+window messages, and `Window.IsActive` and friends hold. Only its controls
+are left alone: guilib neither processes nor renders them, and the window
+itself takes no action but back and previous menu. An action goes first to
+the QML of the topmost modal dialog or active window, if that is native.
+When guilib closes a native window it waits for the root's `busy` to end
+(at most two seconds); a window opened again before that keeps its root.
+The root is destroyed with the window, so focus is not remembered across
+activations.
+
 Singleton `Kodi`, in addition to `color()`:
 
 * `execute(builtin)`: runs a built-in for the input window (posted, as clicks
@@ -184,7 +201,10 @@ containers: `path`, `limit`, `sortBy`, `sortOrder`, `target`, `browse`,
 `episode`. Methods: `info(row, "ListItem.Genre")` for any other label,
 `get(row)`, `indexOf(path)`, `activate(row)`, `play(row)`, `showInfo(row)`,
 `contextMenu(row)`. Updates arrive as inserts, removes, moves and changes,
-so views keep their current item.
+so views keep their current item. In Kodi each list is a
+`CDirectoryProvider`, as a container's `<content>` is: it loads on a job
+thread and loads again after library and playback changes, so the lists of
+a window fill in no particular order.
 
 Writing native QML for this host:
 

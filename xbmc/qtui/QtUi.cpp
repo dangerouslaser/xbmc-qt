@@ -16,7 +16,10 @@
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIControl.h"
 #include "guilib/GUIWindow.h"
+#include "guilib/GUIWindowManager.h"
 #include "guilib/WindowIDs.h"
+#include "input/actions/Action.h"
+#include "input/actions/ActionIDs.h"
 #include "interfaces/info/Info.h"
 #include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiHost.h"
@@ -42,10 +45,72 @@ using namespace KODI::QTUI;
 namespace
 {
 constexpr unsigned int STATISTICS_FRAMES = 600;
+
+// Native windows are laid out this tall.
+constexpr double NATIVE_HEIGHT = 1080.0;
+
+// The longest a native window's close transition holds up guilib.
+constexpr std::chrono::milliseconds CLOSE_TIMEOUT{2000};
+
+NavKey KeyOf(int actionId)
+{
+  switch (actionId)
+  {
+    case ACTION_MOVE_LEFT:
+      return NavKey::Left;
+    case ACTION_MOVE_RIGHT:
+      return NavKey::Right;
+    case ACTION_MOVE_UP:
+      return NavKey::Up;
+    case ACTION_MOVE_DOWN:
+      return NavKey::Down;
+    case ACTION_SELECT_ITEM:
+      return NavKey::Select;
+    case ACTION_NAV_BACK:
+    case ACTION_PREVIOUS_MENU:
+      return NavKey::Back;
+    case ACTION_CONTEXT_MENU:
+      return NavKey::ContextMenu;
+    case ACTION_SHOW_INFO:
+      return NavKey::Info;
+    case ACTION_PAGE_UP:
+      return NavKey::PageUp;
+    case ACTION_PAGE_DOWN:
+      return NavKey::PageDown;
+    case ACTION_FIRST_PAGE:
+      return NavKey::Home;
+    case ACTION_LAST_PAGE:
+      return NavKey::End;
+    case ACTION_PLAYER_PLAY:
+      return NavKey::Play;
+    case ACTION_PAUSE:
+      return NavKey::Pause;
+    case ACTION_PLAYER_PLAYPAUSE:
+      return NavKey::PlayPause;
+    case ACTION_STOP:
+      return NavKey::Stop;
+    case ACTION_NEXT_ITEM:
+      return NavKey::Next;
+    case ACTION_PREV_ITEM:
+      return NavKey::Previous;
+    case ACTION_PLAYER_FORWARD:
+      return NavKey::FastForward;
+    case ACTION_PLAYER_REWIND:
+      return NavKey::Rewind;
+    default:
+      return NavKey::None;
+  }
 }
 
+double DevicePixelRatio(const RESOLUTION_INFO& res)
+{
+  return res.iHeight / NATIVE_HEIGHT;
+}
+} // namespace
+
 CQtUi::CQtUi(CGUIWindowManager& windowManager)
-  : m_backend(std::make_unique<CGuilibBackend>(windowManager))
+  : m_windowManager(windowManager),
+    m_backend(std::make_unique<CGuilibBackend>(windowManager))
 {
 }
 
@@ -55,23 +120,31 @@ void CQtUi::LoadSkin()
 {
   m_skinDir.clear();
   m_qmlNames.clear();
+  m_nativeNames.clear();
 
   const char* env = std::getenv("QTUI_SKIN_DIR");
   const std::string dir =
       env && *env ? env : CSpecialProtocol::TranslatePath("special://skin/qml");
 
-  std::error_code error;
-  for (const auto& entry : std::filesystem::directory_iterator(dir, error))
+  const auto scan = [](const std::filesystem::path& dir,
+                       std::unordered_map<std::string, std::string>& names)
   {
-    if (entry.path().extension() != ".qml" || !entry.is_regular_file(error))
-      continue;
-    const std::string name = entry.path().stem().string();
-    m_qmlNames.emplace(StringUtils::ToLower(name), name);
-  }
-  if (m_qmlNames.empty())
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, error))
+    {
+      if (entry.path().extension() != ".qml" || !entry.is_regular_file(error))
+        continue;
+      const std::string name = entry.path().stem().string();
+      names.emplace(StringUtils::ToLower(name), name);
+    }
+  };
+  scan(dir, m_qmlNames);
+  scan(std::filesystem::path(dir) / "native", m_nativeNames);
+  if (m_qmlNames.empty() && m_nativeNames.empty())
     return;
 
-  CLog::Log(LOGINFO, "QtUi: {} windows in {}", m_qmlNames.size(), dir);
+  CLog::Log(LOGINFO, "QtUi: {} windows, {} native, in {}", m_qmlNames.size(), m_nativeNames.size(),
+            dir);
   m_skinDir = dir;
   m_backend->LoadSkin();
   if (m_host && !m_hostFailed)
@@ -80,19 +153,28 @@ void CQtUi::LoadSkin()
 
 void CQtUi::UnloadSkin()
 {
+  Reset();
+  m_failedNames.clear();
+  // the reloaded skin numbers its settings anew
+  m_offCondition.reset();
+  m_nativeOffCondition.reset();
+  m_backend->UnloadSkin();
+  m_skinDir.clear();
+  m_qmlNames.clear();
+  m_nativeNames.clear();
+}
+
+void CQtUi::Reset()
+{
   if (m_host && !m_hostFailed)
   {
     m_backend->BeginFrame();
     m_host->DestroyAllWindows();
+    m_host->SetInputWindow(0);
   }
   m_windows.clear();
   m_order.clear();
-  m_failedNames.clear();
-  // the reloaded skin numbers its settings anew
-  m_offCondition.reset();
-  m_backend->UnloadSkin();
-  m_skinDir.clear();
-  m_qmlNames.clear();
+  m_inputWindow = -1;
 }
 
 void CQtUi::Destroy()
@@ -108,6 +190,8 @@ bool CQtUi::CreateHost()
 
   const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
   m_host = std::make_unique<CQtUiHost>();
+  m_host->SetDevicePixelRatio(DevicePixelRatio(res));
+  m_host->SetNativeWindowsEnabled(!m_nativeOff);
   if (!m_host->Initialize(eglGetCurrentDisplay(), eglGetCurrentContext(), res.iWidth,
                           res.iHeight, m_backend.get()))
   {
@@ -122,8 +206,9 @@ bool CQtUi::CreateHost()
   return true;
 }
 
-std::string CQtUi::FindQmlName(const CGUIWindow& window) const
+std::string CQtUi::FindQmlName(const CGUIWindow& window, bool& native) const
 {
+  native = false;
   // the pointer has to follow the mouse without the scene's latency
   if (window.GetID() == WINDOW_DIALOG_POINTER)
     return {};
@@ -141,10 +226,21 @@ std::string CQtUi::FindQmlName(const CGUIWindow& window) const
   URIUtils::RemoveExtension(name);
   // guilib finds a window's XML file in lower case too
   StringUtils::ToLower(name);
-  const auto it = m_qmlNames.find(name);
-  if (it == m_qmlNames.end() || m_failedNames.contains(it->second))
+  // as CQtUiHost chooses between the two
+  const std::string* found = nullptr;
+  if (const auto it = m_nativeNames.find(name); !m_nativeOff && it != m_nativeNames.end())
+  {
+    found = &it->second;
+    native = true;
+  }
+  else if (const auto it2 = m_qmlNames.find(name); it2 != m_qmlNames.end())
+    found = &it2->second;
+  if (!found || m_failedNames.contains(*found))
+  {
+    native = false;
     return {};
-  return it->second;
+  }
+  return *found;
 }
 
 bool CQtUi::IsOff()
@@ -156,14 +252,75 @@ bool CQtUi::IsOff()
   return m_offCondition->Get(INFO::DEFAULT_CONTEXT);
 }
 
-bool CQtUi::DrawsWindow(const CGUIWindow& window)
+bool CQtUi::IsNativeOff()
+{
+  // hands native windows over to their converted QML, or to guilib, to compare the two tiers
+  if (!m_nativeOffCondition)
+    m_nativeOffCondition =
+        CServiceBroker::GetGUI()->GetInfoManager().Register("Skin.HasSetting(QtUiNativeOff)");
+  return m_nativeOffCondition->Get(INFO::DEFAULT_CONTEXT);
+}
+
+CQtUi::Window* CQtUi::FindEntry(const CGUIWindow& window)
+{
+  const auto it = std::ranges::find(m_windows, &window, &Window::window);
+  return it != m_windows.end() && it->id == window.GetID() ? &*it : nullptr;
+}
+
+CQtUi::Kind CQtUi::KindOf(const CGUIWindow& window)
 {
   if (m_skinDir.empty() || m_hostFailed || IsOff())
+    return Kind::None;
+  bool native;
+  if (const Window* entry = FindEntry(window))
+  {
+    if (entry->name.empty())
+      return Kind::None;
+    native = entry->native;
+  }
+  else if (FindQmlName(window, native).empty())
+    return Kind::None;
+  return native ? Kind::Native : Kind::Converted;
+}
+
+bool CQtUi::DrawsWindow(const CGUIWindow& window)
+{
+  return KindOf(window) != Kind::None;
+}
+
+bool CQtUi::IsNative(const CGUIWindow& window)
+{
+  return KindOf(window) == Kind::Native;
+}
+
+bool CQtUi::IsClosing(const CGUIWindow& window)
+{
+  const Window* entry = FindEntry(window);
+  // not yet seen closing by Process(), or its transition still running
+  return entry && entry->native && entry->open && !entry->closed;
+}
+
+bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
+{
+  if (!m_host || m_hostFailed || action.IsMouse() || action.IsGesture())
     return false;
-  const auto it = std::ranges::find(m_windows, &window, &Window::window);
-  if (it != m_windows.end() && it->id == window.GetID())
-    return !it->name.empty();
-  return !FindQmlName(window).empty();
+  const Window* entry = FindEntry(window);
+  if (!entry || !entry->native || !entry->open || entry->closing)
+    return false;
+
+  // guilib's choice of the window that takes the action wins over the one Process() last saw
+  SetInputWindow(entry->id);
+  m_backend->BeginFrame();
+  return m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
+                            action.GetHoldTime() > 0);
+}
+
+void CQtUi::SetInputWindow(int windowId)
+{
+  if (windowId == m_inputWindow)
+    return;
+  m_inputWindow = windowId;
+  m_host->SetInputWindow(windowId);
 }
 
 bool CQtUi::Process(CGUIWindow* activeWindow,
@@ -177,26 +334,29 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   {
     if (m_windows.empty())
       return false;
-    if (m_host)
-    {
-      m_backend->BeginFrame();
-      m_host->DestroyAllWindows();
-    }
-    m_windows.clear();
-    m_order.clear();
+    Reset();
     return true;
   }
 
-  if (m_host && !m_hostFailed)
+  bool changed = false;
+  if (const bool nativeOff = IsNativeOff(); nativeOff != m_nativeOff)
+  {
+    m_nativeOff = nativeOff;
+    Reset();
+    if (m_host)
+      m_host->SetNativeWindowsEnabled(!nativeOff);
+    changed = true;
+  }
+
+  if (m_host)
   {
     const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
     if (m_host->Resize(res.iWidth, res.iHeight))
     {
       CLog::Log(LOGINFO, "QtUi: scene at {}x{}", res.iWidth, res.iHeight);
+      m_host->SetDevicePixelRatio(DevicePixelRatio(res));
       // windows are placed for the output size when they open
-      m_host->DestroyAllWindows();
-      m_windows.clear();
-      m_order.clear();
+      Reset();
     }
   }
 
@@ -210,7 +370,6 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   }
 
   m_backend->BeginFrame();
-  bool changed = false;
 
   std::erase_if(m_windows,
                 [this, &changed](const Window& entry)
@@ -231,7 +390,11 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   {
     auto it = std::ranges::find(m_windows, window, &Window::window);
     if (it == m_windows.end())
-      it = m_windows.insert(it, {window, window->GetID(), FindQmlName(*window)});
+    {
+      bool native;
+      std::string name = FindQmlName(*window, native);
+      it = m_windows.insert(it, {window, window->GetID(), std::move(name), native});
+    }
     Window& entry = *it;
     if (entry.name.empty())
       continue;
@@ -239,9 +402,21 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     const bool closing = window->IsAnimating(ANIM_TYPE_WINDOW_CLOSE);
     if (entry.open && entry.closing && !closing)
     {
-      // opened again before its close animation ended
-      m_host->DestroyWindow(entry.id);
-      entry.open = false;
+      // opened again before its close animation ended: a native window turns its
+      // transition around
+      if (entry.native)
+      {
+        m_host->OpenWindow(entry.id, entry.name);
+        entry.closing = false;
+        entry.closed = false;
+        m_inputWindow = -1;
+        changed = true;
+      }
+      else
+      {
+        m_host->DestroyWindow(entry.id);
+        entry.open = false;
+      }
     }
     if (!entry.open)
     {
@@ -259,14 +434,25 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
         entry.name.clear();
         continue;
       }
+      entry.native = m_host->IsNativeWindow(entry.name);
       entry.open = true;
       entry.closing = false;
+      entry.closed = false;
+      // opening a native window makes it the host's input window
+      if (entry.native)
+        m_inputWindow = -1;
       changed = true;
     }
     if (closing && !entry.closing)
     {
       m_host->CloseWindow(entry.id);
       entry.closing = true;
+      if (entry.native)
+      {
+        entry.closeStart = std::chrono::steady_clock::now();
+        // guilib finishes closing it after a frame it renders
+        changed = true;
+      }
     }
     order.push_back(entry.id);
   }
@@ -278,12 +464,36 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     changed = true;
   }
 
-  if (!m_host || (m_order.empty() && !changed))
+  if (!m_host)
+    return changed;
+
+  // the window guilib hands actions to: the topmost modal dialog, else the active window
+  int inputWindow = m_windowManager.GetTopmostModalDialog(true);
+  if (inputWindow == WINDOW_INVALID)
+    inputWindow = activeWindow ? activeWindow->GetID() : 0;
+  SetInputWindow(inputWindow);
+
+  if (m_order.empty() && !changed)
     return changed;
 
   const auto start = std::chrono::steady_clock::now();
   const bool drew = m_host->Frame(currentTime);
-  const auto spent = std::chrono::steady_clock::now() - start;
+  const auto end = std::chrono::steady_clock::now();
+  const auto spent = end - start;
+
+  for (Window& entry : m_windows)
+  {
+    if (!entry.native || !entry.closing || entry.closed)
+      continue;
+    const bool timedOut = end - entry.closeStart >= CLOSE_TIMEOUT;
+    if (m_host->IsWindowBusy(entry.id) && !timedOut)
+      continue;
+    if (timedOut)
+      CLog::Log(LOGWARNING, "QtUi: {} still busy closing after {} ms", entry.name,
+                CLOSE_TIMEOUT.count());
+    entry.closed = true;
+    changed = true;
+  }
 
   ++m_frames;
   if (drew)
@@ -325,7 +535,12 @@ bool CQtUi::IsPresented(const CGUIWindow* window) const
 
 void CQtUi::RenderWindow(CGUIWindow& window) const
 {
-  CGUIControl::s_qtPresented = IsPresented(&window);
+  const auto it = std::ranges::find_if(m_windows, [&window](const Window& entry)
+                                       { return entry.window == &window && entry.open; });
+  // a native window has no controls that guilib draws
+  if (it != m_windows.end() && it->native)
+    return;
+  CGUIControl::s_qtPresented = it != m_windows.end();
   window.DoRender();
   CGUIControl::s_qtPresented = false;
 }
