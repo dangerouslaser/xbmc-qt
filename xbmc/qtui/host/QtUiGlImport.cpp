@@ -54,31 +54,10 @@ void CQtUiGlImport::Delete(SEntry& entry)
   destroy(static_cast<EGLDisplay>(m_display), static_cast<EGLImageKHR>(entry.image));
 }
 
-unsigned int CQtUiGlImport::Texture(const CQtUiBuffer& buffer)
+void* KODI::QTUI::CreateEglImage(void* eglDisplay, const BufferInfo& info)
 {
   static const auto create =
       reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
-  static const auto target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
-      eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-
-  auto stale = std::remove_if(m_entries.begin(), m_entries.end(), [this](SEntry& entry) {
-    if (!entry.memory.expired())
-      return false;
-    Delete(entry);
-    return true;
-  });
-  m_entries.erase(stale, m_entries.end());
-
-  if (!buffer)
-    return 0;
-  const std::shared_ptr<SBufferMemory>& memory = buffer.m_hold->memory;
-  for (const SEntry& entry : m_entries)
-  {
-    if (entry.memory.lock() == memory)
-      return entry.texture;
-  }
-
-  const BufferInfo& info = memory->info;
   std::vector<EGLint> attribs{EGL_WIDTH,
                               static_cast<EGLint>(info.width),
                               EGL_HEIGHT,
@@ -98,11 +77,14 @@ unsigned int CQtUiGlImport::Texture(const CQtUiBuffer& buffer)
     }
   }
   attribs.push_back(EGL_NONE);
-  EGLImageKHR image = create(static_cast<EGLDisplay>(m_display), EGL_NO_CONTEXT,
-                             EGL_LINUX_DMA_BUF_EXT, nullptr, attribs.data());
-  if (image == EGL_NO_IMAGE_KHR)
-    return 0;
+  return create(static_cast<EGLDisplay>(eglDisplay), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
+                nullptr, attribs.data());
+}
 
+unsigned int KODI::QTUI::CreateImageTexture(void* eglImage)
+{
+  static const auto target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+      eglGetProcAddress("glEGLImageTargetTexture2DOES"));
   GLint bound = 0;
   glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
   GLuint texture = 0;
@@ -110,16 +92,46 @@ unsigned int CQtUiGlImport::Texture(const CQtUiBuffer& buffer)
   glBindTexture(GL_TEXTURE_2D, texture);
   while (glGetError() != GL_NO_ERROR)
     ;
-  target(GL_TEXTURE_2D, image);
+  target(GL_TEXTURE_2D, static_cast<GLeglImageOES>(eglImage));
   const bool ok = glGetError() == GL_NO_ERROR;
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bound));
-
-  SEntry entry{memory, image, texture};
   if (!ok)
+  {
+    glDeleteTextures(1, &texture);
+    return 0;
+  }
+  return texture;
+}
+
+unsigned int CQtUiGlImport::Texture(const CQtUiBuffer& buffer)
+{
+  auto stale = std::remove_if(m_entries.begin(), m_entries.end(), [this](SEntry& entry) {
+    if (!entry.memory.expired())
+      return false;
+    Delete(entry);
+    return true;
+  });
+  m_entries.erase(stale, m_entries.end());
+
+  if (!buffer)
+    return 0;
+  const std::shared_ptr<SBufferMemory>& memory = buffer.m_hold->memory;
+  for (const SEntry& entry : m_entries)
+  {
+    if (entry.memory.lock() == memory)
+      return entry.texture;
+  }
+
+  EGLImageKHR image = CreateEglImage(m_display, memory->info);
+  if (image == EGL_NO_IMAGE_KHR)
+    return 0;
+  const GLuint texture = CreateImageTexture(image);
+  SEntry entry{memory, image, texture};
+  if (texture == 0)
   {
     Delete(entry);
     return 0;

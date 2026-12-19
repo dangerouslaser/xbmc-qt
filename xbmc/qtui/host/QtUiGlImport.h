@@ -15,7 +15,13 @@ namespace KODI::QTUI
 {
 
 class CQtUiBuffer;
+struct BufferInfo;
 struct SBufferMemory;
+
+//! An EGLImage of the buffer's planes; null if EGL cannot import them.
+void* CreateEglImage(void* eglDisplay, const BufferInfo& info);
+//! A GL_TEXTURE_2D of the current context bound to \p eglImage; 0 on failure.
+unsigned int CreateImageTexture(void* eglImage);
 
 /*!
  * \brief The host's Vulkan-mode buffers as OpenGL ES textures of the caller's context, for

@@ -11,6 +11,7 @@
 #include "QtUiBufferPool.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,9 @@ using namespace KODI::QTUI;
 namespace
 {
 
+std::atomic<uint64_t> g_nextBufferId{1};
+
+#ifdef QTUI_VULKAN
 constexpr VkFormat FORMAT = VK_FORMAT_R8G8B8A8_UNORM; // DRM_FORMAT_ABGR8888
 constexpr VkImageUsageFlags USAGE =
     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -94,8 +98,14 @@ std::vector<SCandidate> Candidates(const SVulkanDevice& vk, const SDmabufConstra
   }
   return result;
 }
+#endif
 
 } // namespace
+
+uint64_t KODI::QTUI::NextBufferId()
+{
+  return g_nextBufferId++;
+}
 
 std::string KODI::QTUI::ModifierName(uint64_t modifier)
 {
@@ -158,6 +168,7 @@ bool KODI::QTUI::Signalled(int syncFile)
   return poll(&p, 1, 0) == 1;
 }
 
+#ifdef QTUI_VULKAN
 bool CDmabufAllocator::Create(const SVulkanDevice& vk, std::string& error)
 {
   drmDevicePtr device = nullptr;
@@ -377,3 +388,4 @@ void CDmabufAllocator::Free(const SVulkanDevice& vk, SDmabufImage& image)
   image.deviceMemory = VK_NULL_HANDLE;
   image.memory.reset();
 }
+#endif

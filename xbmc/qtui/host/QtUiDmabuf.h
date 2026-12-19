@@ -8,7 +8,9 @@
 
 #pragma once
 
+#ifdef QTUI_VULKAN
 #include "QtUiVulkanDevice.h"
+#endif
 
 #include <cstdint>
 #include <memory>
@@ -22,6 +24,7 @@ namespace KODI::QTUI
 
 struct SBufferMemory;
 
+#ifdef QTUI_VULKAN
 //! What the buffers' layout must suit.
 struct SDmabufConstraints
 {
@@ -87,6 +90,10 @@ private:
   std::shared_ptr<gbm_device> m_gbm;
   bool m_scanout{false};
 };
+#endif
+
+//! A new BufferInfo::id.
+uint64_t NextBufferId();
 
 //! Modifiers \p eglDisplay imports DRM_FORMAT_ABGR8888 with as a GL_TEXTURE_2D.
 std::vector<uint64_t> EglImportableModifiers(void* eglDisplay);

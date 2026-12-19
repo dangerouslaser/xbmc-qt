@@ -14,7 +14,6 @@
 #include "QtUiVulkanDevice.h"
 
 #include <algorithm>
-#include <atomic>
 
 #include <QtGui/QVulkanInstance>
 #include <QtQuick/QQuickGraphicsDevice>
@@ -29,8 +28,6 @@ using namespace KODI::QTUI;
 
 namespace
 {
-
-std::atomic<uint64_t> g_nextBufferId{1};
 
 struct STarget
 {
@@ -307,7 +304,7 @@ private:
     FreeImages();
     std::vector<uint64_t> ids;
     for (int i = 0; i < m_options.bufferCount; ++i)
-      ids.push_back(g_nextBufferId++);
+      ids.push_back(NextBufferId());
     if (!m_allocator.Allocate(m_device, m_constraints, size.width(), size.height(), ids,
                               m_images, error))
       return false;
