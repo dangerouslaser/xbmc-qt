@@ -349,7 +349,7 @@ action, so the window does what it does for a click on its list.
 `click(id)` sends the window a click from its control `id`, as the
 control would (posted, as clicks are; not if the control is disabled), so
 that window code reached by buttons stays the controller. `active: false`
-keeps the rows and stops following. `native/DialogVideoInfo.qml` reads
+stops following and lets go of the rows. `native/DialogVideoInfo.qml` reads
 its film, show, season, episode or set from control 0, its cast (a set's
 films) from container 50, and gives `CGUIDialogVideoInfo` the clicks of
 its buttons by their ids (8 play or browse, 9 resume, 11 trailer, 7

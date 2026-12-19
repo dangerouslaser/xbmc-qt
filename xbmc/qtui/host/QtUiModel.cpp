@@ -845,6 +845,7 @@ void CWindowItems::Close()
   Attach(-1);
   if (IBackend* backend = Backend())
     backend->CloseList(handle);
+  ClearRows();
 }
 
 void CWindowItems::RowsChanged()
