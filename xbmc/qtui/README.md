@@ -355,6 +355,9 @@ films) from container 50, and gives `CGUIDialogVideoInfo` the clicks of
 its buttons by their ids (8 play or browse, 9 resume, 11 trailer, 7
 rating, 13 same director, 14 versions, 15 extras, 10 art, 6 refresh);
 `ControlState` of 6, 7 and 10 tells whether those are offered.
+`native/DialogContextMenu.qml` lists the buttons `CGUIDialogContextMenu`
+makes (ids from 1001, their labels read with `ControlState`) and clicks
+the one chosen.
 
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
