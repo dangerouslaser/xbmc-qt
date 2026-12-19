@@ -575,6 +575,17 @@ void CGUIWindowVideoNav::UpdateButtons()
 {
   CGUIWindowVideoBase::UpdateButtons();
 
+#ifdef HAVE_QTUI
+  // A native window shows none of the buttons below but the watched mode's: the filter label
+  // alone opens the video database for the names in the path.
+  if (CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+  {
+    SET_CONTROL_LABEL(CONTROL_BTNSHOWMODE,
+                      CMediaSettings::GetInstance().LocalizeWatchedMode(m_watchedMode));
+    return;
+  }
+#endif
+
   // Update object count
   int iItems = m_vecItems->Size();
   if (iItems)
