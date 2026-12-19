@@ -546,74 +546,164 @@ void CWinSystemGbmGLESContext::SetScissors(const CRect& rect)
     ScaleGuiRaster(false);
 }
 
+namespace
+{
+constexpr const char* GUI_LAYOUT_NAMES[] = {"compressed", "tiled", "linear", "the driver's"};
+
+// The modifiers EGL can draw ABGR8888 into (not external-only); empty when it cannot say.
+std::vector<uint64_t> RenderableModifiers(EGLDisplay display)
+{
+  std::vector<uint64_t> result;
+  if (!CEGLUtils::HasExtension(display, "EGL_EXT_image_dma_buf_import_modifiers"))
+    return result;
+  auto query = reinterpret_cast<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
+      eglGetProcAddress("eglQueryDmaBufModifiersEXT"));
+  EGLint count = 0;
+  if (!query || query(display, DRM_FORMAT_ABGR8888, 0, nullptr, nullptr, &count) != EGL_TRUE ||
+      count <= 0)
+    return result;
+  std::vector<EGLuint64KHR> modifiers(count);
+  std::vector<EGLBoolean> external(count);
+  if (query(display, DRM_FORMAT_ABGR8888, count, modifiers.data(), external.data(), &count) !=
+      EGL_TRUE)
+    return result;
+  for (EGLint i = 0; i < count; ++i)
+    if (!external[i] && modifiers[i] != DRM_FORMAT_MOD_INVALID)
+      result.push_back(modifiers[i]);
+  return result;
+}
+} // namespace
+
 bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& failure)
 {
   failure.clear();
+  gbm_device* device = GetGBMDevice().Get();
+  if (!device || !m_guiFbo.IsValid())
+  {
+    failure = StringUtils::Format("setup: GBM device {}, GUI FBO {}", device ? "open" : "none",
+                                  m_guiFbo.IsValid() ? "valid" : "invalid");
+    return false;
+  }
+  // Best first: compressed (its metadata in the planes after the first), tiled in one plane,
+  // linear. Without a modifier list from EGL: the driver's layout if it names it, else linear.
+  std::vector<uint64_t> layouts[GUI_LAYOUT_COUNT];
+  const std::vector<uint64_t> renderable = RenderableModifiers(m_eglContext.GetEGLDisplay());
+  for (const uint64_t modifier : renderable)
+  {
+    if (modifier == DRM_FORMAT_MOD_LINEAR)
+      continue;
+    const int planes =
+        gbm_device_get_format_modifier_plane_count(device, GBM_FORMAT_ABGR8888, modifier);
+    if (planes > 1 && planes <= static_cast<int>(DVPrivateOverlay::kMaxPlanes))
+      layouts[GUI_COMPRESSED].push_back(modifier);
+    else if (planes == 1)
+      layouts[GUI_TILED].push_back(modifier);
+  }
+  if (renderable.empty())
+    layouts[GUI_DRIVER].push_back(DRM_FORMAT_MOD_INVALID);
+  layouts[GUI_LINEAR].push_back(DRM_FORMAT_MOD_LINEAR);
+  for (const GuiLayout layout : {GUI_COMPRESSED, GUI_TILED, GUI_DRIVER, GUI_LINEAR})
+  {
+    if (layouts[layout].empty() || (m_guiLayoutsRefused & (1u << layout)))
+      continue;
+    std::string why;
+    if (ShareGuiBuffer(device, width, height, layout, layouts[layout], why))
+    {
+      CLog::Log(LOGINFO,
+                "Private native GUI raster shared with the Vulkan engine: {}x{} {} layout, "
+                "modifier={:#x}, {} planes{}{}",
+                width, height, GUI_LAYOUT_NAMES[layout], m_guiBoModifier, m_guiBoPlanes,
+                failure.empty() ? "" : "; not taken: ", failure);
+      failure.clear();
+      return true;
+    }
+    failure += StringUtils::Format("{}{} layout: {}", failure.empty() ? "" : "; ",
+                                   GUI_LAYOUT_NAMES[layout], why);
+    ReleaseGuiBuffer();
+  }
+  if (failure.empty())
+    failure = "every layout was refused by the engine";
+  return false;
+}
+
+bool CWinSystemGbmGLESContext::ShareGuiBuffer(gbm_device* device,
+                                              int width,
+                                              int height,
+                                              GuiLayout layout,
+                                              const std::vector<uint64_t>& modifiers,
+                                              std::string& failure)
+{
   auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
   using Target = void (*)(GLenum, void*);
   auto target = reinterpret_cast<Target>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-  gbm_device* device = GetGBMDevice().Get();
-  if (!create || !target || !device || !m_guiFbo.IsValid())
+  if (!create || !target)
   {
-    failure = StringUtils::Format(
-        "setup: eglCreateImageKHR {}, glEGLImageTargetTexture2DOES {}, GBM device {}, GUI FBO {}",
-        create ? "found" : "missing", target ? "found" : "missing", device ? "open" : "none",
-        m_guiFbo.IsValid() ? "valid" : "invalid");
+    failure = StringUtils::Format("eglCreateImageKHR {}, glEGLImageTargetTexture2DOES {}",
+                                  create ? "found" : "missing", target ? "found" : "missing");
     return false;
   }
-  // The driver's layout if it names it in one plane, else linear.
-  const uint32_t layouts[] = {GBM_BO_USE_RENDERING, GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR};
-  for (const uint32_t flags : layouts)
-  {
-    m_guiBo = gbm_bo_create(device, width, height, GBM_FORMAT_ABGR8888, flags);
-    const int createErrno = errno;
-    if (m_guiBo && gbm_bo_get_plane_count(m_guiBo) == 1 &&
-        ((flags & GBM_BO_USE_LINEAR) || gbm_bo_get_modifier(m_guiBo) != DRM_FORMAT_MOD_INVALID))
-      break;
-    // Why this layout was not taken (the next one is tried, or the share fails).
-    failure += StringUtils::Format("{}GBM buffer, {} layout: ", failure.empty() ? "" : "; ",
-                                   (flags & GBM_BO_USE_LINEAR) ? "linear" : "the driver's");
-    if (m_guiBo)
-      failure += StringUtils::Format("{} planes, modifier {:#x}", gbm_bo_get_plane_count(m_guiBo),
-                                     gbm_bo_get_modifier(m_guiBo));
-    else
-      failure += StringUtils::Format("gbm_bo_create failed (errno {})", createErrno);
-    if (m_guiBo)
-      gbm_bo_destroy(m_guiBo);
-    m_guiBo = nullptr;
-  }
+  if (layout == GUI_DRIVER || layout == GUI_LINEAR)
+    m_guiBo = gbm_bo_create(device, width, height, GBM_FORMAT_ABGR8888,
+                            GBM_BO_USE_RENDERING | (layout == GUI_LINEAR ? GBM_BO_USE_LINEAR : 0));
+  else
+    m_guiBo = gbm_bo_create_with_modifiers2(device, width, height, GBM_FORMAT_ABGR8888,
+                                            modifiers.data(), modifiers.size(),
+                                            GBM_BO_USE_RENDERING);
   if (!m_guiBo)
+  {
+    failure = StringUtils::Format("GBM buffer failed (errno {})", errno);
     return false;
-  // (a layout passed over above stays in the message of a later failure)
-  const std::string layoutNote = failure.empty() ? "" : failure + "; then ";
-  m_guiBoFd = gbm_bo_get_fd(m_guiBo);
-  const int fdErrno = errno;
-  m_guiBoPlanes = 1;
-  m_guiBoStrides[0] = gbm_bo_get_stride(m_guiBo);
-  m_guiBoOffsets[0] = gbm_bo_get_offset(m_guiBo, 0);
+  }
+  m_guiLayout = layout;
   m_guiBoModifier = gbm_bo_get_modifier(m_guiBo);
-  if (m_guiBoModifier == DRM_FORMAT_MOD_INVALID)
+  if (layout == GUI_LINEAR && m_guiBoModifier == DRM_FORMAT_MOD_INVALID)
     m_guiBoModifier = DRM_FORMAT_MOD_LINEAR;
+  const int planes = gbm_bo_get_plane_count(m_guiBo);
+  if (planes < 1 || planes > static_cast<int>(DVPrivateOverlay::kMaxPlanes) ||
+      (layout == GUI_DRIVER && (planes != 1 || m_guiBoModifier == DRM_FORMAT_MOD_INVALID)))
+  {
+    failure = StringUtils::Format("{} planes, modifier {:#x}", planes, m_guiBoModifier);
+    return false;
+  }
+  m_guiBoPlanes = static_cast<uint32_t>(planes);
+  for (int plane = 0; plane < planes; ++plane)
+  {
+    m_guiBoStrides[plane] = gbm_bo_get_stride_for_plane(m_guiBo, plane);
+    m_guiBoOffsets[plane] = gbm_bo_get_offset(m_guiBo, plane);
+  }
+  m_guiBoFd = gbm_bo_get_fd(m_guiBo);
   if (m_guiBoFd < 0)
   {
-    failure = StringUtils::Format("{}dma-buf fd: gbm_bo_get_fd {} (errno {})", layoutNote,
-                                  m_guiBoFd, fdErrno);
+    failure = StringUtils::Format("dma-buf fd: gbm_bo_get_fd {} (errno {})", m_guiBoFd, errno);
     return false;
   }
-  const EGLint attrs[] = {EGL_WIDTH, width, EGL_HEIGHT, height,
-      EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_ABGR8888,
-      EGL_DMA_BUF_PLANE0_FD_EXT, m_guiBoFd,
-      EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(m_guiBoOffsets[0]),
-      EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(m_guiBoStrides[0]),
-      EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLint>(m_guiBoModifier & 0xffffffff),
-      EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, static_cast<EGLint>(m_guiBoModifier >> 32), EGL_NONE};
-  m_guiImage = create(m_eglContext.GetEGLDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
+  static constexpr EGLint names[DVPrivateOverlay::kMaxPlanes][5] = {
+      {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT,
+       EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT},
+      {EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT,
+       EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT},
+      {EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE2_PITCH_EXT,
+       EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT},
+      {EGL_DMA_BUF_PLANE3_FD_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT,
+       EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT}};
+  std::vector<EGLint> attrs{EGL_WIDTH, width, EGL_HEIGHT, height, EGL_LINUX_DRM_FOURCC_EXT,
+                            DRM_FORMAT_ABGR8888};
+  for (int plane = 0; plane < planes; ++plane)
+    attrs.insert(attrs.end(),
+                 {names[plane][0], m_guiBoFd, names[plane][1],
+                  static_cast<EGLint>(m_guiBoOffsets[plane]), names[plane][2],
+                  static_cast<EGLint>(m_guiBoStrides[plane]), names[plane][3],
+                  static_cast<EGLint>(m_guiBoModifier & 0xffffffff), names[plane][4],
+                  static_cast<EGLint>(m_guiBoModifier >> 32)});
+  attrs.push_back(EGL_NONE);
+  m_guiImage = create(m_eglContext.GetEGLDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr,
+                      attrs.data());
   if (m_guiImage == EGL_NO_IMAGE_KHR)
   {
-    failure = StringUtils::Format(
-        "{}EGL image: eglCreateImageKHR error {:#x} (modifier {:#x}, stride {}, offset {})",
-        layoutNote, static_cast<unsigned>(eglGetError()), m_guiBoModifier, m_guiBoStrides[0],
-        m_guiBoOffsets[0]);
+    failure = StringUtils::Format("EGL image: eglCreateImageKHR error {:#x} (modifier {:#x}, {} "
+                                  "planes, stride {}, offset {})",
+                                  static_cast<unsigned>(eglGetError()), m_guiBoModifier, planes,
+                                  m_guiBoStrides[0], m_guiBoOffsets[0]);
     return false;
   }
   // The FBO's texture takes the buffer as its storage (its sampling state stays).
@@ -635,30 +725,22 @@ bool CWinSystemGbmGLESContext::ShareGuiFbo(int width, int height, std::string& f
   glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
   if (!complete)
   {
-    failure = begun ? StringUtils::Format("{}framebuffer: status {:#x} (modifier {:#x})",
-                                          layoutNote, status, m_guiBoModifier)
-                    : StringUtils::Format("{}framebuffer: the GUI FBO could not be bound",
-                                          layoutNote);
+    failure = begun ? StringUtils::Format("framebuffer: status {:#x} (modifier {:#x})", status,
+                                          m_guiBoModifier)
+                    : "framebuffer: the GUI FBO could not be bound";
     return false;
   }
   // (an error can also be one an earlier GL call left pending)
   if (const GLenum error = glGetError(); error != GL_NO_ERROR)
   {
-    failure = StringUtils::Format("{}GL error {:#x} pending (modifier {:#x})", layoutNote,
-                                  error, m_guiBoModifier);
+    failure = StringUtils::Format("GL error {:#x} pending (modifier {:#x})", error, m_guiBoModifier);
     return false;
   }
-  failure.clear();
-  CLog::Log(LOGINFO, "Private native GUI raster shared with the Vulkan engine: {}x{} modifier={:#x}",
-            width, height, m_guiBoModifier);
   return true;
 }
 
-void CWinSystemGbmGLESContext::CleanupGuiFbo()
+void CWinSystemGbmGLESContext::ReleaseGuiBuffer()
 {
-  ++m_guiWrites;
-  // The texture goes first, then its storage.
-  m_guiFbo.Cleanup();
   if (m_guiImage != EGL_NO_IMAGE_KHR)
   {
     auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
@@ -673,6 +755,14 @@ void CWinSystemGbmGLESContext::CleanupGuiFbo()
   m_guiBoFd = -1;
   m_guiBoPlanes = 0;
   m_guiBo = nullptr;
+}
+
+void CWinSystemGbmGLESContext::CleanupGuiFbo()
+{
+  ++m_guiWrites;
+  // The texture goes first, then its storage.
+  m_guiFbo.Cleanup();
+  ReleaseGuiBuffer();
 }
 
 bool CWinSystemGbmGLESContext::CanReuseGuiComposite() const
@@ -2117,6 +2207,18 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
   const bool mayHold = atomic && atomic->DVScanoutStable() && !m_dvModesetDeferred;
   m_dvFrame = m_dvBridge->PrepareHardware(layer, enhancement, metadata, geometry,
                                          m_nativeGuiCoverage ? &gui : nullptr, mayHold);
+  if (!m_dvFrame && m_dvBridge->TakeOverlayRefused() && m_guiBo)
+  {
+    // The engine cannot read this layout: the GUI is drawn again into the next one.
+    CLog::Log(LOGWARNING, "Private native GUI raster: the Vulkan engine refused the {} layout",
+              GUI_LAYOUT_NAMES[m_guiLayout]);
+    m_guiLayoutsRefused |= 1u << m_guiLayout;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    CleanupGuiFbo();
+    m_guiRasterReady = false;
+    CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
+    return false;
+  }
   if (m_dvFrame)
     m_dvExitPending = false;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);

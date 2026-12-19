@@ -17,6 +17,7 @@
 #include <EGL/eglext.h>
 #include <memory>
 #include <optional>
+#include <vector>
 #ifdef HAVE_DVBRIDGE
 #include "cores/VideoPlayer/VideoRenderers/DVBridgeGLES.h"
 #include "drm/DVBridgeState.h"
@@ -137,6 +138,22 @@ private:
   // read in place: no per-frame copy.
   // failure: the step that failed and its value, for the log (empty on success)
   bool ShareGuiFbo(int width, int height, std::string& failure);
+  // The layouts of the shared GUI buffer, best first (ShareGuiFbo).
+  enum GuiLayout : unsigned
+  {
+    GUI_COMPRESSED,
+    GUI_TILED,
+    GUI_LINEAR,
+    GUI_DRIVER,
+    GUI_LAYOUT_COUNT
+  };
+  bool ShareGuiBuffer(gbm_device* device,
+                      int width,
+                      int height,
+                      GuiLayout layout,
+                      const std::vector<uint64_t>& modifiers,
+                      std::string& failure);
+  void ReleaseGuiBuffer();
   void CleanupGuiFbo();
   struct gbm_bo* m_guiBo{nullptr};
   EGLImageKHR m_guiImage{EGL_NO_IMAGE_KHR};
@@ -145,6 +162,9 @@ private:
   uint32_t m_guiBoStrides[4]{};
   uint32_t m_guiBoOffsets[4]{};
   uint64_t m_guiBoModifier{0};
+  GuiLayout m_guiLayout{GUI_LINEAR};
+  // Layouts the engine could not import (bits by GuiLayout): not allocated again.
+  unsigned m_guiLayoutsRefused{0};
   bool m_guiShareFailed{false}; // not again: the engine copies the texture
   bool m_guiCompositing{false};
   CFrameBufferObject m_guiFbo;
