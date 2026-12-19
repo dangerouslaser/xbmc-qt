@@ -1,12 +1,13 @@
-// qtui-when: Container.Content(movies)
+// qtui-when: Container.Content(movies) | String.StartsWith(Container.FolderPath,videodb://movies/) | String.StartsWith(Container.FolderPath,library://video/movies/)
 import QtQuick
 import Kodi
 
-// The video library's movie lists as a showcase: the focused film large at the
-// top over its fanart, the poster wall below, its focused row always the first
-// one under the hero. Kodi's media window stays the controller: it lists,
-// sorts and filters, opens, plays and goes back; this shows its items and
-// moves its selection.
+// The video library's movie levels. Films and sets as a showcase: the focused
+// one large at the top over its fanart, the poster wall below, its focused
+// row always the first one under the hero. Other levels (the library's nodes,
+// genres, years, actors) as cards under the focused one's name. Kodi's media
+// window stays the controller: it lists, sorts and filters, opens, plays and
+// goes back; this shows its items and moves its selection.
 FocusScope {
     id: nav
 
@@ -14,6 +15,8 @@ FocusScope {
     property bool busy
     // Open and close transition, 0..1.
     property real reveal: 0
+    // Hidden, not destroyed, when the window closes; its images are released.
+    property bool keepAlive: true
 
     width: 1920
     height: 1080
@@ -28,6 +31,11 @@ FocusScope {
         revealAnimation.start()
     }
 
+    // The rows of a previous visit are not shown again: the window gives
+    // its list anew when it opens.
+    property bool stale: false
+    onVisibleChanged: if (!visible) stale = true
+
     NumberAnimation {
         id: revealAnimation
         target: nav
@@ -38,19 +46,41 @@ FocusScope {
     MediaWindow {
         id: media
 
-        // The window's own choices (a new list, a restored item) are not moves
-        // the user should see.
-        onWindowSelected: wall.place(true)
+        // The window's own choices (a new list, a restored item, a letter
+        // jump) are not moves the user should see.
+        onWindowSelected: {
+            nav.stale = false
+            wall.place(true)
+            if (nav.jumping) {
+                nav.jumping = false
+                jumpIn.restart()
+            }
+        }
+        onNavigating: navigation => nav.leave(navigation)
+        onLoadingChanged: {
+            if (loading) {
+                progressDelay.restart()
+            } else {
+                progressDelay.stop()
+                nav.progressShown = false
+            }
+        }
     }
 
-    readonly property int columns: 8
-    readonly property size tileSize: Qt.size(192, 288)
+    readonly property bool showcase: media.content === "movies" || media.content === "sets"
+    readonly property int columns: showcase ? 8 : 5
+    readonly property size tileSize: showcase ? Qt.size(192, 288) : Qt.size(300, 170)
     readonly property real wallTop: 452
     readonly property real rowHeight: tileSize.height + 30
+    readonly property int pageRows: Math.max(1, Math.round((height - wallTop) / rowHeight))
 
     // Where focus moved to, for the hero: x -1 left, 1 right; y -1 up, 1 down.
     property point direction: Qt.point(1, 0)
     property bool repeating: false
+    // Scrolling faster than images should be decoded for (a held key, or
+    // the wall gliding over 24 rows a second): none are taken for tiles that
+    // come into view, and the hero and backdrop hold still.
+    property bool fast: false
 
     function move(to, towards, event) {
         to = Math.max(0, Math.min(media.count - 1, to))
@@ -67,7 +97,37 @@ FocusScope {
     Delay {
         id: repeatEnd
         interval: 250
-        onTriggered: nav.repeating = false
+        onTriggered: {
+            nav.repeating = false
+            if (!speed.running)
+                nav.fast = false
+        }
+    }
+
+    // Rows a held Up or Down moves by, at guilib's rate (GUIBaseContainer):
+    // from 10 a second to 30, or the list in 7 seconds, over 3 seconds held.
+    property int lastHold: 0
+    property real heldRows: 0
+    function stepsHeld(event) {
+        const hold = Kodi.holdTime
+        if (!event.isAutoRepeat || hold <= 100) {
+            lastHold = hold
+            heldRows = 0
+            return 1
+        }
+        // held past guilib's start of acceleration: at least 10 rows a second
+        fast = true
+        repeating = true
+        repeatEnd.restart()
+        const speed = Math.min(1, (hold - 100) / 2900)
+        const duration = Math.min(Math.max(0, hold - lastHold), 50)
+        lastHold = hold
+        const rows = Math.ceil(media.count / columns)
+        const most = Math.max(duration * 0.03, duration * 0.001 * rows / 7)
+        heldRows += Math.max(duration * 0.01, speed * most)
+        const steps = Math.floor(heldRows)
+        heldRows -= steps
+        return steps
     }
 
     // What the stream details say, as Estuary's flags do.
@@ -98,16 +158,24 @@ FocusScope {
         return list
     }
 
-    readonly property var heroItem: {
+    readonly property var focusedItem: {
         const it = media.current
         if (!media.ready || media.currentIndex < 0 || !it.key)
             return null
         return {
-            key: it.key, kind: "poster", mediaType: it.mediaType, label: it.label,
-            label2: it.label2, title: it.title, tvShowTitle: it.tvShowTitle, season: it.season,
-            episode: it.episode, art: it.art, year: it.year, rating: it.rating,
-            duration: it.duration, genre: it.genre, mpaa: it.mpaa, plot: it.plot,
-            resumePercent: it.resumePercent, badges: badges(it)
+            key: it.key, kind: showcase ? "poster" : "category", mediaType: it.mediaType,
+            label: it.label, label2: it.label2, title: it.title, tvShowTitle: it.tvShowTitle,
+            season: it.season, episode: it.episode, art: it.art, year: it.year,
+            rating: it.rating, duration: it.duration, genre: it.genre, mpaa: it.mpaa,
+            plot: it.plot, resumePercent: it.resumePercent, badges: showcase ? badges(it) : []
+        }
+    }
+    property var heroItem: null
+    onFocusedItemChanged: if (!fast) heroItem = focusedItem
+    onFastChanged: {
+        if (!fast) {
+            heroItem = focusedItem
+            railLinger.restart()
         }
     }
 
@@ -117,20 +185,24 @@ FocusScope {
     Delay {
         id: details
         interval: 350
-        onTriggered: media.current.loadDetails()
+        onTriggered: if (nav.showcase) media.current.loadDetails()
     }
 
-    Backdrop {
+    Loader {
         id: backdrop
         anchors.fill: parent
-        fanart: nav.heroItem ? nav.heroItem.art.fanart || nav.heroItem.art.landscape || "" : ""
+        active: nav.visible
         opacity: 0.35 + 0.65 * nav.reveal
+        sourceComponent: Backdrop {
+            fanart: nav.heroItem && !nav.stale ? nav.heroItem.art.fanart || nav.heroItem.art.landscape || "" : ""
+        }
     }
 
     Text {
         x: 96
         y: 22
         opacity: nav.reveal
+        visible: !nav.stale
         text: media.label + (media.count > 0 ? "  ·  " + media.count : "")
         font.family: Style.font
         font.pixelSize: 26
@@ -149,15 +221,215 @@ FocusScope {
         color: Style.text
     }
 
-    Hero {
+    Loader {
         x: 96
         y: 60
         width: 1040
         height: nav.wallTop - 28 - y
+        active: nav.visible
+        visible: !nav.stale
         opacity: nav.reveal
-        item: nav.heroItem
-        direction: nav.direction
-        repeating: nav.repeating
+        sourceComponent: Hero {
+            item: nav.heroItem
+            direction: nav.direction
+            repeating: nav.repeating || nav.fast
+        }
+    }
+
+    // While Kodi fetches the next level the current one dims; after 300 ms a
+    // line runs under it until the level arrives or Back cancels it.
+    property real dim: media.loading ? 0.45 : 1
+    Behavior on dim { NumberAnimation { duration: Style.quick } }
+    property bool progressShown: false
+    Delay {
+        id: progressDelay
+        interval: 300
+        onTriggered: nav.progressShown = true
+    }
+
+    Item {
+        id: progress
+        x: 96
+        y: nav.wallTop - 18
+        width: nav.width - 192
+        height: 3
+        visible: nav.progressShown
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            color: Style.dimText
+            opacity: 0.25
+        }
+
+        Rectangle {
+            id: runner
+            width: progress.width / 4
+            height: parent.height
+            color: Style.accent
+
+            NumberAnimation on x {
+                running: progress.visible
+                from: -runner.width
+                to: progress.width
+                duration: 1100
+                easing.type: Easing.InOutSine
+                loops: Animation.Infinite
+            }
+        }
+    }
+
+    // Leaving a level: its visible tiles stay as they were while the next
+    // level comes in, and fade (going in, receding; going back, sinking).
+    property int leaving: MediaWindow.Jump
+    property real arrive: 1
+    function leave(navigation) {
+        leaving = navigation
+        const tiles = []
+        if (!stale && wall.opacity > 0) {
+            // the rows on screen, from the one beneath the hero
+            const first = Math.max(0, Math.floor(wall.contentY / nav.rowHeight)) * columns
+            const last = Math.min(media.count, first + (Math.ceil(wall.height / nav.rowHeight) + 1) * columns)
+            for (let i = first; i < last; ++i) {
+                const child = wall.itemAtIndex(i)
+                if (!child || !child.visible)
+                    continue
+                const top = child.y - wall.contentY
+                if (top + child.height < 0 || top > wall.height)
+                    continue
+                tiles.push({
+                    x: wall.x + child.x - wall.contentX, y: wall.y + top,
+                    width: child.width, height: child.height,
+                    opacity: child.opacity * wall.opacity, poster: nav.showcase,
+                    label: child.label, art: child.art, lit: child.lit,
+                    resumePercent: child.resumePercent || 0, mediaType: child.mediaType || ""
+                })
+            }
+        }
+        ghost.tiles = tiles
+        departure.restart()
+        arrive = 0
+        arrival.restart()
+    }
+
+    Item {
+        id: ghost
+
+        property var tiles: []
+        property real gone: 0
+
+        anchors.fill: parent
+        visible: tiles.length > 0
+        opacity: 1 - gone
+        scale: nav.leaving === MediaWindow.Down ? 1 - 0.04 * gone : 1
+        transform: Translate { y: nav.leaving === MediaWindow.Up ? 24 * ghost.gone : 0 }
+
+        Repeater {
+            model: ghost.tiles
+            delegate: Item {
+                id: shadowTile
+
+                required property var modelData
+
+                x: modelData.x
+                y: modelData.y
+                width: modelData.width
+                height: modelData.height
+                opacity: modelData.opacity
+
+                Component {
+                    id: posterGhost
+                    PosterTile {
+                        index: 0
+                        label: shadowTile.modelData.label
+                        art: shadowTile.modelData.art
+                        resumePercent: shadowTile.modelData.resumePercent
+                        mediaType: shadowTile.modelData.mediaType
+                        lit: shadowTile.modelData.lit
+                        width: shadowTile.width
+                        height: shadowTile.height
+                    }
+                }
+                Component {
+                    id: categoryGhost
+                    CategoryTile {
+                        index: 0
+                        label: shadowTile.modelData.label
+                        art: shadowTile.modelData.art
+                        lit: shadowTile.modelData.lit
+                        width: shadowTile.width
+                        height: shadowTile.height
+                    }
+                }
+                Loader {
+                    sourceComponent: shadowTile.modelData.poster ? posterGhost : categoryGhost
+                }
+            }
+        }
+
+        NumberAnimation {
+            id: departure
+            target: ghost
+            property: "gone"
+            from: 0
+            to: 1
+            duration: 220
+            easing.type: Easing.InCubic
+            onFinished: ghost.tiles = []
+        }
+    }
+
+    SequentialAnimation {
+        id: arrival
+        PauseAnimation { duration: 60 }
+        NumberAnimation {
+            target: nav
+            property: "arrive"
+            to: 1
+            duration: Style.move
+            easing.type: Easing.OutCubic
+        }
+    }
+
+    // A letter jump: the rows arrive where the letter starts, rising.
+    property bool jumping: false
+    property real jump: 1
+    NumberAnimation {
+        id: jumpIn
+        target: nav
+        property: "jump"
+        from: 0
+        to: 1
+        duration: Style.quick
+        easing.type: Easing.OutCubic
+    }
+
+    function jumpTo(action) {
+        jumping = true
+        jumpEnd.restart()
+        railLinger.restart()
+        media.sendAction(action.id, action.text)
+    }
+
+    Delay {
+        id: jumpEnd
+        interval: 500
+        onTriggered: nav.jumping = false
+    }
+
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (!nav.activeFocus || !nav.visible)
+                return
+            const id = action.id
+            // next and previous letter, SMS 2..9, a typed letter
+            if (id !== 140 && id !== 141 && (id < 142 || id > 149) && id !== 0xFFFE)
+                return
+            if (!media.loading && media.count > 0)
+                nav.jumpTo(action)
+            action.accepted = true
+        }
     }
 
     GridView {
@@ -168,8 +440,20 @@ FocusScope {
         y: nav.wallTop - nav.rowHeight
         width: nav.columns * cellWidth
         height: nav.height - y
-        opacity: nav.reveal
-        transform: Translate { y: (1 - nav.reveal) * 60 }
+        opacity: nav.stale ? 0 : nav.reveal * nav.dim * nav.arrive * nav.jump
+        transform: [
+            Translate {
+                y: (1 - nav.reveal) * 60 + (1 - nav.jump) * 16
+                   + (nav.leaving === MediaWindow.Up ? 0 : (1 - nav.arrive) * 24)
+            },
+            Scale {
+                readonly property real s: nav.leaving === MediaWindow.Up ? 0.97 + 0.03 * nav.arrive : 1
+                origin.x: wall.width / 2
+                origin.y: nav.rowHeight * 2
+                xScale: s
+                yScale: s
+            }
+        ]
 
         cellWidth: nav.tileSize.width + Style.gap
         cellHeight: nav.rowHeight
@@ -182,10 +466,15 @@ FocusScope {
         currentIndex: -1
         keyNavigationEnabled: false
         model: media
+        delegate: nav.showcase ? poster : category
 
         // Where contentY is headed: the focused row a row below the top.
         property real scroll: -nav.rowHeight
-        onScrollChanged: contentY = scroll
+        onScrollChanged: {
+            contentY = scroll
+            if (scrollBehavior.enabled && !speed.running)
+                speed.begin()
+        }
 
         function place(instant) {
             const row = Math.floor(Math.max(0, media.currentIndex) / nav.columns)
@@ -202,29 +491,178 @@ FocusScope {
             target: media
             function onModelReset() { wall.place(true) }
         }
+        Connections {
+            target: nav
+            function onShowcaseChanged() { wall.place(true) }
+        }
 
         Behavior on scroll {
             id: scrollBehavior
             SpringAnimation { spring: 3.2; damping: 0.42; epsilon: 0.25 }
         }
 
-        delegate: PosterTile {
-            id: tile
+        // How fast the wall moves, in rows a second, while it does, on the
+        // animation clock (FrameAnimation's frameTime is the wall clock's).
+        NumberAnimation {
+            id: speed
 
-            // Up to the hero's edge it shows whole; beneath it, it fades.
-            readonly property real rowTop: y - wall.contentY
+            property real now
+            property real then
+            property real last
+            property int still
 
-            width: nav.tileSize.width
-            height: nav.tileSize.height
-            lit: index === media.currentIndex && nav.activeFocus
-            opacity: Math.max(0, Math.min(1, (rowTop - 40) / (nav.rowHeight - 40)))
-            visible: opacity > 0
+            function begin() {
+                now = then = 0
+                last = wall.contentY
+                still = 0
+                restart()
+            }
+
+            target: speed
+            property: "now"
+            from: 0
+            to: 3600000
+            duration: 3600000
+
+            onNowChanged: {
+                const time = now - then
+                if (time <= 0)
+                    return
+                then = now
+                const moved = Math.abs(wall.contentY - last)
+                last = wall.contentY
+                const rows = moved / time * 1000 / nav.rowHeight
+                if (rows > 24)
+                    nav.fast = true
+                else if (rows < 3 && !nav.repeating)
+                    nav.fast = false
+                still = moved < 0.01 ? still + 1 : 0
+                if (still > 2) {
+                    if (!nav.repeating)
+                        nav.fast = false
+                    stop()
+                }
+            }
+        }
+
+        // Up to the hero's edge a row shows whole; beneath it, it fades.
+        function fade(item) {
+            return Math.max(0, Math.min(1, (item.y - contentY - 40) / (nav.rowHeight - 40)))
+        }
+
+        Component {
+            id: poster
+
+            PosterTile {
+                id: tile
+
+                // An image shown when the wall starts moving fast is kept.
+                property bool taken: false
+                admitted: nav.visible && (taken || !nav.fast)
+                Connections {
+                    target: nav
+                    function onFastChanged() { if (nav.fast) tile.taken = nav.visible }
+                }
+                GridView.onReused: taken = false
+
+                width: nav.tileSize.width
+                height: nav.tileSize.height
+                lit: index === media.currentIndex && nav.activeFocus
+                opacity: wall.fade(tile)
+                visible: opacity > 0
+            }
+        }
+
+        Component {
+            id: category
+
+            CategoryTile {
+                id: card
+
+                width: nav.tileSize.width
+                height: nav.tileSize.height
+                lit: index === media.currentIndex && nav.activeFocus
+                opacity: wall.fade(card)
+                visible: opacity > 0
+            }
+        }
+    }
+
+    // The list's letters, while the wall moves fast and a while after a
+    // letter jump; never at rest.
+    Delay {
+        id: railLinger
+        interval: 600
+    }
+
+    Item {
+        id: rail
+
+        readonly property var letters: media.letters
+        readonly property int current: {
+            let at = -1
+            for (let i = 0; i < letters.length && letters[i].row <= media.currentIndex; ++i)
+                at = i
+            return at
+        }
+        readonly property real step: letters.length > 0 ? Math.min(34, height / letters.length) : 0
+
+        x: nav.width - 64
+        y: nav.wallTop - 18
+        width: 44
+        height: nav.height - y - 40
+        visible: opacity > 0
+        opacity: (nav.fast || railLinger.running) && letters.length > 1 ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Style.quick } }
+
+        Rectangle {
+            width: parent.width
+            height: rail.step * rail.letters.length
+            color: Style.glass
+        }
+
+        Rectangle {
+            y: rail.current * rail.step
+            width: parent.width
+            height: rail.step
+            visible: rail.current >= 0
+            color: Style.accent
+        }
+
+        Repeater {
+            model: rail.letters
+            delegate: Text {
+                required property var modelData
+                required property int index
+
+                y: index * rail.step
+                width: rail.width
+                height: rail.step
+                text: modelData.letter
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                font.family: Style.font
+                font.pixelSize: Math.min(22, rail.step * 0.8)
+                color: index === rail.current ? Style.text : Style.dimText
+            }
         }
     }
 
     Keys.onPressed: event => {
+        // While the next level loads, Back cancels it and moves wait for it.
+        if (media.loading) {
+            if (event.key === Qt.Key_Back)
+                media.cancelLoad()
+            event.accepted = [Qt.Key_Back, Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
+                              Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End,
+                              Qt.Key_Return, Qt.Key_Enter, Qt.Key_Menu, Qt.Key_Info,
+                              Qt.Key_MediaPlay].includes(event.key)
+            return
+        }
         const at = Math.max(0, media.currentIndex)
         const column = at % columns
+        const row = Math.floor(at / columns)
+        const lastRow = Math.floor((media.count - 1) / columns)
         switch (event.key) {
         case Qt.Key_Left:
             event.accepted = column > 0
@@ -237,22 +675,22 @@ FocusScope {
                 move(at + 1, Qt.point(1, 0), event)
             break
         case Qt.Key_Up:
-            event.accepted = at >= columns
+            event.accepted = row > 0
             if (event.accepted)
-                move(at - columns, Qt.point(0, -1), event)
+                move(at - Math.min(row, stepsHeld(event)) * columns, Qt.point(0, -1), event)
             break
         case Qt.Key_Down:
-            // to the row below, or to its last item
-            event.accepted = Math.floor(at / columns) < Math.floor((media.count - 1) / columns)
+            // to a row below, or to its last item
+            event.accepted = row < lastRow
             if (event.accepted)
-                move(at + columns, Qt.point(0, 1), event)
+                move(at + Math.min(lastRow - row, stepsHeld(event)) * columns, Qt.point(0, 1), event)
             break
         case Qt.Key_PageUp:
-            move(at - 2 * columns, Qt.point(0, -1), event)
+            move(at - pageRows * columns, Qt.point(0, -1), event)
             event.accepted = true
             break
         case Qt.Key_PageDown:
-            move(at + 2 * columns, Qt.point(0, 1), event)
+            move(at + pageRows * columns, Qt.point(0, 1), event)
             event.accepted = true
             break
         case Qt.Key_Home:

@@ -196,8 +196,8 @@ Native windows' `DirectoryModel`s read `lists`, by path:
   `ListItem.Label`, `Label2`, `Title`, `TVShowTitle`, `Plot`, `Path`,
   `DBType`, `Year`, `PlayCount`, `Season`, `Episode`, `Icon` and
   `Art(type)` from the item.
-* `repeat: n` makes the list its items `n` times over (labels numbered,
-  `dbId`s distinct), for long lists.
+* `repeat: n` makes the list its items `n` times over, each followed by
+  its copies (labels numbered, `dbId`s distinct), for long lists.
 * `Kodi.localize(n)` reads `strings` of skin.json.
 
 A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:

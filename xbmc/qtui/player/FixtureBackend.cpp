@@ -470,15 +470,17 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     list.delay = o.value("delay").toDouble();
     list.emptyAt = o.value("emptyAt").toDouble();
     list.emptyFor = o.value("emptyFor").toDouble();
-    QJsonArray items = o.value("items").toArray();
-    // a longer list for measuring: the items again, as other items
+    // a longer list for measuring: each item followed by copies of it, as
+    // other items, so that a sorted list stays sorted
+    const QJsonArray unique = o.value("items").toArray();
     const int repeat = std::max(1, o.value("repeat").toInt(1));
-    const qsizetype unique = items.size();
-    for (int r = 1; r < repeat; ++r)
+    QJsonArray items;
+    for (qsizetype i = 0; i < unique.size(); ++i)
     {
-      for (qsizetype i = 0; i < unique; ++i)
+      items.append(unique[i]);
+      for (int r = 1; r < repeat; ++r)
       {
-        QJsonObject copy = items[i].toObject();
+        QJsonObject copy = unique[i].toObject();
         copy["dbId"] = copy.value("dbId").toInt(static_cast<int>(i)) + r * 100000;
         copy["label"] = copy.value("label").toString() + " " + QString::number(r + 1);
         copy.remove("path");

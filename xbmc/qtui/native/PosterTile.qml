@@ -13,6 +13,8 @@ Item {
 
     readonly property Item row: ListView.view ? ListView.view.row : null
     property bool lit: ListView.isCurrentItem && row !== null && row.lit
+    // Whether its image may be loaded: without, the card shows its fill.
+    property bool admitted: true
     readonly property alias artwork: artwork
 
     width: row ? row.tileSize.width : 200
@@ -31,14 +33,14 @@ Item {
             id: artwork
 
             anchors.fill: parent
-            source: tile.art.poster || tile.art.thumb || ""
+            source: tile.admitted ? tile.art.poster || tile.art.thumb || "" : ""
             alignY: 0
             lit: tile.lit ? 1 : 0
             progress: tile.resumePercent > 0 ? tile.resumePercent / 100 : -1
             scale: tile.lit ? 1.06 : 1
 
-            fallbackIcon: Style.typeIcon(tile.mediaType, tile.art)
-            fallbackTitle: tile.label
+            fallbackIcon: tile.admitted ? Style.typeIcon(tile.mediaType, tile.art) : ""
+            fallbackTitle: tile.admitted ? tile.label : ""
 
             Behavior on lit { enabled: !tile.row || !tile.row.repeating; NumberAnimation { duration: Style.quick } }
             Behavior on scale { SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.002 } }
