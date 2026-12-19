@@ -190,7 +190,22 @@ private:
   //! Rows whose items changed since they were read; \param playing all rows, for isPlaying
   void UpdateRows(StateBatch& batch, bool playing);
   void UpdateMediaWindows(StateBatch& batch);
-  void Post(std::function<void()> task);
+
+  //! Something the scene asked for, run on Kodi's thread after the scene showed that it did.
+  struct Task
+  {
+    std::function<void()> run;
+    uint64_t frame; //!< runs once this frame has been presented
+    bool window; //!< acts through a window: not inside one of Kodi's nested loops
+  };
+  /*!
+   * \brief Run \p task on Kodi's thread once a frame drawn after this call has been presented,
+   * so that the press it answers shows before Kodi may block.
+   * \param window it acts through a media window: it waits for Kodi's nested loops (a fetch,
+   * a modal dialog) to end, as it could start a window update within another
+   */
+  void Post(std::function<void()> task, bool window = false);
+  bool IsReady(const Task& task) const;
 
   CGUIWindowManager& m_windowManager;
 
@@ -209,7 +224,9 @@ private:
   std::shared_ptr<Details> m_details{std::make_shared<Details>()};
   int m_lastRequest{0};
   std::map<std::pair<int, std::string>, KODI::GUILIB::GUIINFO::CGUIInfoLabel> m_itemLabels;
-  std::deque<std::function<void()>> m_posted;
+  std::deque<Task> m_posted;
+  size_t m_messages{0}; //!< GUI_MSG_QTUI_TASK messages on their way
+  uint64_t m_frames{0};
 
   // lookups of the current frame
   int m_windowId{-1};

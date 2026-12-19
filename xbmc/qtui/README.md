@@ -232,8 +232,10 @@ activations.
 Singleton `Kodi`, in addition to `color()`:
 
 * `execute(builtin)`: runs a built-in for the input window (posted, as clicks
-  are); `localize(id)`; `evaluate(condition)` once, where `InfoBool` would
-  follow it;
+  are: posted work runs in Kodi's message pump once the frame drawn after
+  it was asked for has been presented, and a window's clicks also wait
+  until no modal loop of guilib is running); `localize(id)`;
+  `evaluate(condition)` once, where `InfoBool` would follow it;
 * `image(url)`: the `Image.source` of an image Kodi can load (art URLs,
   `special://`, skin media). Decoding is on worker threads, at
   `sourceSize`.

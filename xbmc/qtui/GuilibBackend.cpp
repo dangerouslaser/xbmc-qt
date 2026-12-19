@@ -332,6 +332,14 @@ void CGuilibBackend::TrackFrame(unsigned int frameTime,
                                 const std::vector<CGUIWindow*>& rendered)
 {
   m_state->BeginFrame(frameTime, activeWindow, rendered);
+
+  ++m_frames;
+  // tasks held back are posted again once they may run
+  if (!m_posted.empty() && m_messages < m_posted.size() && IsReady(m_posted.front()))
+  {
+    ++m_messages;
+    m_windowManager.SendThreadMessage(CGUIMessage(GUI_MSG_QTUI_TASK, 0, 0));
+  }
 }
 
 CGUIWindow* CGuilibBackend::FindWindow(int windowId)
@@ -979,13 +987,14 @@ bool CGuilibBackend::DoListItemAction(int handle, int row, int action)
 
   if (list->media)
   {
-    // as the window's view would, once the scene is done with the action
+    // as the window's view would; a row of another list by then is no longer found
     Post(
         [this, handle, row, action, item = list->rows[row].item]
         {
           if (const List* list = FindList(handle); list && list->media)
             list->media->Act(static_cast<const CFileItem*>(item.get()), row, action);
-        });
+        },
+        true);
     return true;
   }
 
@@ -1042,10 +1051,10 @@ bool CGuilibBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
 {
   if (builtin.empty())
     return false;
-  // as a skin's <onclick> runs it
+  // as a skin's <onclick> runs it, in order with the tasks posted around it
   CGUIMessage message(GUI_MSG_EXECUTE, 0, windowId);
   message.SetStringParam(builtin);
-  m_windowManager.SendThreadMessage(message);
+  Post([this, message] { m_windowManager.SendThreadMessage(message); });
   return true;
 }
 
@@ -1124,11 +1133,18 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
   return batch.changed != 0;
 }
 
-void CGuilibBackend::Post(std::function<void()> task)
+void CGuilibBackend::Post(std::function<void()> task, bool window)
 {
-  m_posted.push_back(std::move(task));
+  // the frame drawn next shows the press; it is presented before the frame after it begins
+  m_posted.push_back({std::move(task), m_frames + 2, window});
   // a message per task keeps them in order with the built-ins posted around them
+  ++m_messages;
   m_windowManager.SendThreadMessage(CGUIMessage(GUI_MSG_QTUI_TASK, 0, 0));
+}
+
+bool CGuilibBackend::IsReady(const Task& task) const
+{
+  return m_frames >= task.frame && !(task.window && m_windowManager.IsNested());
 }
 
 bool CGuilibBackend::OnMessage(CGUIMessage& message)
@@ -1137,9 +1153,12 @@ bool CGuilibBackend::OnMessage(CGUIMessage& message)
   if (message.GetMessage() != GUI_MSG_QTUI_TASK)
     return false;
   // dropped with the skin that posted them
-  if (m_posted.empty())
+  if (m_messages > 0)
+    --m_messages;
+  // held back: TrackFrame() posts again
+  if (m_posted.empty() || !IsReady(m_posted.front()))
     return true;
-  const std::function<void()> task = std::move(m_posted.front());
+  const std::function<void()> task = std::move(m_posted.front().run);
   m_posted.pop_front();
   task();
   return true;
