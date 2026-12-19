@@ -101,15 +101,12 @@ FocusScope {
         anchors.fill: parent
         opacity: home.reveal
 
-        InfoLabel { id: time; text: "$INFO[System.Time]" }
-        InfoLabel { id: date; text: "$INFO[System.Date]" }
-
         Text {
             id: clock
             anchors.right: parent.right
             anchors.rightMargin: 60
             y: 26
-            text: time.value
+            text: Kodi.clock.time
             font.family: Style.thinFont
             font.pixelSize: 70
             color: Style.text
@@ -118,7 +115,7 @@ FocusScope {
             anchors.right: clock.right
             anchors.top: clock.bottom
             anchors.topMargin: -6
-            text: date.value
+            text: Kodi.clock.date
             font.family: Style.font
             font.pixelSize: 22
             color: Style.dimText

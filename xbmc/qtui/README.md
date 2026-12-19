@@ -217,6 +217,91 @@ Writing native QML for this host:
   not in delegates; the model's roles and `info()` serve items.
 * Shaders are `ShaderEffect`s with `.qsb` files baked at build time (see
   `native/CMakeLists.txt`); no OpenGL calls or GLSL sources.
+* Prefer the state model's objects (below) to `InfoBool` and `InfoLabel`.
+
+## State model
+
+Native windows read Kodi's state from typed objects that change when Kodi
+announces a change, not from conditions evaluated every frame. Once per
+frame, before anything is polled, the host takes a `StateBatch` from the
+backend (`IBackend::TakeStateChanges`): only the domains that changed, and
+of those only what differs from the last batch. It stores the whole batch,
+then notifies; an object notifies only for properties whose value changed.
+
+Objects of the singleton `Kodi` (all read-only properties):
+
+| Object | Properties | Methods |
+| --- | --- | --- |
+| `windows` | `active` (id), `activeName`, `dialogs` (ids), `modalDialog`, `visibleModalDialog` | `status(window)`, `windowProperty(window, name)` |
+| `skin` | `theme`, `colors`, `aspectRatio` | `setting(name)`, `string(name)`, `setBool(name, value)`, `setString(name, value)`, `reset(name)` |
+| `library` | `known`, `hasMovies`, `hasMovieSets`, `hasTvShows`, `hasMusicVideos`, `hasVideo`, `hasMusic`, `hasSingles`, `hasCompilations`, `hasBoxsets`, `scanningVideo`, `scanningMusic`, `scanning` | |
+| `clock` | `now`, `time`, `date`, `shortDate` (minute by minute); `timeSeconds`, `seconds` | |
+| `weather` | `fetched`, `updating`, `provider`, `location`, `lastUpdated`, `condition`, `temperature`, `feelsLike`, `humidity`, `wind`, `icon`, `fanartCode` | `data(key)` |
+| `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
+| `addons` | | `status(id)` |
+| `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
+| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1); `item` | `playPause()`, `stop()` |
+| `player.item` | `title`, `label`, `mediaType`, `path`, `tvShowTitle`, `artist`, `album`, `season`, `episode`, `year`, `art` (map) | |
+
+Keyed state, shared by everyone who asks for the same key:
+`skin.setting(name)` and `skin.string(name)` and `weather.data(key)` give
+`{value, exists}`, `windows.windowProperty(window, name)` too (`exists`:
+set on the window); `windows.status(window)` gives `{active, visible,
+topmost}` as `Window.IsActive`, `Window.IsVisible`,
+`Window.IsDialogTopmost` take the name; `addons.status(id)` gives
+`{installed, enabled, name, version, icon}`. The same as elements:
+`SkinSetting { name; string: false }` (`value`, `isSet`, writable
+`value`), `WindowProperty { window: "home"; name }` (`value`, `exists`,
+`set(value)`, `clear()`), `AddonStatus { addonId }`, `WindowStatus {
+window }`. Writes run built-ins (`Skin.SetBool`, `SetProperty`, ...) and
+come back as changes in a later batch.
+
+Some state costs something to follow, and is followed only while a
+binding or a `Connections` uses it: `clock.timeSeconds` and
+`clock.seconds` (otherwise the clock changes once a minute), `weather`
+(reading it is what makes Kodi fetch and refresh it), and the player's
+time properties. A function passed to a signal's `connect()` keeps its
+domain followed until it is disconnected. The time properties are derived
+on the Qt side from a sample (time, frame time, rate), so they change
+every frame while playing without the backend being asked.
+
+`InfoBool` and `InfoLabel` in a native window: a condition or a single
+`$INFO[...]` label that the state model covers (`Skin.HasSetting`,
+`Skin.String`, `Window(...).Property`, `Window.IsActive` and friends,
+`Library.HasContent`, `Library.IsScanning`, `System.HasAddon`,
+`System.AddonIsEnabled`, `System.HasPVRAddon`, `System.HasMediaDVD`, the
+modal dialog conditions, `Player.HasMedia` and the like, `Weather.*`,
+`System.Time`, `System.Date`, `String.IsEmpty` and `String.IsEqual` of
+those, `!`, `+`, `|`, brackets; see `QtUiCondition.cpp`) follows it and is
+never polled. Anything else is
+asked once a second, or every `interval` ms (`interval: 0` every frame).
+Item conditions and labels (`containerId`, `itemIndex`) are polled as in
+converted windows, which are unchanged. `QTUI_STATE_VERIFY=1` also asks
+Kodi for the covered ones once a second and logs where they differ.
+`DirectoryModel`'s state (`generation`, `updating`) comes in the batch as
+well.
+
+### What a backend provides
+
+* `TakeStateChanges(batch)`: once a frame, the domains that changed since
+  the last call, each only if its value differs from the last sent; the
+  first call after a skin is loaded carries every domain. Returns false if
+  nothing changed. It must not block: anything slow is read by a job and
+  handed over in a later batch.
+* `SubscribeState(domains)`: which of `STATE_CLOCK_SECONDS`,
+  `STATE_WEATHER`, `STATE_PLAYBACK_CLOCK` are used now; they are read only
+  then. Newly subscribed domains come in the next batch.
+* `WatchState(key)`: the key's value now; from then on the key is in a
+  batch whenever it changes. Keys are watched for the host's lifetime.
+
+All three are called on the scene's thread. In Kodi (`StateTracker.*`),
+Kodi's announcements, GUI messages, setting and add-on events and the
+hooks of `StateHooks.h` (`QTUI_STATE_CHANGED(domain)` in Kodi's code) only
+set bits in an atomic, from any thread and at any time of the process's
+life; the batch is read on the GUI thread, for the marked domains only.
+The library's content is read by a job; a list is pumped when its
+directory job finishes or an event invalidates it, and once a second
+otherwise (its path, sort and items' visibility may be info labels).
 
 ## Player and fixtures
 
@@ -225,3 +310,10 @@ renders a window with a fixture backend in place of Kodi. The fixture gives
 values for info conditions and labels, control and container states, items
 and lists; anything missing is false or empty. A script plays input and
 writes frames (player/README.md).
+
+The state model's values come from the fixture's conditions and labels
+(`Library.HasContent(movies)`, `System.Time`, ...) and from its `"state"`
+object, flat names to values (`"skin.bool.<name>"`, `"property.home.<name>"`,
+`"player.active"`, `"playback.time"`, ...; `player/StateStore.cpp` lists
+them). The script command `state <name> <value>` changes one and runs a
+frame.
