@@ -624,6 +624,40 @@ void Run(SProbe& probe)
   arrive(4);
   check(host.SendAction(NavKey::Select, 7, "select") && activated(recent, 1),
         "focus returns to the rows when an emptied section fills again", "");
+
+  // Playback starts: a card shows what is playing, taking neither focus nor room.
+  const auto play = [&](const char* name, const char* value)
+  { backend.state.Set(name, value, probe.now()); };
+  play("player.active", "true");
+  play("player.hasvideo", "true");
+  play("item.title", "Playing");
+  play("playback.total", "7200000");
+  play("playback.time", "60000");
+  play("playback.rate", "1");
+  probe.settle();
+  check(host.SendAction(NavKey::Select, 7, "select") && activated(recent, 1),
+        "playback starting leaves focus where it was", "");
+  const int playingDraws = probe.countDraws(600);
+  check(playingDraws <= 2, "while playing, Home draws only when the progress bar has grown",
+        std::to_string(playingDraws) + " draws in 600 frames");
+  const size_t builtins = backend.builtins.size();
+  check(host.SendAction(NavKey::Up, 3, "up") && host.SendAction(NavKey::Up, 3, "up") &&
+            host.SendAction(NavKey::Select, 7, "select") &&
+            backend.builtins.size() == builtins + 1 &&
+            backend.builtins.back().second == "ActivateWindow(fullscreenvideo)",
+        "Up from the top row reaches it, and Select returns to playback", "");
+  check(host.SendAction(NavKey::Down, 4, "down") && host.SendAction(NavKey::Down, 4, "down") &&
+            host.SendAction(NavKey::Select, 7, "select") && activated(recent, 1),
+        "Down returns to the rows", "");
+  // Playback stops, and its state is as before it started.
+  backend.state.state.player = {};
+  backend.state.state.playback = {};
+  backend.state.state.playingItem = {};
+  backend.state.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM);
+  probe.settle();
+  check(probe.countDraws(100) == 0 && !host.IsAnimating(),
+        "and Home is idle again once playback stops", "");
+
   check(host.SendAction(NavKey::Back, 92, "back") && host.SendAction(NavKey::Back, 92, "back") &&
             !host.SendAction(NavKey::Back, 92, "back"),
         "Back goes to the row's start, then the menu, then to Kodi", "");

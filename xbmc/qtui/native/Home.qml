@@ -155,6 +155,33 @@ FocusScope {
         anchors.fill: parent
         opacity: home.reveal
 
+        // Clear of the clock at its widest.
+        NowPlaying {
+            id: nowPlaying
+
+            x: parent.width - 60 - 360 - 36 - width
+            y: 30
+            backdrop: backdrop
+
+            // Back to where focus came from.
+            function leave() {
+                if (home.section && home.section.focusable)
+                    content.forceActiveFocus()
+                else
+                    menu.forceActiveFocus()
+            }
+
+            onShownChanged: if (!shown && activeFocus) leave()
+            Keys.onDownPressed: leave()
+            Keys.onLeftPressed: menu.forceActiveFocus()
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Back) {
+                    leave()
+                    event.accepted = true
+                }
+            }
+        }
+
         Text {
             id: clock
             anchors.right: parent.right
@@ -214,6 +241,13 @@ FocusScope {
         }
 
         Keys.onLeftPressed: menu.forceActiveFocus()
+        // Up from the top row, to what is playing.
+        Keys.onUpPressed: event => {
+            if (nowPlaying.shown)
+                nowPlaying.forceActiveFocus()
+            else
+                event.accepted = false
+        }
         Keys.onPressed: event => {
             if (event.key === Qt.Key_Back) {
                 menu.forceActiveFocus()

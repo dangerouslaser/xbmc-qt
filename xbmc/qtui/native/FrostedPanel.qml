@@ -10,6 +10,8 @@ ShaderEffect {
     property point origin: Qt.point(x, y)
     property color tint: Style.glass
     property real edge: 1
+    // Of the corners; 0 square.
+    property real radius: 0
 
     readonly property real backdropWidth: backdrop ? Math.max(1, backdrop.width) : 1
     readonly property real backdropHeight: backdrop ? Math.max(1, backdrop.height) : 1

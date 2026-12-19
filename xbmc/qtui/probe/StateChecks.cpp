@@ -356,6 +356,12 @@ void RunState(SProbe& probe)
         "closing the last window leaves nothing registered or subscribed",
         std::to_string(stats.elements) + " elements, " + std::to_string(stats.conditions) +
             " conditions, subscribed " + std::to_string(stats.subscribed));
+
+  // Nothing plays for the windows opened after these checks.
+  store.state.player = {};
+  store.state.playback = {};
+  store.state.playingItem = {};
+  store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK | STATE_PLAYING_ITEM);
 }
 
 } // namespace NATIVE_PROBE

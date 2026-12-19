@@ -16,6 +16,7 @@ layout(std140, binding = 0) uniform buf {
   vec4 tint;
   float edge;     // brightness of the right-hand edge line, 0..1
   vec2 size;
+  float radius;   // of the corners; 0: square
 };
 
 layout(binding = 1) uniform sampler2D glass;
@@ -66,5 +67,12 @@ void main()
   float noise = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   c.rgb += vec3(noise / 255.0);
 
-  fragColor = vec4(clamp(c.rgb, 0.0, 1.0), 1.0) * qt_Opacity;
+  float shape = 1.0;
+  if (radius > 0.0)
+  {
+    vec2 q = abs(p - 0.5 * size) - 0.5 * size + radius;
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    shape = 1.0 - smoothstep(-0.75, 0.75, d);
+  }
+  fragColor = vec4(clamp(c.rgb, 0.0, 1.0), 1.0) * (qt_Opacity * shape);
 }
