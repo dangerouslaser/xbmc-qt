@@ -76,6 +76,8 @@ Item {
         ParallelAnimation {
             id: fade
 
+            onFinished: glass.scheduleUpdate()
+
             property Image other
 
             NumberAnimation {
@@ -133,6 +135,12 @@ Item {
         property var fanartB: b
 
         fragmentShader: "shaders/backdrop.frag.qsb"
+
+        // A live glass would be redrawn every frame. Fanart stays clear of
+        // the menu, so the glass changes little while it crossfades: it is
+        // redrawn when a crossfade ends (Slot) and when these change.
+        readonly property var looks: [areaA, areaB, base.status, width, height]
+        onLooksChanged: glass.scheduleUpdate()
     }
 
     ShaderEffectSource {
@@ -141,5 +149,6 @@ Item {
         textureSize: Qt.size(256, 144)
         smooth: true
         visible: false
+        live: false
     }
 }
