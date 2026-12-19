@@ -97,6 +97,14 @@ public:
     m_thread.Defer(std::move(work));
     return true;
   }
+  int OpenWindowItems(int windowId, int controlId) override
+  {
+    return Serve(__func__, [&] { return m_backend.OpenWindowItems(windowId, controlId); });
+  }
+  void ClickControl(int windowId, int controlId) override
+  {
+    Serve(__func__, [&] { m_backend.ClickControl(windowId, controlId); });
+  }
   void CloseList(int handle) override
   {
     Serve(__func__, [&] { m_backend.CloseList(handle); });
