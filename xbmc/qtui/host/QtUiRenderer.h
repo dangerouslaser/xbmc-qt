@@ -82,6 +82,16 @@ public:
 
 std::unique_ptr<IRenderer> CreateGlRenderer(void* eglDisplay, void* eglContext);
 
+/*!
+ * \brief OpenGL ES into dma-bufs of \p pool, in a context that shares nothing with the host's,
+ * for Qt on a thread of its own. Made with \p eglContext current: it reads its version.
+ */
+std::unique_ptr<IRenderer> CreateGlBufferRenderer(void* eglDisplay,
+                                                  void* eglContext,
+                                                  int bufferCount,
+                                                  std::shared_ptr<CBufferPool> pool,
+                                                  VulkanInfo& info);
+
 #ifdef QTUI_VULKAN
 //! \param size the first buffers' size; they are allocated before Qt starts
 std::unique_ptr<IRenderer> CreateVulkanRenderer(const VulkanOptions& options,

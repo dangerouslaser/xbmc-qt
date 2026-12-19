@@ -42,6 +42,7 @@ struct HostContext
   EGLContext context{EGL_NO_CONTEXT};
   int major{3};
   int minor{0};
+  bool share{true};
 };
 
 HostContext g_host;
@@ -106,7 +107,8 @@ public:
 
     const EGLint attribs[] = {EGL_CONTEXT_MAJOR_VERSION, g_host.major, EGL_CONTEXT_MINOR_VERSION,
                               g_host.minor, EGL_NONE};
-    m_context = eglCreateContext(g_host.display, config, g_host.context, attribs);
+    m_context = eglCreateContext(g_host.display, config,
+                                 g_host.share ? g_host.context : EGL_NO_CONTEXT, attribs);
 
     m_format.setRenderableType(QSurfaceFormat::OpenGLES);
     m_format.setVersion(g_host.major, g_host.minor);
@@ -142,7 +144,7 @@ public:
   }
 
   bool isValid() const override { return m_context != EGL_NO_CONTEXT; }
-  bool isSharing() const override { return true; }
+  bool isSharing() const override { return g_host.share; }
 
 private:
   EGLContext m_context{EGL_NO_CONTEXT};
@@ -238,12 +240,14 @@ private:
 
 } // namespace
 
-void KODI::QTUI::SetPlatformHost(void* eglDisplay, void* eglContext, int glesMajor, int glesMinor)
+void KODI::QTUI::SetPlatformHost(
+    void* eglDisplay, void* eglContext, int glesMajor, int glesMinor, bool share)
 {
   g_host.display = static_cast<EGLDisplay>(eglDisplay);
   g_host.context = static_cast<EGLContext>(eglContext);
   g_host.major = glesMajor;
   g_host.minor = glesMinor;
+  g_host.share = share;
 }
 
 class KodiQtUiPlatformPlugin : public QPlatformIntegrationPlugin

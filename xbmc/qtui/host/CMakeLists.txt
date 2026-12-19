@@ -61,7 +61,7 @@ add_library(qtuihost STATIC
             QtUiItem.cpp QtUiItem.h
             QtUiState.cpp QtUiState.h
             QtUiCondition.cpp QtUiCondition.h
-            QtUiRenderer.h QtUiRendererGl.cpp QtUiEglCurrent.h
+            QtUiRenderer.h QtUiRendererGl.cpp QtUiRendererGlBuffers.cpp QtUiEglCurrent.h
             QtUiBuffer.h QtUiBufferPool.cpp QtUiBufferPool.h
             QtUiDmabuf.cpp QtUiDmabuf.h
             QtUiGlImport.cpp QtUiGlImport.h

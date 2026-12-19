@@ -17,9 +17,10 @@ inline constexpr const char* PLATFORM_NAME = "kodi";
 /*!
  * \brief Hand the host's EGL display and context to the platform plugin.
  *
- * Every OpenGL context Qt creates afterwards shares objects with \p eglContext.
- * Must be called before QGuiApplication is constructed.
+ * Every OpenGL context Qt creates afterwards has \p eglContext's config and, with \p share,
+ * shares objects with it. Must be called before QGuiApplication is constructed.
  */
-void SetPlatformHost(void* eglDisplay, void* eglContext, int glesMajor, int glesMinor);
+void SetPlatformHost(
+    void* eglDisplay, void* eglContext, int glesMajor, int glesMinor, bool share = true);
 
 } // namespace KODI::QTUI
