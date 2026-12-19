@@ -34,6 +34,9 @@ FocusScope {
     readonly property bool details: detailed.count > 0
     readonly property var rows: details ? detailed : simple
     readonly property int count: rows.count
+    // Nothing to choose: a line saying so, and the buttons under it as in
+    // the other dialogs.
+    readonly property bool empty: count === 0
 
     ContainerState {
         id: kodiList
@@ -136,8 +139,9 @@ FocusScope {
     Rectangle {
         id: panel
         anchors.centerIn: parent
-        width: 1220
-        height: header.height + Math.max(list.height, side.height)
+        width: dialog.empty ? 1000 : 1220
+        height: header.height + (dialog.empty ? emptyText.height + 80 + bottom.height + 40
+                                              : Math.max(list.height, side.height))
         color: Style.dialog
         opacity: dialog.appear
         scale: 0.96 + 0.04 * dialog.appear
@@ -160,9 +164,54 @@ FocusScope {
             }
         }
 
+        Text {
+            id: emptyText
+            x: 40
+            y: header.height + 40
+            width: parent.width - 80
+            visible: dialog.empty
+            text: Kodi.localize(2080)
+            font.family: Style.font
+            font.pixelSize: 28
+            color: Style.dimText
+        }
+
+        Row {
+            id: bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: emptyText.y + emptyText.height + 40
+            visible: dialog.empty
+
+            Repeater {
+                model: dialog.empty ? dialog.buttons : []
+
+                delegate: Rectangle {
+                    required property int index
+                    required property var modelData
+                    readonly property bool lit: index === dialog.button
+
+                    width: 280
+                    height: 70
+                    color: lit ? Style.accent : "#1fffffff"
+
+                    Text {
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        horizontalAlignment: Text.AlignHCenter
+                        text: modelData.label
+                        elide: Text.ElideRight
+                        font.family: Style.font
+                        font.pixelSize: 28
+                        color: Style.text
+                    }
+                }
+            }
+        }
+
         ListView {
             id: list
             y: header.height
+            visible: !dialog.empty
             width: 920
             height: Math.max(Math.min(dialog.count, dialog.maxRows), 1) * dialog.rowHeight
             clip: true
@@ -254,9 +303,10 @@ FocusScope {
             x: list.width
             y: header.height
             width: panel.width - list.width
+            visible: !dialog.empty
 
             Repeater {
-                model: dialog.buttons
+                model: dialog.empty ? [] : dialog.buttons
 
                 delegate: Rectangle {
                     required property int index
@@ -300,7 +350,7 @@ FocusScope {
             moved = true
             if (inList)
                 moveList(event.key === Qt.Key_Down ? 1 : -1)
-            else
+            else if (!empty)
                 button = Math.min(Math.max(button + (event.key === Qt.Key_Down ? 1 : -1), 0), buttons.length - 1)
             event.accepted = true
             break
@@ -314,7 +364,9 @@ FocusScope {
         case Qt.Key_Left:
         case Qt.Key_Right:
             moved = true
-            if (event.key === Qt.Key_Right && buttons.length > 0)
+            if (empty)
+                button = Math.min(Math.max(button + (event.key === Qt.Key_Right ? 1 : -1), 0), buttons.length - 1)
+            else if (event.key === Qt.Key_Right && buttons.length > 0)
                 zone = "buttons"
             else if (event.key === Qt.Key_Left && count > 0)
                 zone = "list"
