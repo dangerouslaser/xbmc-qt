@@ -21,6 +21,7 @@
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
 
 using namespace KODI::QTUI;
 
@@ -48,8 +49,10 @@ public:
       const QQuickItem* parent = anchor->parentItem();
       m_parentVisible = parent && parent->isVisible();
       m_visible = m_parentVisible && anchor->isVisible();
+      // the host shows and hides a window's root, not what is polled in it
+      m_root = anchor->window() && parent == anchor->window()->contentItem();
     }
-    return drivesVisibility ? m_parentVisible : m_visible;
+    return drivesVisibility && !m_root ? m_parentVisible : m_visible;
   }
   //! A poll may have shown or hidden the item.
   void Forget() { m_anchor = nullptr; }
@@ -58,6 +61,7 @@ private:
   const QQuickItem* m_anchor{nullptr};
   bool m_parentVisible{false};
   bool m_visible{false};
+  bool m_root{false};
 };
 
 // QTUI_POLL_STATS=1: the cost of polling by type, on stderr every STATS_FRAMES frames;

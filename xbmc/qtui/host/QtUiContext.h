@@ -47,7 +47,8 @@ public:
    * \param anchor the nearest item the object belongs to, or null for always. Nothing inside a
    * hidden item can be seen, so the object is polled while the anchor's parent is visible and
    * either the anchor is visible too or \p drivesVisibility: the anchor's own visibility may
-   * depend on such an object. A destroyed anchor takes the object with it.
+   * depend on such an object, unless the anchor is a window's root, which the host shows and
+   * hides. A destroyed anchor takes the object with it.
    */
   void Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility)
   {
