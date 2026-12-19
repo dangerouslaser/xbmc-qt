@@ -14,6 +14,7 @@
 #include "QtUiVulkanDevice.h"
 
 #include <algorithm>
+#include <array>
 
 #include <QtGui/QVulkanInstance>
 #include <QtQuick/QQuickGraphicsDevice>
@@ -83,6 +84,10 @@ public:
     // both modes are to draw text alike.
     if (qEnvironmentVariableIsEmpty("QSG_DISTANCEFIELD_ANTIALIASING"))
       qputenv("QSG_DISTANCEFIELD_ANTIALIASING", "gray");
+    // A Qt with the asynchronous offscreen frames patch does not wait for each frame's GPU
+    // work: its semaphore, which the frame's fence comes from, follows it.
+    if (qEnvironmentVariableIsEmpty("QT_VULKAN_ASYNC_OFFSCREEN"))
+      qputenv("QT_VULKAN_ASYNC_OFFSCREEN", "1");
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
     return true;
   }
@@ -205,15 +210,19 @@ public:
     const int readers = ExportFencesForWrite(m_images[index].memory->info.planes[0].fd);
     if (!Signalled(readers))
     {
+      // Not one a frame still in flight waits on: the frame three before has completed, as
+      // Qt waited for it when it began the last one.
+      VkSemaphore& semaphore = m_readers[m_nextReaders];
       VkImportSemaphoreFdInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR};
-      import.semaphore = m_readers;
+      import.semaphore = semaphore;
       import.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
       import.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
       import.fd = readers;
       if (m_device.ImportSemaphoreFd(m_device.device, &import) == VK_SUCCESS)
       {
+        m_nextReaders = (m_nextReaders + 1) % m_readers.size();
         params.waitSemaphoreCount = 1;
-        params.waitSemaphores = &m_readers;
+        params.waitSemaphores = &semaphore;
         ++m_info.readerWaits;
       }
       else
@@ -255,7 +264,7 @@ public:
     get.semaphore = m_done;
     get.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
     int done = -1;
-    // -1 when it has signalled already, as it has once Qt waited for the frame.
+    // -1 when it has signalled already, as it has if Qt waited for the frame.
     if (m_device.GetSemaphoreFd(m_device.device, &get, &done) != VK_SUCCESS)
       done = -1;
     if (done >= 0)
@@ -339,11 +348,18 @@ private:
     VkExportSemaphoreCreateInfo exportInfo{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
     exportInfo.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
     info.pNext = &exportInfo;
-    if (vkCreateSemaphore(m_device.device, &info, nullptr, &m_done) != VK_SUCCESS ||
-        vkCreateSemaphore(m_device.device, &info, nullptr, &m_readers) != VK_SUCCESS)
+    if (vkCreateSemaphore(m_device.device, &info, nullptr, &m_done) != VK_SUCCESS)
     {
       error = "vkCreateSemaphore failed";
       return false;
+    }
+    for (VkSemaphore& semaphore : m_readers)
+    {
+      if (vkCreateSemaphore(m_device.device, &info, nullptr, &semaphore) != VK_SUCCESS)
+      {
+        error = "vkCreateSemaphore failed";
+        return false;
+      }
     }
     return true;
   }
@@ -353,9 +369,12 @@ private:
     if (!m_device.device)
       return;
     vkDestroySemaphore(m_device.device, m_done, nullptr);
-    vkDestroySemaphore(m_device.device, m_readers, nullptr);
     m_done = VK_NULL_HANDLE;
-    m_readers = VK_NULL_HANDLE;
+    for (VkSemaphore& semaphore : m_readers)
+    {
+      vkDestroySemaphore(m_device.device, semaphore, nullptr);
+      semaphore = VK_NULL_HANDLE;
+    }
   }
 
   void ReleaseTargets()
@@ -441,7 +460,8 @@ private:
   std::unique_ptr<QVulkanInstance> m_qtInstance;
   std::unique_ptr<QRhi> m_rhi;
   VkSemaphore m_done{VK_NULL_HANDLE};
-  VkSemaphore m_readers{VK_NULL_HANDLE};
+  std::array<VkSemaphore, 3> m_readers{};
+  size_t m_nextReaders{0};
   std::vector<SDmabufImage> m_images;
   std::vector<STarget> m_targets;
   QRhiRenderBuffer* m_depthStencil{nullptr};

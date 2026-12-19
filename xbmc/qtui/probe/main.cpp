@@ -1516,19 +1516,12 @@ void VulkanChecks(CQtUiHost& host,
     dma_buf_export_sync_file writers{DMA_BUF_SYNC_READ, -1};
     const bool exported =
         ioctl(b.Info().planes[0].fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &writers) == 0;
-    if (vulkan)
-    {
-      Check(Signalled(fence) && exported && Signalled(writers.fd),
-            "a frame's fence, also the dma-buf's write fence, has signalled when Frame() returns");
-    }
-    else
-    {
-      // OpenGL ES publishes the frame with its fence pending.
-      pollfd p[2] = {{fence, POLLIN, 0}, {writers.fd, POLLIN, 0}};
-      const bool signals = fence >= 0 && exported && poll(&p[0], 1, 1000) == 1 &&
-                           poll(&p[1], 1, 1000) == 1;
-      Check(signals, "a frame's fence, also the dma-buf's write fence, signals");
-    }
+    // OpenGL ES, and Vulkan with QT_VULKAN_ASYNC_OFFSCREEN, publish the frame with its fence
+    // pending; -1 is one that has signalled.
+    pollfd p[2] = {{fence, POLLIN, 0}, {writers.fd, POLLIN, 0}};
+    const bool signals = (fence < 0 || poll(&p[0], 1, 1000) == 1) && exported &&
+                         poll(&p[1], 1, 1000) == 1;
+    Check(signals, "a frame's fence, also the dma-buf's write fence, signals");
     if (fence >= 0)
       close(fence);
     if (writers.fd >= 0)
