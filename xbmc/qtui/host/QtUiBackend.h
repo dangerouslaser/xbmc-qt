@@ -607,6 +607,9 @@ struct StateBatch
  *
  * Everything is called on the thread that calls CQtUiHost::Frame(), except
  * LoadImage(), which is called on worker threads.
+ *
+ * Every method is pure, so that the backend Qt's own thread calls (CServedBackend) forwards
+ * each; CBackendDefaults has the defaults.
  */
 class IBackend
 {
@@ -626,10 +629,9 @@ public:
    * GetLabel() then resolves it as guilib does for image controls, preferring
    * art and icons.
    */
-  virtual int RegisterImage(int windowId, const std::string& label, const std::string& fallback)
-  {
-    return RegisterLabel(windowId, label, fallback);
-  }
+  virtual int RegisterImage(int windowId,
+                            const std::string& label,
+                            const std::string& fallback) = 0;
   virtual std::string GetLabel(int handle, const ItemRef& item) = 0;
   /*!
    * \brief As GetLabel(), into \p label.
@@ -637,17 +639,13 @@ public:
    * cannot have changed, as for an item whose information is unchanged
    * \return true if \p label changed
    */
-  virtual bool UpdateLabel(int handle, const ItemRef& item, std::string& label, uint64_t& stamp)
-  {
-    std::string value = GetLabel(handle, item);
-    if (value == label)
-      return false;
-    label = std::move(value);
-    return true;
-  }
+  virtual bool UpdateLabel(int handle,
+                           const ItemRef& item,
+                           std::string& label,
+                           uint64_t& stamp) = 0;
 
   virtual ControlState GetControl(int windowId, int controlId) = 0;
-  virtual WindowState GetWindow(int windowId) { return {}; }
+  virtual WindowState GetWindow(int windowId) = 0;
   virtual ContainerState GetContainer(int windowId, int controlId) = 0;
 
   //! The controls directly inside a group, for groups filled at run time.
@@ -667,52 +665,50 @@ public:
   // items its last GetListItems() returned, changed in place by StateBatch::rows.
 
   //! \return a handle, or -1 if the list cannot be shown
-  virtual int OpenList(int windowId, const ListSpec& spec) { return -1; }
+  virtual int OpenList(int windowId, const ListSpec& spec) = 0;
   /*!
    * \brief If an answer now would wait for the application's next rendezvous, takes \p work to
    * run at the start of that rendezvous instead.
    * \return false if calls are answered now
    */
-  virtual bool Later(std::function<void()> work) { return false; }
-  virtual void CloseList(int handle) {}
+  virtual bool Later(std::function<void()> work) = 0;
+  virtual void CloseList(int handle) = 0;
   //! Fetches the items of the list's state that StateBatch::lists last carried.
-  virtual std::vector<ItemRow> GetListItems(int handle) { return {}; }
+  virtual std::vector<ItemRow> GetListItems(int handle) = 0;
   //! The row's item with every field.
-  virtual bool GetListItem(int handle, int row, ItemData& item) { return false; }
+  virtual bool GetListItem(int handle, int row, ItemData& item) = 0;
   //! \param label an info label for the row's item: "ListItem.Studio" or "$INFO[ListItem.Studio]"
-  virtual std::string GetListItemLabel(int handle, int row, const std::string& label)
-  {
-    return {};
-  }
+  virtual std::string GetListItemLabel(int handle, int row, const std::string& label) = 0;
   //! Do what \p action (an action id, see TranslateAction()) does to the row's item.
-  virtual bool DoListItemAction(int handle, int row, int action) { return false; }
+  virtual bool DoListItemAction(int handle, int row, int action) = 0;
   //! \return the id of an action by its name in Kodi's keymaps ("select", "info", ...); 0 if none
-  virtual int TranslateAction(const std::string& name) { return 0; }
+  virtual int TranslateAction(const std::string& name) = 0;
   /*!
    * \brief Read a library item's details off the frame path.
    * \return a request id for StateBatch::details, or 0 if the item has none
    */
-  virtual int RequestItemDetails(const std::string& mediaType, int dbId) { return 0; }
+  virtual int RequestItemDetails(const std::string& mediaType, int dbId) = 0;
 
   /*!
    * \brief Follow a media window: its items are the rows of the returned list handle, which
    * CloseList() closes. Item actions act through the window, as its view would.
    * \return a list handle, or -1 if the window is not a media window
    */
-  virtual int OpenMediaWindow(int windowId) { return -1; }
+  virtual int OpenMediaWindow(int windowId) = 0;
   //! Move the media window's selection to the row, as the user moves it.
-  virtual void SelectMediaItem(int handle, int row) {}
+  virtual void SelectMediaItem(int handle, int row) = 0;
   //! Stop the directory fetch of a loading media window; it stays in the directory it shows.
-  virtual void CancelMediaLoad(int handle) {}
+  virtual void CancelMediaLoad(int handle) = 0;
   /*!
    * \brief Let the media window's view handle an action on its own list: a letter jump (next and
    * previous letter, SMS keys, a typed character in \p text), which moves the selection.
    */
-  virtual void SendMediaAction(int handle, int action, const std::string& text) {}
+  virtual void SendMediaAction(int handle, int action, const std::string& text) = 0;
   //! Sort, filter, switch views in the media window, as its side menu does (MediaCommand).
-  virtual void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text)
-  {
-  }
+  virtual void SendMediaCommand(int handle,
+                                MediaCommand command,
+                                int value,
+                                const std::string& text) = 0;
 
   /*!
    * \brief Follow items of a window as it keeps them: control 0, its own item (what ListItem
@@ -721,17 +717,17 @@ public:
    * what the container does with the action.
    * \return a list handle, or -1 if there is no such window
    */
-  virtual int OpenWindowItems(int windowId, int controlId) { return -1; }
+  virtual int OpenWindowItems(int windowId, int controlId) = 0;
   //! Send the window a click from its control, as the control would; posted, as clicks are.
-  virtual void ClickControl(int windowId, int controlId) {}
+  virtual void ClickControl(int windowId, int controlId) = 0;
 
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
-  virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }
+  virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) = 0;
   //! A condition with the skin's expressions ($EXP[name]) put in, as the skin's XML gets them.
-  virtual std::string ExpandCondition(const std::string& condition) { return condition; }
+  virtual std::string ExpandCondition(const std::string& condition) = 0;
   //! Set a setting of the application from its value as text, as StateValue carries it.
-  virtual bool SetSetting(const std::string& id, const std::string& value) { return false; }
-  virtual std::string Localize(int id) { return {}; }
+  virtual bool SetSetting(const std::string& id, const std::string& value) = 0;
+  virtual std::string Localize(int id) = 0;
 
   // State model. The backend reads the application's state only where it changed, and
   // only for domains that are always followed or subscribed, and for watched keys.
@@ -740,23 +736,73 @@ public:
    * \brief The domains the scene uses now, among those that are read only while used
    * (STATE_CLOCK_SECONDS, STATE_WEATHER, STATE_PLAYBACK_CLOCK). The others are always followed.
    */
-  virtual void SubscribeState(uint32_t domains) {}
+  virtual void SubscribeState(uint32_t domains) = 0;
   /*!
    * \brief Follow a keyed value from now on: later batches carry it when it changes.
    * \return its value now
    */
-  virtual StateValue WatchState(const StateKey& key)
-  {
-    StateValue value;
-    value.key = key;
-    return value;
-  }
+  virtual StateValue WatchState(const StateKey& key) = 0;
   /*!
    * \brief Once per frame, before the scene is polled: what changed since the last call.
    * The first call after the backend started (or the skin was loaded) carries every domain.
    * \return false if nothing changed
    */
-  virtual bool TakeStateChanges(StateBatch& batch) { return false; }
+  virtual bool TakeStateChanges(StateBatch& batch) = 0;
+};
+
+//! IBackend with the defaults of a backend that has no native windows or state model.
+class CBackendDefaults : public IBackend
+{
+public:
+  int RegisterImage(int windowId, const std::string& label, const std::string& fallback) override
+  {
+    return RegisterLabel(windowId, label, fallback);
+  }
+  bool UpdateLabel(int handle, const ItemRef& item, std::string& label, uint64_t& stamp) override
+  {
+    std::string value = GetLabel(handle, item);
+    if (value == label)
+      return false;
+    label = std::move(value);
+    return true;
+  }
+  WindowState GetWindow(int windowId) override { return {}; }
+  int OpenList(int windowId, const ListSpec& spec) override { return -1; }
+  bool Later(std::function<void()> work) override { return false; }
+  void CloseList(int handle) override {}
+  std::vector<ItemRow> GetListItems(int handle) override { return {}; }
+  bool GetListItem(int handle, int row, ItemData& item) override { return false; }
+  std::string GetListItemLabel(int handle, int row, const std::string& label) override
+  {
+    return {};
+  }
+  bool DoListItemAction(int handle, int row, int action) override { return false; }
+  int TranslateAction(const std::string& name) override { return 0; }
+  int RequestItemDetails(const std::string& mediaType, int dbId) override { return 0; }
+  int OpenMediaWindow(int windowId) override { return -1; }
+  void SelectMediaItem(int handle, int row) override {}
+  void CancelMediaLoad(int handle) override {}
+  void SendMediaAction(int handle, int action, const std::string& text) override {}
+  void SendMediaCommand(int handle,
+                        MediaCommand command,
+                        int value,
+                        const std::string& text) override
+  {
+  }
+  int OpenWindowItems(int windowId, int controlId) override { return -1; }
+  void ClickControl(int windowId, int controlId) override {}
+  bool ExecuteBuiltin(int windowId, const std::string& builtin) override { return false; }
+  std::string ExpandCondition(const std::string& condition) override { return condition; }
+  bool SetSetting(const std::string& id, const std::string& value) override { return false; }
+  std::string Localize(int id) override { return {}; }
+  void SubscribeState(uint32_t domains) override {}
+  StateValue WatchState(const StateKey& key) override
+  {
+    StateValue value;
+    value.key = key;
+    return value;
+  }
+  bool TakeStateChanges(StateBatch& batch) override { return false; }
 };
 
 } // namespace KODI::QTUI

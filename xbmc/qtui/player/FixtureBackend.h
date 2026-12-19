@@ -26,7 +26,7 @@ namespace KODI::QTUI
  *
  * See README.md for both formats.
  */
-class CFixtureBackend : public IBackend
+class CFixtureBackend : public CBackendDefaults
 {
 public:
   //! \return false, with \p error set, if a file cannot be read or parsed

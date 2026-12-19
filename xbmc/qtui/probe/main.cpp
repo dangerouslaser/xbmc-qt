@@ -345,7 +345,7 @@ struct HostState
 
 using namespace KODI::QTUI;
 
-class CTestBackend : public IBackend
+class CTestBackend : public CBackendDefaults
 {
 public:
   std::map<std::string, bool> bools;
@@ -406,7 +406,7 @@ public:
         return false;
       stamp = generation;
     }
-    return IBackend::UpdateLabel(handle, item, label, stamp);
+    return CBackendDefaults::UpdateLabel(handle, item, label, stamp);
   }
   ControlState GetControl(int, int id) override
   {

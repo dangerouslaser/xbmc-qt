@@ -46,7 +46,7 @@ class CStateTracker;
  * posted to the GUI thread's message queue: it may open modal dialogs, which must not run
  * inside the scene's event handling.
  */
-class CGuilibBackend : public IBackend, public IMsgTargetCallback
+class CGuilibBackend : public CBackendDefaults, public IMsgTargetCallback
 {
 public:
   explicit CGuilibBackend(CGUIWindowManager& windowManager);
