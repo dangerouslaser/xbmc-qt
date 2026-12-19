@@ -2,7 +2,8 @@ import QtQuick
 import Kodi
 
 // An image as a rounded card with its shadow, drawn by one shader. Until the
-// image has loaded, and without one, the card shows its fill colour.
+// image has loaded, and without one, the card shows its fill colour; without
+// one, also the fallback icon and title, if given.
 Item {
     id: root
 
@@ -16,6 +17,10 @@ Item {
     property real progress: -1
     // Vertical alignment of the cropped image: 0 top, 0.5 centre.
     property real alignY: 0.5
+    // Shown on the card when there is no image: what kind of item it is, and
+    // its title.
+    property string fallbackIcon
+    property string fallbackTitle
 
     readonly property alias image: image
     readonly property bool loaded: image.status === Image.Ready
@@ -70,5 +75,41 @@ Item {
         Behavior on ready { NumberAnimation { duration: Style.move } }
 
         fragmentShader: "shaders/artwork.frag.qsb"
+    }
+
+    Loader {
+        anchors.centerIn: parent
+        width: parent.width - 32
+        active: (root.source === "" || image.status === Image.Error)
+                && (root.fallbackIcon !== "" || root.fallbackTitle !== "")
+
+        sourceComponent: Column {
+            spacing: 14
+
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                readonly property real size: Math.round(Math.min(root.width, root.height) * 0.34)
+                width: size
+                height: size
+                visible: root.fallbackIcon !== ""
+                sourceSize: Qt.size(size, size)
+                fillMode: Image.PreserveAspectFit
+                source: visible ? Kodi.image(root.fallbackIcon) : ""
+                opacity: 0.55
+            }
+            Text {
+                width: parent.width
+                visible: root.fallbackTitle !== ""
+                text: root.fallbackTitle
+                font.family: Style.font
+                font.pixelSize: 25
+                lineHeight: 0.95
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+                color: Style.text
+            }
+        }
     }
 }

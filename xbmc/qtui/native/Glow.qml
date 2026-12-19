@@ -21,7 +21,9 @@ ShaderEffect {
     property rect box: Qt.rect(spread, spread, cardWidth, cardHeight)
     property rect crop: artwork ? artwork.crop : Qt.rect(0, 0, 1, 1)
     property real radius: Style.radius
-    property var source: artwork ? artwork.image : null
+    // Without an artwork, an empty image: a ShaderEffect warns about null.
+    property var source: artwork ? artwork.image : nothing
+    Image { id: nothing; visible: false }
 
     fragmentShader: "shaders/glow.frag.qsb"
 

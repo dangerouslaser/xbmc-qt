@@ -78,11 +78,18 @@ Item {
         property point direction: Qt.point(1, 0)
 
         readonly property bool hasLogo: item !== null && !!item.art && !!item.art.clearlogo
-        readonly property bool hasFanart: item !== null && !!item.art && !!item.art.fanart
+        readonly property bool hasFanart: item !== null && !!item.art
+                                          && !!(item.art.fanart || item.art.landscape)
         // Folders, categories and add-ons without fanart show their icon.
         readonly property string icon: item === null || hasFanart || item.kind === "poster"
                                        || item.kind === "episode" ? ""
                                        : (item.art.icon || item.art.thumb || "")
+        // Without fanart, a category's glyph or the kind of a media item,
+        // large and faint in the light that stands in for it.
+        readonly property string watermark: item === null || hasFanart ? ""
+                                            : item.kind === "category" ? page.icon
+                                            : item.kind === "poster" || item.kind === "episode"
+                                              ? Style.typeIcon(item.mediaType, item.art) : ""
         readonly property real minutes: item ? Math.round(item.duration / 60) : 0
 
         // The new page comes in once the old one is mostly gone, so that the
@@ -140,18 +147,16 @@ Item {
             y: page.phase * page.direction.y * 40
         }
 
-        // A category's glyph, large and faint in the light that stands in for
-        // fanart.
         Image {
             x: hero.width + 40
             y: 40
             width: 440
             height: 440
-            visible: page.icon !== "" && page.item.kind === "category"
+            visible: page.watermark !== ""
             opacity: 0.07
             fillMode: Image.PreserveAspectFit
             sourceSize: Qt.size(width, height)
-            source: visible ? Kodi.image(page.icon) : ""
+            source: visible ? Kodi.image(page.watermark) : ""
         }
 
         Column {

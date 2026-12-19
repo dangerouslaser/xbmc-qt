@@ -21,7 +21,7 @@ FocusScope {
     readonly property var heroItem: rowsView.currentItem ? rowsView.currentItem.current : null
     property point heroDirection: Qt.point(1, 0)
     readonly property bool repeating: rowsView.currentItem !== null && rowsView.currentItem.repeating
-    readonly property string fanart: heroItem && heroItem.art && heroItem.art.fanart ? heroItem.art.fanart : ""
+    readonly property string fanart: heroItem && heroItem.art ? heroItem.art.fanart || heroItem.art.landscape || "" : ""
     // Focus has been in the rows.
     property bool visited: false
 

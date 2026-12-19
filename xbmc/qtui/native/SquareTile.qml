@@ -31,6 +31,7 @@ Item {
             width: tile.width
             height: width
             source: tile.art.thumb || tile.art.icon || tile.art.poster || ""
+            fallbackIcon: Style.typeIcon("", tile.art)
             lit: tile.lit ? 1 : 0
             scale: tile.lit ? 1.06 : 1
             Behavior on lit { enabled: !tile.row || !tile.row.repeating; NumberAnimation { duration: Style.quick } }

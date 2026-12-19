@@ -26,4 +26,18 @@ QtObject {
     readonly property int quick: 180
     readonly property int move: 320
     readonly property int slow: 520
+
+    // The skin's icon for a kind of item, for when it has no art of its own.
+    function typeIcon(mediaType, art) {
+        switch (mediaType) {
+        case "movie": return "DefaultMovies.png"
+        case "set": return "DefaultSets.png"
+        case "tvshow":
+        case "season":
+        case "episode": return "DefaultTVShows.png"
+        case "musicvideo": return "DefaultMusicVideos.png"
+        case "video": return "DefaultVideo.png"
+        }
+        return art && art.icon ? art.icon : "DefaultFolder.png"
+    }
 }

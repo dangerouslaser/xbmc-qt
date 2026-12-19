@@ -1,7 +1,7 @@
 import QtQuick
 
-// A poster, with its resume point along the bottom; its title on a plain
-// card when it has none.
+// A poster, with its resume point along the bottom; its kind and title on a
+// plain card when it has none.
 Item {
     id: tile
 
@@ -9,6 +9,7 @@ Item {
     required property string label
     required property var art
     required property real resumePercent
+    required property string mediaType
 
     readonly property Item row: ListView.view ? ListView.view.row : null
     readonly property bool lit: ListView.isCurrentItem && row !== null && row.lit
@@ -36,22 +37,11 @@ Item {
             progress: tile.resumePercent > 0 ? tile.resumePercent / 100 : -1
             scale: tile.lit ? 1.06 : 1
 
+            fallbackIcon: Style.typeIcon(tile.mediaType, tile.art)
+            fallbackTitle: tile.label
+
             Behavior on lit { enabled: !tile.row || !tile.row.repeating; NumberAnimation { duration: Style.quick } }
             Behavior on scale { SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.002 } }
-
-            Text {
-                anchors.fill: parent
-                anchors.margins: 20
-                visible: artwork.source === "" || artwork.image.status === Image.Error
-                text: tile.label
-                font.family: Style.font
-                font.pixelSize: 27
-                wrapMode: Text.WordWrap
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                color: Style.text
-            }
         }
     }
 }
