@@ -130,13 +130,6 @@ FocusScope {
         }
     }
 
-    // The wall behind dims a little; nothing round, nothing cast.
-    Rectangle {
-        anchors.fill: parent
-        color: "black"
-        opacity: 0.3 * blade.shown
-    }
-
     Item {
         id: panel
 
@@ -147,6 +140,8 @@ FocusScope {
         FrostedPanel {
             anchors.fill: parent
             visible: blade.backdrop !== null
+            // shaded again only while it slides
+            layer.enabled: true
             backdrop: blade.backdrop
             origin: Qt.point(panel.x, panel.y)
         }

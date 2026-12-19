@@ -245,6 +245,10 @@ FocusScope {
     Loader {
         id: backdrop
         anchors.fill: parent
+        // While the options are open, what is behind them is drawn once: the
+        // GPU idles between key presses there, and from idle a whole screen
+        // redrawn takes longer than a refresh.
+        layer.enabled: options.open
         active: nav.visible
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
@@ -634,6 +638,7 @@ FocusScope {
 
     GridView {
         id: wall
+        layer.enabled: options.open
 
         // The row above the focused one scrolls up beneath the hero and fades;
         // in the dense wall it scrolls out at the top.
