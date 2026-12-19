@@ -9,8 +9,10 @@
 #include "QtUiHost.h"
 
 #include "QtUiContext.h"
+#include "QtUiEglCurrent.h"
 #include "QtUiNative.h"
 #include "QtUiPlatform.h"
+#include "QtUiRenderer.h"
 #include "QtUiState.h"
 #include "QtUiTexture.h"
 #include "QtUiTypes.h"
@@ -20,8 +22,6 @@
 #include <cstdio>
 #include <map>
 
-#include <EGL/egl.h>
-#include <GLES3/gl3.h>
 #include <QtCore/QAnimationDriver>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -31,18 +31,13 @@
 #include <QtGui/QFocusEvent>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
-#include <QtGui/QOffscreenSurface>
 #include <QtGui/QMatrix4x4>
-#include <QtGui/QOpenGLContext>
-#include <QtGui/QOpenGLFunctions>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQml/QQmlIncubationController>
-#include <QtQuick/QQuickGraphicsDevice>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickRenderControl>
-#include <QtQuick/QQuickRenderTarget>
 #include <QtQuick/QQuickWindow>
 
 Q_IMPORT_PLUGIN(KodiQtUiPlatformPlugin)
@@ -55,22 +50,6 @@ namespace
 double Ms(std::chrono::steady_clock::duration time)
 {
   return std::chrono::duration<double, std::milli>(time).count();
-}
-
-// A texture of the output size that the window renders into.
-GLuint CreateTarget(QQuickWindow& window, int width, int height)
-{
-  GLuint texture = 0;
-  glGenTextures(1, &texture);
-  glBindTexture(GL_TEXTURE_2D, texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  window.setRenderTarget(QQuickRenderTarget::fromOpenGLTexture(texture, QSize(width, height)));
-  return texture;
 }
 
 // Steps Qt's animations with the host's frame clock instead of a timer.
@@ -119,25 +98,6 @@ public:
     incubateFor(INCUBATION_MS);
     return true;
   }
-};
-
-class CHostCurrent
-{
-public:
-  CHostCurrent()
-    : m_display(eglGetCurrentDisplay()),
-      m_context(eglGetCurrentContext()),
-      m_draw(eglGetCurrentSurface(EGL_DRAW)),
-      m_read(eglGetCurrentSurface(EGL_READ))
-  {
-  }
-  ~CHostCurrent() { eglMakeCurrent(m_display, m_draw, m_read, m_context); }
-
-private:
-  EGLDisplay m_display;
-  EGLContext m_context;
-  EGLSurface m_draw;
-  EGLSurface m_read;
 };
 
 struct SWindow
@@ -219,8 +179,7 @@ struct CQtUiHost::Impl
 
   std::unique_ptr<QGuiApplication> app;
   std::unique_ptr<CAnimationDriver> driver;
-  std::unique_ptr<QOpenGLContext> context;
-  std::unique_ptr<QOffscreenSurface> surface;
+  std::unique_ptr<IRenderer> renderer;
   std::unique_ptr<QQuickRenderControl> renderControl;
   std::unique_ptr<QQuickWindow> window;
   std::unique_ptr<QQmlEngine> engine;
@@ -239,7 +198,6 @@ struct CQtUiHost::Impl
   bool focusIn{false};
   bool nativeEnabled{true};
 
-  GLuint texture{0};
   int width{0};
   int height{0};
   double dpr{1.0};
@@ -247,6 +205,7 @@ struct CQtUiHost::Impl
   bool renderRequested{false};
   std::string error;
 
+  bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
   QString WindowFile(const QString& name, WindowKind kind) const;
@@ -264,11 +223,10 @@ CQtUiHost::CQtUiHost() : m_impl(std::make_unique<Impl>())
 
 CQtUiHost::~CQtUiHost()
 {
-  if (!m_impl->context)
+  if (!m_impl->renderControl)
     return;
 
-  CHostCurrent host;
-  m_impl->context->makeCurrent(m_impl->surface.get());
+  auto bound = m_impl->renderer->Bind();
   m_impl->windows.clear();
   m_impl->root.reset();
   // Textures go while the scene graph that made them still exists.
@@ -283,73 +241,54 @@ CQtUiHost::~CQtUiHost()
   SetHostContext(nullptr);
   m_impl->window.reset();
   m_impl->renderControl.reset();
-  if (m_impl->texture != 0)
-    glDeleteTextures(1, &m_impl->texture);
-  m_impl->context->doneCurrent();
+  m_impl->renderer->Release();
 }
 
 bool CQtUiHost::Initialize(
     void* eglDisplay, void* eglContext, int width, int height, IBackend* backend)
 {
-  Impl& d = *m_impl;
-  if (HostContext())
+  return m_impl->Start(CreateGlRenderer(eglDisplay, eglContext), width, height, backend);
+}
+
+bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend)
+{
+  Impl& d = *this;
+  if (HostContext() || d.renderer)
   {
     d.error = "only one host can exist";
     return false;
   }
-  d.width = width;
-  d.height = height;
+  d.renderer = std::move(r);
+  d.width = w;
+  d.height = h;
 
-  GLint major = 0;
-  GLint minor = 0;
-  glGetIntegerv(GL_MAJOR_VERSION, &major);
-  glGetIntegerv(GL_MINOR_VERSION, &minor);
-  if (major < 3)
-  {
-    d.error = "the host context is not OpenGL ES 3";
+  if (!d.renderer->PrepareApplication(d.error))
     return false;
-  }
-  SetPlatformHost(eglDisplay, eglContext, major, minor);
 
-  CHostCurrent host;
+  auto bound = d.renderer->Bind();
 
   // QCoreApplication adopts the environment's locale; the host keeps its own.
   const std::string locale = std::setlocale(LC_ALL, nullptr);
   qputenv("QT_QPA_PLATFORM", PLATFORM_NAME);
-  QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
   d.app = std::make_unique<QGuiApplication>(d.argc, d.argv);
   std::setlocale(LC_ALL, locale.c_str());
 
   d.driver = std::make_unique<CAnimationDriver>();
   d.driver->install();
 
-  d.context = std::make_unique<QOpenGLContext>();
-  if (!d.context->create())
-  {
-    d.error = "could not create a context sharing the host's";
-    return false;
-  }
-  d.surface = std::make_unique<QOffscreenSurface>();
-  d.surface->setFormat(d.context->format());
-  d.surface->create();
-  if (!d.context->makeCurrent(d.surface.get()))
-  {
-    d.error = "could not make Qt's context current";
-    return false;
-  }
-
   d.renderControl = std::make_unique<QQuickRenderControl>();
   d.window = std::make_unique<QQuickWindow>(d.renderControl.get());
   d.window->setColor(Qt::transparent);
-  d.window->setGeometry(0, 0, width, height);
-  d.window->setGraphicsDevice(QQuickGraphicsDevice::fromOpenGLContext(d.context.get()));
+  d.window->setGeometry(0, 0, w, h);
+  if (!d.renderer->CreateDevice(*d.window, d.error))
+    return false;
   if (!d.renderControl->initialize())
   {
     d.error = "QQuickRenderControl::initialize failed";
     return false;
   }
-
-  d.texture = CreateTarget(*d.window, width, height);
+  if (!d.renderer->CreateTargets(*d.renderControl, QSize(w, h), d.error))
+    return false;
 
   QObject::connect(d.renderControl.get(), &QQuickRenderControl::sceneChanged, d.window.get(),
                    [&d] { d.sceneChanged = true; });
@@ -402,7 +341,7 @@ bool CQtUiHost::Impl::Load(QQmlComponent& component)
 
 bool CQtUiHost::LoadData(const std::string& qml, const std::string& url)
 {
-  CHostCurrent host;
+  CEglCurrent host;
   QQmlComponent component(m_impl->engine.get());
   component.setData(QByteArray::fromStdString(qml), QUrl(QString::fromStdString(url)));
   return m_impl->Load(component);
@@ -410,7 +349,7 @@ bool CQtUiHost::LoadData(const std::string& qml, const std::string& url)
 
 bool CQtUiHost::LoadFile(const std::string& path)
 {
-  CHostCurrent host;
+  CEglCurrent host;
   QQmlComponent component(m_impl->engine.get(),
                           QUrl::fromLocalFile(QString::fromStdString(path)));
   return m_impl->Load(component);
@@ -509,9 +448,7 @@ void CQtUiHost::Impl::ApplySize()
 {
   const QSize logical = Logical();
   window->setGeometry(0, 0, logical.width(), logical.height());
-  QQuickRenderTarget target = QQuickRenderTarget::fromOpenGLTexture(texture, QSize(width, height));
-  target.setDevicePixelRatio(dpr);
-  window->setRenderTarget(target);
+  renderer->SetRatio(*window, dpr);
   if (root)
     root->setSize(logical);
   for (auto& [id, w] : windows)
@@ -569,17 +506,14 @@ void CQtUiHost::Impl::ApplyOrder()
 bool CQtUiHost::Resize(int width, int height)
 {
   Impl& d = *m_impl;
-  if (!d.context || (width == d.width && height == d.height))
+  if (!d.renderControl || (width == d.width && height == d.height))
     return false;
 
-  CHostCurrent host;
-  if (!d.context->makeCurrent(d.surface.get()))
+  auto bound = d.renderer->Bind();
+  if (!d.renderer->CreateTargets(*d.renderControl, QSize(width, height), d.error))
     return false;
-  const GLuint old = d.texture;
   d.width = width;
   d.height = height;
-  d.texture = CreateTarget(*d.window, width, height);
-  glDeleteTextures(1, &old);
   d.ApplySize();
   return true;
 }
@@ -702,8 +636,7 @@ bool CQtUiHost::Frame(int64_t nowMs)
   if (!d.sceneChanged && !d.renderRequested)
     return false;
 
-  CHostCurrent host;
-  if (!d.context->makeCurrent(d.surface.get()))
+  if (!d.renderer->BeginFrame(*d.window))
     return false;
 
   d.sceneChanged = false;
@@ -717,8 +650,8 @@ bool CQtUiHost::Frame(int64_t nowMs)
   d.renderControl->render();
   d.renderControl->endFrame();
   d.textures->Collect();
-  // The host samples the texture from its own context.
-  glFlush();
+  if (!d.renderer->EndFrame())
+    return false;
   if (stats)
   {
     const auto end = std::chrono::steady_clock::now();
@@ -746,7 +679,7 @@ bool CQtUiHost::IsLoading() const
 
 unsigned int CQtUiHost::GetTexture() const
 {
-  return m_impl->texture;
+  return m_impl->renderer ? m_impl->renderer->Texture() : 0;
 }
 
 bool CQtUiHost::SendKey(int qtKey, const std::string& text)

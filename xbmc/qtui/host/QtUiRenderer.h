@@ -1,0 +1,66 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include <QtCore/QSize>
+
+class QQuickRenderControl;
+class QQuickWindow;
+
+namespace KODI::QTUI
+{
+
+/*!
+ * \brief What the host's scene renders with and into: the graphics API, its device and the
+ * render targets. The host drives the scene the same way on every renderer.
+ */
+class IRenderer
+{
+public:
+  //! Restores what a renderer changed of the caller's state when it goes.
+  struct SGuard
+  {
+    virtual ~SGuard() = default;
+  };
+
+  virtual ~IRenderer() = default;
+
+  //! Before QGuiApplication exists: the graphics API and what Qt's platform plugin needs.
+  virtual bool PrepareApplication(std::string& error) = 0;
+
+  //! Keep the caller's graphics state from here to the guard's end; make the device current.
+  virtual std::unique_ptr<SGuard> Bind() = 0;
+
+  //! The device \p window renders with; QQuickRenderControl::initialize() follows.
+  virtual bool CreateDevice(QQuickWindow& window, std::string& error) = 0;
+
+  //! Render targets of \p size pixels, replacing earlier ones; after initialize().
+  virtual bool CreateTargets(QQuickRenderControl& control, QSize size, std::string& error) = 0;
+
+  //! The window's render target, for a scene laid out at \p ratio.
+  virtual void SetRatio(QQuickWindow& window, qreal ratio) = 0;
+
+  //! Before QQuickRenderControl::beginFrame(). \return false: nothing can be drawn now
+  virtual bool BeginFrame(QQuickWindow& window) = 0;
+  //! After QQuickRenderControl::endFrame(): hand the frame on. \return false if it failed
+  virtual bool EndFrame() = 0;
+
+  //! Release targets and device; the window and its scene graph are gone.
+  virtual void Release() = 0;
+
+  //! OpenGL: the texture the scene is rendered into.
+  virtual unsigned int Texture() const { return 0; }
+};
+
+std::unique_ptr<IRenderer> CreateGlRenderer(void* eglDisplay, void* eglContext);
+
+} // namespace KODI::QTUI
