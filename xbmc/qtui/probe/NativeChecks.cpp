@@ -22,7 +22,7 @@ namespace NATIVE_PROBE
 
 int CNativeBackend::OpenList(int, const ListSpec& spec)
 {
-  if (spec.path.rfind("test://", 0) != 0)
+  if (spec.path.rfind("test://", 0) != 0 && !lists.contains(spec.path))
     return -1;
   ++opened;
   m_handles[m_next] = spec.path;
@@ -420,12 +420,64 @@ void Run(SProbe& probe)
         "Home takes navigation and leaves Back and Left at its menu to Kodi", "");
   probe.settle();
   check(probe.countDraws(100) == 0 && !host.IsAnimating(), "and is idle again after moving", "");
+
+  // Two rows of the movies section, arriving in the opposite order to theirs.
+  const std::string inProgress = "special://skin/playlists/inprogress_movies.xsp";
+  const std::string recent = "special://skin/playlists/recent_unwatched_movies.xsp";
+  for (const char* setting : {"movies_inprogress", "movies_recentlyadded"})
+    probe.setBool(std::string("Library.HasContent(movies) + !Skin.HasSetting(home_no_") +
+                      setting + "_widget)",
+                  true);
+  const auto fill = [&backend](const std::string& path, std::vector<std::string> labels,
+                               uint32_t generation) {
+    auto& list = backend.lists[path];
+    list.items.clear();
+    for (const std::string& label : labels)
+    {
+      list.items.push_back(Item(label));
+      list.items.back().mediaType = "movie";
+    }
+    list.generation = generation;
+  };
+  const auto arrive = [&](uint32_t generation) {
+    fill(recent, {"r0", "r1", "r2"}, generation);
+    probe.advance(200);
+    fill(inProgress, {"p0", "p1"}, generation);
+    probe.settle();
+  };
+  const auto activated = [&backend](const std::string& path, int row) {
+    return !backend.actions.empty() &&
+           backend.actions.back() == std::make_tuple(path, row, ItemAction::Activate);
+  };
+  fill(inProgress, {}, 0);
+  fill(recent, {}, 0);
+  host.CloseWindow(10000);
+  probe.advance(600);
+  host.DestroyWindow(10000);
+  host.OpenWindow(10000, "Home");
+  probe.advance(200);
+  arrive(1);
+  check(host.SendAction(NavKey::Right, 2, "right") &&
+            host.SendAction(NavKey::Select, 7, "select") && activated(inProgress, 0),
+        "Home's first row stays first whatever order the rows arrive in", "");
+  // Back from playing: the libraries refresh under focus, the first row last.
+  fill(inProgress, {}, 2);
+  probe.settle();
+  fill(recent, {"r0", "r1", "r2"}, 2);
+  probe.advance(200);
+  fill(inProgress, {"p0", "p1"}, 3);
+  probe.settle();
+  check(host.SendAction(NavKey::Select, 7, "select") && activated(inProgress, 0),
+        "and when the rows refresh under focus", "");
+
   host.CloseWindow(10000);
   probe.countDraws(1);
   check(host.IsWindowBusy(10000), "Home is busy while it closes", "");
   probe.advance(600);
   check(!host.IsWindowBusy(10000), "and done after its transition", "");
   host.DestroyWindow(10000);
+  backend.lists.erase(inProgress);
+  backend.lists.erase(recent);
   probe.settle();
   host.SetDevicePixelRatio(1.0);
 }

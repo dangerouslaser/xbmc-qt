@@ -5,8 +5,9 @@ import "HomeData.js" as Data
 // A main menu entry's content: its widget rows, of those whose condition
 // holds and that have items, or its empty state. Rows come and go with
 // their content, animated. Lists are live only while the section is shown.
-// The focused row stays at Style.rowsTop, under the hero; until focus first
-// comes to the rows, the first row with media is focused, not categories.
+// The focused row stays at Style.rowsTop, under the hero. Lists arrive in
+// any order: until the user moves between rows, the focused row is the
+// first row with media, wherever the rows that have arrived put it.
 FocusScope {
     id: section
 
@@ -22,8 +23,8 @@ FocusScope {
     property point heroDirection: Qt.point(1, 0)
     readonly property bool repeating: rowsView.currentItem !== null && rowsView.currentItem.repeating
     readonly property string fanart: heroItem && heroItem.art ? heroItem.art.fanart || heroItem.art.landscape || "" : ""
-    // Focus has been in the rows.
-    property bool visited: false
+    // The user has moved between the rows.
+    property bool moved: false
 
     // Whether every row's content is known.
     property bool settled: false
@@ -93,14 +94,30 @@ FocusScope {
             ++row
         }
         section.settled = settled
-        if (!visited) {
-            for (let i = 0; i < rows.count; ++i) {
-                if (spec.rows[rows.get(i).source].kind !== "category") {
-                    rowsView.currentIndex = i
-                    break
-                }
-            }
+        if (!moved)
+            rowsView.currentIndex = wantedIndex()
+    }
+
+    // The row to focus while the user has not moved: the first with media.
+    // -1 while that is not known yet, so that it does not change as the
+    // rows arrive; rows inserted above it are hidden.
+    function wantedIndex() {
+        const sourceAt = new Map()
+        for (let i = 0; i < rows.count; ++i)
+            sourceAt.set(rows.get(i).source, i)
+        let first = -1
+        for (let i = 0; i < spec.rows.length; ++i) {
+            const source = sources.objectAt(i)
+            if (!source || !source.settled)
+                return -1
+            if (!source.shown)
+                continue
+            if (first < 0)
+                first = sourceAt.get(i)
+            if (spec.rows[i].kind !== "category")
+                return sourceAt.get(i)
         }
+        return Math.max(0, first)
     }
 
     ListView {
@@ -120,11 +137,16 @@ FocusScope {
         // Glide scrolls; the view's own highlight animations are not used.
         highlightFollowsCurrentItem: false
 
-        onActiveFocusChanged: if (activeFocus) section.visited = true
         onCurrentIndexChanged: {
             if (currentIndex !== previousIndex)
                 section.heroDirection = Qt.point(0, currentIndex > previousIndex ? 1 : -1)
             previousIndex = currentIndex
+        }
+        // Up and Down that the focused row left to the view.
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                section.moved = true
+            event.accepted = false
         }
 
         delegate: WidgetRow {
@@ -138,11 +160,12 @@ FocusScope {
             spec: section.spec.rows[source]
             items: sources.objectAt(source).items
             enter: Math.max(0, Math.min(1, section.enter * 1.6 - Math.max(0, index - rowsView.currentIndex) * 0.22))
-            // Rows scrolled above the focused one make way for the hero. The
-            // view's transitions animate appear, which is not bound.
+            // Rows scrolled above the focused one make way for the hero, and
+            // none shows before it is known which row is focused. The view's
+            // transitions animate appear, which is not bound.
             property real appear: 1
-            property real shown: index < rowsView.currentIndex ? 0 : 1
-            Behavior on shown { NumberAnimation { duration: Style.move } }
+            property real shown: rowsView.currentIndex < 0 || index < rowsView.currentIndex ? 0 : 1
+            Behavior on shown { enabled: section.moved; NumberAnimation { duration: Style.move } }
             opacity: appear * shown
 
             onStepped: step => section.heroDirection = Qt.point(step > 0 ? 1 : -1, 0)
@@ -166,6 +189,7 @@ FocusScope {
     Glide {
         view: rowsView
         after: rowsView.height
+        instant: !section.moved
     }
 
     EmptyState {

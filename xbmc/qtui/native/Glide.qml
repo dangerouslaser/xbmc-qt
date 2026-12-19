@@ -10,6 +10,9 @@ Item {
     // Room to keep before and after the current item.
     property real before: 0
     property real after: 0
+    // Jump instead: until the user moves, nothing the view does is a move
+    // they should see (restoring, lists arriving).
+    property bool instant: false
 
     readonly property bool vertical: view !== null && view.orientation === ListView.Vertical
     readonly property bool moving: spring.running
@@ -36,6 +39,13 @@ Item {
         to = Math.max(origin, to)
         if (to === from)
             return
+        if (instant) {
+            behavior.enabled = false
+            target = to
+            position = to
+            behavior.enabled = true
+            return
+        }
         if (!spring.running) {
             behavior.enabled = false
             position = current
