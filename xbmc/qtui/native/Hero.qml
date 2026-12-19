@@ -231,17 +231,17 @@ Item {
 
             // What it is: for an episode its number and title, for a recording
             // its channel, for a channel the programme on now; then year,
-            // rating, running time, genre. Fixed items, not a Repeater: they
-            // change with every focus move.
+            // rating, running time, genre, age rating. Fixed items, not a
+            // Repeater: they change with every focus move.
             Row {
                 id: facts
 
                 readonly property var parts: {
                     const it = page.item
                     if (!it)
-                        return ["", "", "", "", ""]
+                        return ["", "", "", "", "", ""]
                     if (it.kind === "channel")
-                        return [it.now, "", "", "", ""]
+                        return [it.now, "", "", "", "", ""]
                     const lead = it.kind === "episode" && it.episode >= 0
                                  ? "S" + it.season + " E" + it.episode + "  " + it.title
                                  : it.kind === "episode" ? it.tvShowTitle : ""
@@ -250,7 +250,7 @@ Item {
                                    it.rating > 0 ? it.rating.toFixed(1) : "",
                                    minutes >= 60 ? Math.floor(minutes / 60) + " h " + (minutes % 60) + " min"
                                                  : minutes > 0 ? minutes + " min" : "",
-                                   it.genre || ""]
+                                   it.genre || "", it.mpaa || ""]
                     if (parts.every(part => !part) && it.label2)
                         parts[0] = it.label2
                     return parts
@@ -265,6 +265,43 @@ Item {
                 Fact { parts: facts.parts; index: 2 }
                 Fact { parts: facts.parts; index: 3 }
                 Fact { parts: facts.parts; index: 4 }
+                Fact { parts: facts.parts; index: 5 }
+            }
+
+            // What the item's streams are (4K, HDR, audio), for items that
+            // bring them; they come later than the rest.
+            Row {
+                readonly property var badges: page.item && page.item.badges ? page.item.badges : []
+
+                visible: badges.length > 0
+                height: 32
+                spacing: 10
+
+                Repeater {
+                    model: parent.badges
+
+                    Rectangle {
+                        required property string modelData
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: badge.implicitWidth + 22
+                        height: 30
+                        radius: 6
+                        color: "#1affffff"
+                        border.color: "#59ffffff"
+                        border.width: 1.5
+
+                        Text {
+                            id: badge
+                            anchors.centerIn: parent
+                            text: parent.modelData
+                            font.family: Style.boldFont
+                            font.bold: true
+                            font.pixelSize: 19
+                            color: "#e6f0f0f0"
+                        }
+                    }
+                }
             }
 
             // Resume point, or how far the programme on now is.

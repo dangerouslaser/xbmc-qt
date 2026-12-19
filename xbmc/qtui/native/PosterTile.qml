@@ -12,7 +12,7 @@ Item {
     required property string mediaType
 
     readonly property Item row: ListView.view ? ListView.view.row : null
-    readonly property bool lit: ListView.isCurrentItem && row !== null && row.lit
+    property bool lit: ListView.isCurrentItem && row !== null && row.lit
     readonly property alias artwork: artwork
 
     width: row ? row.tileSize.width : 200
