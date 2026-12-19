@@ -14,6 +14,7 @@
 #ifdef HAVE_QTUI
 
 #include <functional>
+#include <string>
 
 class CFileItemList;
 class CGUIViewControl;
@@ -43,21 +44,25 @@ void OnViewControl(const CGUIViewControl& view,
  *
  * A native window keeps being drawn from the start, shows its own loading state instead of the
  * busy dialog, and can cancel the fetch.
+ * \param path the directory fetched
  * \param render runs one iteration of the application's render loop
  * \return false if the fetch was cancelled
  */
-bool WaitForDirectory(int windowId, IRunnable& job, const std::function<void()>& render);
+bool WaitForDirectory(int windowId,
+                      const std::string& path,
+                      IRunnable& job,
+                      const std::function<void()>& render);
 
 } // namespace KODI::QTUI
 
 #define QTUI_VIEW_CHANGED(change) \
   KODI::QTUI::OnViewControl(*this, m_parentWindow, m_fileItems, KODI::QTUI::VIEW_##change)
-#define QTUI_WAIT_FOR_DIRECTORY(job) \
-  KODI::QTUI::WaitForDirectory(GetID(), job, [this] { ProcessRenderLoop(false); })
+#define QTUI_WAIT_FOR_DIRECTORY(job, path) \
+  KODI::QTUI::WaitForDirectory(GetID(), path, job, [this] { ProcessRenderLoop(false); })
 
 #else
 
 #define QTUI_VIEW_CHANGED(change) ((void)0)
-#define QTUI_WAIT_FOR_DIRECTORY(job) CGUIDialogBusy::Wait(&(job), 100, true)
+#define QTUI_WAIT_FOR_DIRECTORY(job, path) CGUIDialogBusy::Wait(&(job), 100, true)
 
 #endif

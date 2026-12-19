@@ -332,6 +332,9 @@ struct MediaWindowState
   std::vector<ViewInfo> views; //!< the views the content allows, in the window's order
   //! The window is fetching a directory, and still shows the last one; CancelMediaLoad() stops it
   bool loading{false};
+  //! The directory the fetch goes to, without options; empty while it fetches the one shown
+  std::string loadingPath;
+  Navigation loadingNavigation{Navigation::Jump}; //!< where loadingPath is from the one shown
   //! Changes whenever the window shows another directory; navigation says where it went
   uint32_t navigationSequence{0};
   Navigation navigation{Navigation::Jump};

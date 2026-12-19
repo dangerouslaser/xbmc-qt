@@ -222,6 +222,8 @@ class CMediaWindow : public CItemListModel, public QQmlParserStatus
   Q_PROPERTY(QVariantMap view READ view NOTIFY viewChanged)
   Q_PROPERTY(QVariantList views READ views NOTIFY viewChanged)
   Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+  Q_PROPERTY(QString loadingPath READ loadingPath NOTIFY loadingChanged)
+  Q_PROPERTY(Navigation loadingNavigation READ loadingNavigation NOTIFY loadingChanged)
   Q_PROPERTY(Navigation navigation READ navigation NOTIFY directoryChanged)
   Q_PROPERTY(QVariantList letters READ letters NOTIFY lettersChanged)
   Q_PROPERTY(QStringList sorts READ sorts NOTIFY optionsChanged)
@@ -263,6 +265,13 @@ public:
   QVariantList views() const;
   //! The window fetches a directory; it shows the last one meanwhile, and acts on none.
   bool loading() const { return m_state.loading; }
+  //! The directory the window fetches, without options; empty while it fetches the one shown
+  QString loadingPath() const { return QString::fromStdString(m_state.loadingPath); }
+  //! Where loadingPath is from the directory shown
+  Navigation loadingNavigation() const
+  {
+    return static_cast<Navigation>(m_state.loadingNavigation);
+  }
   Navigation navigation() const { return static_cast<Navigation>(m_state.navigation); }
   //! [{letter, row}]: the first row of each run of rows whose sort label starts alike
   QVariantList letters() const;

@@ -309,7 +309,9 @@ change; nothing is read while idle.
 While the window fetches a directory, `loading` is true: for a native
 window Kodi runs the fetch on a thread of its own and keeps drawing the
 window (`QTUI_WAIT_FOR_DIRECTORY` in `GetDirectoryItems`) instead of
-showing the busy dialog, and the rows shown are the old ones. `act()` and
+showing the busy dialog, and the rows shown are the old ones;
+`loadingPath` is the directory it goes to (empty for the one shown) and
+`loadingNavigation` where that is from the one shown. `act()` and
 `sendAction()` are refused then; `cancelLoad()` stops the fetch, and the
 window stays in its directory. When the window is given another directory,
 `navigating(navigation)` is emitted while the old rows are still there,

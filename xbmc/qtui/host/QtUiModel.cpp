@@ -706,7 +706,9 @@ void CMediaWindow::Apply(const MediaWindowState& state)
                          state.properties != m_state.properties;
   const bool view = state.view != m_state.view || state.views != m_state.views;
   const bool selected = state.selectSequence != m_sequence;
-  const bool loading = state.loading != m_state.loading;
+  const bool loading = state.loading != m_state.loading ||
+                       state.loadingPath != m_state.loadingPath ||
+                       state.loadingNavigation != m_state.loadingNavigation;
   const bool letters = state.letters != m_state.letters;
   const bool options = state.sorts != m_state.sorts || state.sort != m_state.sort ||
                        state.order != m_state.order || state.watched != m_state.watched ||

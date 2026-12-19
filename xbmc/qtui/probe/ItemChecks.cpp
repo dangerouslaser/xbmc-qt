@@ -129,7 +129,7 @@ FocusScope {
         onViewChanged: root.log("view", [view.id, view.type, view.label, views.length].join("|"))
         onCurrentIndexChanged: root.log("current", currentIndex + ":" + current.title)
         onWindowSelected: root.log("windowSelected", currentIndex)
-        onLoadingChanged: root.log("loading", loading)
+        onLoadingChanged: root.log("loading", [loading, loadingPath, loadingNavigation].join("|"))
         onLettersChanged: root.log("letters", letters.map(l => l.letter + ":" + l.row).join(" "))
         onNavigating: navigation => root.log("navigating", [navigation, count, get(0).title].join("|"))
         onOptionsChanged: root.log("options", [sorts.join(","), sort, order, watched, filter].join("|"))
@@ -694,13 +694,16 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   backend.actions.clear();
   backend.builtins.clear();
   state.loading = true;
+  state.loadingPath = "videodb://movies/genres/";
+  state.loadingNavigation = Navigation::Down;
   frame();
   host.SendAction(NavKey::None, 1, "info");
   host.SendAction(NavKey::None, 140, "nextletter");
-  check(Logs(backend, "loading") == std::vector<std::string>{"true"} &&
+  check(Logs(backend, "loading") ==
+                std::vector<std::string>{"true|videodb://movies/genres/|1"} &&
             Logs(backend, "act") == std::vector<std::string>{"false"} &&
             backend.actions.empty() && backend.mediaActions.empty(),
-        "while the window loads, loading is set and its rows are not acted on",
+        "while the window loads, it says where to, and its rows are not acted on",
         Join(Logs(backend, "loading")) + Join(Logs(backend, "act")));
   host.SendAction(NavKey::None, 1, "cancel");
   check(backend.mediaCancels == std::vector<int>{WINDOW},
@@ -709,6 +712,8 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   // The next level arrives: navigating comes while the rows are still the old ones.
   backend.builtins.clear();
   state.loading = false;
+  state.loadingPath.clear();
+  state.loadingNavigation = Navigation::Jump;
   state.path = "videodb://movies/genres/";
   state.navigation = Navigation::Down;
   ++state.navigationSequence;
@@ -728,7 +733,7 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   check(Logs(backend, "navigating") == std::vector<std::string>{"1|6|Title0"} &&
             Logs(backend, "rearranging").empty() &&
             at("log navigating=1|6|Title0") < at("log current=1:Title11") &&
-            Logs(backend, "loading") == std::vector<std::string>{"false"} &&
+            Logs(backend, "loading") == std::vector<std::string>{"false||0"} &&
             Logs(backend, "letters") == std::vector<std::string>{"A:0 T:1"},
         "a new directory signals navigating, with its direction, before its rows replace the old",
         Join(Logs(backend, "navigating")) + Join(Logs(backend, "current")) +

@@ -1151,6 +1151,9 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
     {
       MediaWindowState& state = list.mediaState;
       state.loading = !list.pending.empty() && m_clock < list.pendingAt;
+      const bool elsewhere = state.loading && list.pending != list.path;
+      state.loadingPath = elsewhere ? list.pending : "";
+      state.loadingNavigation = elsewhere ? NavigationOf(list.path, list.pending) : Navigation::Jump;
       if (!list.pending.empty() && m_clock >= list.pendingAt)
       {
         // the window gives its view the new directory and selects in it

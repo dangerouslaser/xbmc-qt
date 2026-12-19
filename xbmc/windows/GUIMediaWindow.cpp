@@ -2276,7 +2276,7 @@ bool CGUIMediaWindow::GetDirectoryItems(CURL &url, CFileItemList &items, bool us
     bool ret = true;
     XFILE::CGetDirectoryItems getItems(m_rootDir, url, items, useDir, true);
 
-    if (!QTUI_WAIT_FOR_DIRECTORY(getItems))
+    if (!QTUI_WAIT_FOR_DIRECTORY(getItems, url.Get()))
     {
       // cancelled
       ret = false;
@@ -2288,7 +2288,7 @@ bool CGUIMediaWindow::GetDirectoryItems(CURL &url, CFileItemList &items, bool us
       {
         ret = false;
       }
-      else if (!QTUI_WAIT_FOR_DIRECTORY(getItems) || !getItems.GetResult())
+      else if (!QTUI_WAIT_FOR_DIRECTORY(getItems, url.Get()) || !getItems.GetResult())
       {
         ret = false;
       }

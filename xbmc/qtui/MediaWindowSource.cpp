@@ -281,6 +281,7 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
 }
 
 bool KODI::QTUI::WaitForDirectory(int windowId,
+                                  const std::string& path,
                                   IRunnable& job,
                                   const std::function<void()>& render)
 {
@@ -290,7 +291,11 @@ bool KODI::QTUI::WaitForDirectory(int windowId,
   if (!window || !entry || entry->sources == 0 || !windowManager.IsNativeQtUi(*window))
     return CGUIDialogBusy::Wait(&job, 100, true);
 
+  const std::string from = entry->state.path.empty() ? "" : Directory(entry->state.path);
+  const std::string to = Directory(path);
   entry->state.loading = true;
+  entry->state.loadingPath = to == from ? "" : to;
+  entry->state.loadingNavigation = to == from ? Navigation::Jump : NavigationOf(from, to);
   entry->cancel = false;
   Changed(*entry);
   // the fetch runs on a thread of its own, as under the busy dialog, while the window is drawn
@@ -311,6 +316,8 @@ bool KODI::QTUI::WaitForDirectory(int windowId,
   if ((entry = FindView(windowId)))
   {
     entry->state.loading = false;
+    entry->state.loadingPath.clear();
+    entry->state.loadingNavigation = Navigation::Jump;
     entry->cancel = false;
     Changed(*entry);
   }
