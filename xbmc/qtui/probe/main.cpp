@@ -9,6 +9,7 @@
 // Checks CQtUiHost against a GBM/EGL OpenGL ES context set up the way Kodi's
 // GBM window system sets up its own, without a display.
 
+#include "NativeChecks.h"
 #include "QtUiBackend.h"
 #include "QtUiHost.h"
 
@@ -376,6 +377,28 @@ public:
         return m_labelPolls[i];
     return 0;
   }
+
+  NATIVE_PROBE::CNativeBackend native;
+  int OpenList(int windowId, const ListSpec& spec) override
+  {
+    return native.OpenList(windowId, spec);
+  }
+  void CloseList(int handle) override { native.CloseList(handle); }
+  ListState GetListState(int handle) override { return native.GetListState(handle); }
+  std::vector<ListItem> GetListItems(int handle) override { return native.GetListItems(handle); }
+  std::string GetListItemLabel(int handle, int row, const std::string& label) override
+  {
+    return native.GetListItemLabel(handle, row, label);
+  }
+  bool DoListItemAction(int handle, int row, ItemAction action) override
+  {
+    return native.DoListItemAction(handle, row, action);
+  }
+  bool ExecuteBuiltin(int windowId, const std::string& builtin) override
+  {
+    return native.ExecuteBuiltin(windowId, builtin);
+  }
+  std::string Localize(int id) override { return native.Localize(id); }
 
 private:
   static int Handle(std::vector<std::string>& names, const std::string& name)
@@ -1104,6 +1127,30 @@ int main(int argc, char** argv)
   host.SetRootProperty("busy", false);
   host.SetRootProperty("visible", false);
   KodiChecks(host, backend, reader, now);
+
+  NATIVE_PROBE::SProbe probe{
+      .host = host,
+      .backend = backend.native,
+      .check = [](bool ok, const char* what, const std::string& detail)
+      { Check(ok, what, detail); },
+      .pixel = [&reader](int x, int y) {
+        const Pixel p = reader.At(x, y);
+        return NATIVE_PROBE::SRgba{p.r, p.g, p.b, p.a};
+      },
+      .settle = [&host, &now] { return Settle(host, now); },
+      .countDraws = [&host, &now](int frames) { return CountDraws(host, now, frames); },
+      .advance = [&host, &now](int64_t ms) {
+        for (const int64_t end = now + ms; now < end;)
+          host.Frame(now += 16);
+      },
+      .imageRequest = [&backend](const std::string& url) { return backend.Request(url); },
+      .loadedOnMainThread = [&backend] { return backend.loadedOnMainThread; },
+      .setBool = [&backend](const std::string& condition, bool value) {
+        backend.bools[condition] = value;
+      },
+      .width = WIDTH,
+      .height = HEIGHT};
+  NATIVE_PROBE::Run(probe);
 
   while (glGetError() != GL_NO_ERROR)
     ;

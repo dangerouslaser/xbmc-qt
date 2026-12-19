@@ -9,10 +9,17 @@ with a simulated clock.
 qtui-player --skin <converted skin dir> --window Home --fixture f.json --out home.png
             [--size 1920x1080] [--frames N] [--time ms] [--background RRGGBB]
             [--idle N] [--device /dev/dri/renderD128]
+            [--dpr R] [--script file] [--log file]
 ```
 
 * `--size`: the output, default 1920x1080. The window root is scaled from
   its `skinWidth` x `skinHeight` to it.
+* `--dpr`: the scene's device pixel ratio, default height / 1080, as Kodi
+  sets it. Native windows are laid out 1080 high and drawn at this ratio.
+* `--script`: input to play after the window has settled (below); the PNG
+  is written when it ends.
+* `--log`: where keys, item actions and `Kodi.execute()` calls are written,
+  one per line.
 * Frames advance the clock by 16.67 ms. Without `--frames` or `--time` the
   player stops once the scene has drawn nothing and run no animation for
   `--idle` frames (default 10), or after 30 s of simulated time.
@@ -29,6 +36,29 @@ rebuilds the player when `xbmc/qtui/host` or `xbmc/qtui/player` changed, and
 runs it in docker with the GPU. `/home/bryan` is visible read-only at the
 same path; the output's directory is mounted writable.
 `~/Projects/xbmc-qt-dev/bin/qtui-player-build [player|probe|all]` only builds.
+
+## Scripts
+
+One command per line; `#` starts a comment. Every frame advances the clock
+by 16.67 ms; nothing happens between commands.
+
+| Command | |
+| --- | --- |
+| `key <name> [hold]` | `SendAction` with the key and Kodi's action id, then one frame. `hold` marks it a key repeat. Names: `left right up down pageup pagedown select back info menu home end play pause playpause stop next previous forward rewind` |
+| `action <id> <name>` | an action with no key, to `Kodi.actionTriggered` |
+| `wait <ms>` | run frames for that long |
+| `settle` | run frames until the scene is idle (`--idle`), at most 30 s |
+| `shot <file.png>` | write the current frame; relative to `--out`'s directory |
+| `record <dir> [n]` | from now on write every `n`th frame (default every one) to `<dir>/0000.png`, ... |
+| `stop` | stop recording |
+| `close`, `waitbusy` | set `open` false; run frames while the root is busy, and print for how long |
+| `open`, `destroy` | `OpenWindow` again; `DestroyWindow` |
+| `measure <label>`, `end` | print, for the frames between them, the time `Frame` took: median, p95, max and mean of the drawn frames, and the mean of the idle ones |
+| `print <text>` | print the text |
+
+`Frame` returns once the scene has been submitted; the driver makes it wait
+only when the GPU falls behind, so the mean of drawn frames over a long run
+covers GPU time and the median mostly does not.
 
 `testskin/` is a small hand-written skin that uses every `Kodi` type:
 
@@ -115,6 +145,33 @@ whitespace trimmed and case ignored; with an item (`containerId` and
 * Any other `$WORD[...]` (`$ADDON`, ...) resolves to empty. Formatting such
   as `[B]` passes through unchanged.
 * If the label resolves to empty, the fallback is resolved instead.
+
+### Lists
+
+Native windows' `DirectoryModel`s read `lists`, by path:
+
+```json
+"lists": {
+  "videodb://movies/titles/": {
+    "delay": 300,
+    "items": [ { "label": "Alien", "label2": "1979", "path": "...", "isFolder": false,
+                 "mediaType": "movie", "title": "Alien", "showTitle": "", "plot": "...",
+                 "year": 1979, "rating": 8.5, "duration": 7020, "playCount": 1,
+                 "resumePercent": 0, "season": -1, "episode": -1,
+                 "art": { "poster": "/abs/poster.jpg", "fanart": "/abs/fanart.jpg" },
+                 "labels": { "ListItem.Genre": "Horror" } } ]
+  }
+}
+```
+
+* A list is loading for `delay` ms of simulated time after it is opened,
+  then ready. A path not listed is ready and empty.
+* `title` defaults to `label`, `path` to the list's path and the row.
+* `info(row, label)` looks in the item's `labels`, then answers
+  `ListItem.Label`, `Label2`, `Title`, `TVShowTitle`, `Plot`, `Path`,
+  `DBType`, `Year`, `PlayCount`, `Season`, `Episode`, `Icon` and
+  `Art(type)` from the item.
+* `Kodi.localize(n)` reads `strings` of skin.json.
 
 ### Textures
 

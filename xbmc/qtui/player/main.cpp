@@ -17,6 +17,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <functional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,6 +27,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+#include <QtCore/QDir>
 #include <QtGui/QImage>
 #include <fcntl.h>
 #include <gbm.h>
@@ -37,7 +41,8 @@ void Usage()
                "usage: qtui-player --skin <dir> --window <name> --fixture <file.json> --out "
                "<file.png>\n"
                "                   [--size WxH] [--frames N] [--time ms] [--background RRGGBB]\n"
-               "                   [--idle N] [--device /dev/dri/renderD128]\n");
+               "                   [--idle N] [--device /dev/dri/renderD128]\n"
+               "                   [--dpr R] [--script file] [--log file]\n");
 }
 
 struct SOptions
@@ -53,6 +58,9 @@ struct SOptions
   double timeMs{0};
   int idleFrames{10};
   uint32_t background{0x000000};
+  double dpr{0}; //!< 0: output height / 1080
+  std::string script;
+  std::string log;
 };
 
 bool ParseOptions(int argc, char** argv, SOptions& o)
@@ -93,6 +101,12 @@ bool ParseOptions(int argc, char** argv, SOptions& o)
       o.timeMs = std::atof(value);
     else if (arg == "--idle")
       o.idleFrames = std::max(1, std::atoi(value));
+    else if (arg == "--dpr")
+      o.dpr = std::atof(value);
+    else if (arg == "--script")
+      o.script = value;
+    else if (arg == "--log")
+      o.log = value;
     else if (arg == "--background")
       o.background = static_cast<uint32_t>(std::strtoul(value[0] == '#' ? value + 1 : value,
                                                         nullptr, 16));
@@ -196,6 +210,283 @@ QImage ReadBack(unsigned int texture, int width, int height, uint32_t background
   return image;
 }
 
+constexpr double FRAME_MS = 1000.0 / 60.0;
+// The longest the player waits for a scene to settle.
+constexpr double MAX_MS = 30000.0;
+
+// Drives the host frame by frame on a simulated clock and measures what the frames cost.
+class CClock
+{
+public:
+  CClock(KODI::QTUI::CQtUiHost& host, KODI::QTUI::CFixtureBackend& backend)
+    : m_host(host), m_backend(backend)
+  {
+    m_backend.SetClock(m_now);
+  }
+
+  //! One frame; textures arrive within it. \return true if the scene was drawn
+  bool Step(bool advance = true)
+  {
+    if (advance)
+      m_now += FRAME_MS;
+    m_backend.SetClock(m_now);
+    const auto t0 = std::chrono::steady_clock::now();
+    bool drew = m_host.Frame(static_cast<int64_t>(m_now));
+    const auto t1 = std::chrono::steady_clock::now();
+    while (m_host.IsLoading())
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      drew |= m_host.Frame(static_cast<int64_t>(m_now));
+    }
+    ++m_frames;
+    m_draws += drew;
+    if (onFrame)
+      onFrame();
+    if (m_measuring)
+    {
+      const double cpu = std::chrono::duration<double, std::milli>(t1 - t0).count();
+      (drew ? m_cpu : m_idle).push_back(cpu);
+    }
+    return drew;
+  }
+
+  //! Called after every frame, for recording.
+  std::function<void()> onFrame;
+
+  //! Frames until nothing is drawn or animated for \p idleFrames. \return frames run
+  int Settle(int idleFrames, double maxMs = 30000)
+  {
+    const double start = m_now;
+    int idle = 0;
+    int frames = 0;
+    while (idle < idleFrames && m_now - start < maxMs)
+    {
+      idle = Step() || m_host.IsAnimating() ? 0 : idle + 1;
+      ++frames;
+    }
+    return frames;
+  }
+
+  void Wait(double ms)
+  {
+    const double end = m_now + ms;
+    while (m_now + FRAME_MS / 2 < end)
+      Step();
+  }
+
+  void BeginMeasure(const std::string& label)
+  {
+    EndMeasure();
+    m_label = label;
+    m_measuring = true;
+    m_cpu.clear();
+    m_idle.clear();
+  }
+
+  void EndMeasure()
+  {
+    if (!m_measuring)
+      return;
+    m_measuring = false;
+    const auto at = [](std::vector<double>& v, double q) {
+      if (v.empty())
+        return 0.0;
+      std::sort(v.begin(), v.end());
+      return v[std::min(v.size() - 1, static_cast<size_t>(q * v.size()))];
+    };
+    const auto mean = [](const std::vector<double>& v) {
+      double sum = 0;
+      for (double x : v)
+        sum += x;
+      return v.empty() ? 0.0 : sum / v.size();
+    };
+    // The driver makes a frame wait once the GPU falls behind, so the mean of drawn
+    // frames covers GPU time too, which the median does not.
+    std::printf("measure %s: %zu frames, %zu drawn; drawn frame median %.2f p95 %.2f max %.2f "
+                "mean %.2f ms; idle frame mean %.4f ms\n",
+                m_label.c_str(), m_cpu.size() + m_idle.size(), m_cpu.size(), at(m_cpu, 0.5),
+                at(m_cpu, 0.95), at(m_cpu, 1.0), mean(m_cpu), mean(m_idle));
+  }
+
+  double Now() const { return m_now; }
+  int Frames() const { return m_frames; }
+  int Draws() const { return m_draws; }
+
+private:
+  KODI::QTUI::CQtUiHost& m_host;
+  KODI::QTUI::CFixtureBackend& m_backend;
+  double m_now{1000};
+  int m_frames{0};
+  int m_draws{0};
+  bool m_measuring{false};
+  std::string m_label;
+  std::vector<double> m_cpu;
+  std::vector<double> m_idle;
+};
+
+bool KeyByName(const std::string& name, KODI::QTUI::NavKey& key, int& id)
+{
+  using KODI::QTUI::NavKey;
+  // Kodi's action ids, so that the log reads like Kodi's.
+  static const struct
+  {
+    const char* name;
+    NavKey key;
+    int id;
+  } keys[] = {
+      {"left", NavKey::Left, 1},          {"right", NavKey::Right, 2},
+      {"up", NavKey::Up, 3},              {"down", NavKey::Down, 4},
+      {"pageup", NavKey::PageUp, 5},      {"pagedown", NavKey::PageDown, 6},
+      {"select", NavKey::Select, 7},      {"back", NavKey::Back, 92},
+      {"info", NavKey::Info, 11},         {"menu", NavKey::ContextMenu, 117},
+      {"home", NavKey::Home, 159},        {"end", NavKey::End, 160},
+      {"play", NavKey::Play, 79},         {"pause", NavKey::Pause, 12},
+      {"playpause", NavKey::PlayPause, 229}, {"stop", NavKey::Stop, 13},
+      {"next", NavKey::Next, 14},         {"previous", NavKey::Previous, 15},
+      {"forward", NavKey::FastForward, 77}, {"rewind", NavKey::Rewind, 78},
+  };
+  for (const auto& k : keys)
+  {
+    if (name == k.name)
+    {
+      key = k.key;
+      id = k.id;
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string Dir(const std::string& path)
+{
+  const size_t slash = path.rfind('/');
+  return slash == std::string::npos ? std::string(".") : path.substr(0, slash);
+}
+
+/*!
+ * Runs a script (README.md). \return false on a bad line, a failed window, or an
+ * unwritable shot.
+ */
+bool RunScript(const SOptions& o,
+               KODI::QTUI::CQtUiHost& host,
+               KODI::QTUI::CFixtureBackend& backend,
+               CClock& clock)
+{
+  std::ifstream in(o.script);
+  if (!in)
+  {
+    std::fprintf(stderr, "qtui-player: cannot read %s\n", o.script.c_str());
+    return false;
+  }
+  const int windowId = backend.WindowId();
+  std::string line;
+  int number = 0;
+  while (std::getline(in, line))
+  {
+    ++number;
+    std::istringstream words(line);
+    std::string command;
+    if (!(words >> command) || command[0] == '#')
+      continue;
+    std::string arg;
+    words >> arg;
+    std::string rest;
+    std::getline(words, rest);
+    if (!rest.empty() && rest[0] == ' ')
+      rest.erase(0, 1);
+
+    if (command == "key")
+    {
+      KODI::QTUI::NavKey key;
+      int id = 0;
+      if (!KeyByName(arg, key, id))
+      {
+        std::fprintf(stderr, "%s:%d: unknown key %s\n", o.script.c_str(), number, arg.c_str());
+        return false;
+      }
+      const bool accepted = host.SendAction(key, id, arg, rest == "hold");
+      backend.Log("key " + arg + (accepted ? " accepted" : " unhandled"));
+      clock.Step();
+    }
+    else if (command == "action")
+    {
+      const bool accepted = host.SendAction(KODI::QTUI::NavKey::None, std::atoi(arg.c_str()), rest);
+      backend.Log("action " + rest + (accepted ? " accepted" : " unhandled"));
+      clock.Step();
+    }
+    else if (command == "wait")
+      clock.Wait(std::atof(arg.c_str()));
+    else if (command == "settle")
+    {
+      if (clock.Settle(o.idleFrames, MAX_MS) && host.IsAnimating())
+        std::fprintf(stderr, "qtui-player: line %d: still animating after %g ms\n", number, MAX_MS);
+    }
+    else if (command == "shot")
+    {
+      const std::string path = arg[0] == '/' ? arg : Dir(o.out) + "/" + arg;
+      if (!ReadBack(host.GetTexture(), o.width, o.height, o.background)
+               .save(QString::fromStdString(path), "PNG"))
+      {
+        std::fprintf(stderr, "qtui-player: cannot write %s\n", path.c_str());
+        return false;
+      }
+    }
+    else if (command == "record")
+    {
+      const std::string dir = arg[0] == '/' ? arg : Dir(o.out) + "/" + arg;
+      const int every = std::max(1, std::atoi(rest.c_str()));
+      QDir().mkpath(QString::fromStdString(dir));
+      clock.onFrame = [&o, &host, dir, every, frame = 0, saved = 0]() mutable {
+        if (frame++ % every != 0)
+          return;
+        char name[32];
+        std::snprintf(name, sizeof(name), "/%04d.png", saved++);
+        ReadBack(host.GetTexture(), o.width, o.height, o.background)
+            .save(QString::fromStdString(dir + name), "PNG");
+      };
+    }
+    else if (command == "stop")
+      clock.onFrame = nullptr;
+    else if (command == "close")
+      host.CloseWindow(windowId);
+    else if (command == "waitbusy")
+    {
+      const double start = clock.Now();
+      while (host.IsWindowBusy(windowId) && clock.Now() - start < 10000)
+        clock.Step();
+      std::printf("busy for %.0f ms after closing\n", clock.Now() - start);
+    }
+    else if (command == "destroy")
+    {
+      host.DestroyWindow(windowId);
+      clock.Step();
+    }
+    else if (command == "open")
+    {
+      if (!host.OpenWindow(windowId, o.window))
+      {
+        std::fprintf(stderr, "qtui-player: %s\n", host.GetError().c_str());
+        return false;
+      }
+      clock.Step();
+    }
+    else if (command == "measure")
+      clock.BeginMeasure(arg + (rest.empty() ? "" : " " + rest));
+    else if (command == "end")
+      clock.EndMeasure();
+    else if (command == "print")
+      std::printf("%s%s%s\n", arg.c_str(), rest.empty() ? "" : " ", rest.c_str());
+    else
+    {
+      std::fprintf(stderr, "%s:%d: unknown command %s\n", o.script.c_str(), number,
+                   command.c_str());
+      return false;
+    }
+  }
+  clock.EndMeasure();
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -220,7 +511,20 @@ int main(int argc, char** argv)
   if (!CreateContext(options.device, options.width, options.height, display, context))
     return 2;
 
+  FILE* log = nullptr;
+  if (!options.log.empty())
+  {
+    log = std::fopen(options.log.c_str(), "w");
+    if (!log)
+    {
+      std::fprintf(stderr, "qtui-player: cannot write %s\n", options.log.c_str());
+      return 2;
+    }
+    backend.SetLog(log);
+  }
+
   KODI::QTUI::CQtUiHost host;
+  host.SetDevicePixelRatio(options.dpr > 0 ? options.dpr : options.height / 1080.0);
   if (!host.Initialize(display, context, options.width, options.height, &backend))
   {
     std::fprintf(stderr, "qtui-player: %s\n", host.GetError().c_str());
@@ -234,41 +538,26 @@ int main(int argc, char** argv)
   }
 
   // Simulated time: textures arrive within the frame that asked for them.
-  constexpr double FRAME_MS = 1000.0 / 60.0;
-  constexpr double MAX_MS = 30000.0;
-  const bool fixed = options.frames > 0 || options.timeMs > 0;
-  const int64_t start = 1000;
-  double now = start;
-  int frame = 0;
-  int draws = 0;
-  int idle = 0;
+  CClock clock(host, backend);
+  const double start = clock.Now();
   const auto wallStart = std::chrono::steady_clock::now();
-  while (true)
+  if (options.frames > 0 || options.timeMs > 0)
   {
-    bool drew = host.Frame(static_cast<int64_t>(now));
-    while (host.IsLoading())
-    {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      drew |= host.Frame(static_cast<int64_t>(now));
-    }
-    ++frame;
-    draws += drew;
-    idle = drew || host.IsAnimating() ? 0 : idle + 1;
-
-    if (options.frames > 0 && frame >= options.frames)
-      break;
-    if (options.timeMs > 0 && now - start >= options.timeMs)
-      break;
-    if (!fixed && idle >= options.idleFrames)
-      break;
-    if (!fixed && now - start >= MAX_MS)
-    {
+    clock.Step(false);
+    while ((options.frames <= 0 || clock.Frames() < options.frames) &&
+           (options.timeMs <= 0 || clock.Now() - start < options.timeMs))
+      clock.Step();
+  }
+  else
+  {
+    clock.Step(false);
+    clock.Settle(options.idleFrames, MAX_MS);
+    if (clock.Now() - start >= MAX_MS)
       std::fprintf(stderr, "qtui-player: still animating after %.0f ms; rendering anyway\n",
                    MAX_MS);
-      break;
-    }
-    now += FRAME_MS;
   }
+  if (!options.script.empty() && !RunScript(options, host, backend, clock))
+    return 2;
   const double wallMs =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wallStart)
           .count();
@@ -282,7 +571,9 @@ int main(int argc, char** argv)
   }
   std::fprintf(stderr,
                "qtui-player: %s: %d frames (%.0f ms simulated, %d drawn, %.0f ms real), %s\n",
-               options.window.c_str(), frame, now - start, draws, wallMs,
+               options.window.c_str(), clock.Frames(), clock.Now() - start, clock.Draws(), wallMs,
                options.out.c_str());
+  if (log)
+    std::fclose(log);
   return 0;
 }

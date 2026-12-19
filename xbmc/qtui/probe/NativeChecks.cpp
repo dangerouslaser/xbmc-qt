@@ -1,0 +1,432 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#include "NativeChecks.h"
+
+#include "QtUiHost.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <sys/stat.h>
+
+using namespace KODI::QTUI;
+
+namespace NATIVE_PROBE
+{
+
+int CNativeBackend::OpenList(int, const ListSpec& spec)
+{
+  if (spec.path.rfind("test://", 0) != 0)
+    return -1;
+  ++opened;
+  m_handles[m_next] = spec.path;
+  return m_next++;
+}
+
+void CNativeBackend::CloseList(int handle)
+{
+  closed += m_handles.erase(handle);
+}
+
+ListState CNativeBackend::GetListState(int handle)
+{
+  const List& list = lists[m_handles[handle]];
+  return {list.generation, list.updating};
+}
+
+std::vector<ListItem> CNativeBackend::GetListItems(int handle)
+{
+  return lists[m_handles[handle]].items;
+}
+
+std::string CNativeBackend::GetListItemLabel(int handle, int row, const std::string& label)
+{
+  const List& list = lists[m_handles[handle]];
+  auto it = list.labels.find(std::to_string(row) + ":" + label);
+  return it != list.labels.end() ? it->second : std::string();
+}
+
+bool CNativeBackend::DoListItemAction(int handle, int row, ItemAction action)
+{
+  actions.emplace_back(m_handles[handle], row, action);
+  return true;
+}
+
+bool CNativeBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
+{
+  builtins.emplace_back(windowId, builtin);
+  return true;
+}
+
+std::string CNativeBackend::Localize(int id)
+{
+  localized.push_back(id);
+  return id == 42 ? "forty-two" : std::string();
+}
+
+namespace
+{
+
+// Indicators are 20x20 squares in a row at the top: green when what they show holds.
+const char* NATIVE_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    id: root
+    property bool open
+    property bool busy
+    property color keyColor: "#ff0000"
+    property int toggles
+    property int resets
+    property bool executed
+
+    onOpenChanged: if (!open) { busy = true; closing.start() }
+    NumberAnimation {
+        id: closing
+        target: root; property: "opacity"; to: 0; duration: 300
+        onFinished: root.busy = false
+    }
+
+    component Indicator: Rectangle {
+        property int slot
+        property bool ok
+        x: slot * 30; y: 0; width: 20; height: 20
+        color: ok ? "#00ff00" : "#ff0000"
+    }
+
+    DirectoryModel {
+        id: items
+        path: "test://list"
+        onModelReset: root.resets++
+    }
+
+    ListView {
+        id: list
+        y: 100; width: 600; height: 50
+        orientation: ListView.Horizontal
+        model: items
+        focus: true
+        // The default highlight's SmoothedAnimations stop on a wall-clock timer.
+        highlightFollowsCurrentItem: false
+        delegate: Rectangle {
+            required property string label
+            required property string label2
+            width: 50; height: 50
+            color: "#0000ff"
+        }
+        Keys.onPressed: event => {
+            switch (event.key) {
+            case Qt.Key_Left: root.keyColor = "#00ff00"; break
+            case Qt.Key_Return: items.activate(currentIndex); break
+            case Qt.Key_Menu: items.contextMenu(currentIndex); break
+            case Qt.Key_Info: items.showInfo(currentIndex); break
+            case Qt.Key_MediaPlay: items.play(currentIndex); break
+            case Qt.Key_Home: root.executed = Kodi.execute("ActivateWindow(Videos)"); break
+            default: return
+            }
+            event.accepted = true
+        }
+    }
+
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name === "togglewatched") {
+                root.toggles++
+                action.accepted = true
+            }
+        }
+    }
+
+    Indicator { slot: 0; ok: list.activeFocus }
+    Rectangle { x: 30; width: 20; height: 20; color: root.keyColor }
+    Indicator { slot: 2; ok: items.status === DirectoryModel.Loading && items.count === 0 }
+    Indicator {
+        slot: 3
+        ok: {
+            if (items.status !== DirectoryModel.Ready || items.count !== 3 || list.count !== 3)
+                return false
+            const a = items.get(0), b = items.get(1), c = items.get(2)
+            return a.label === "a" && a.isFolder === true && a.mediaType === "movie"
+                && b.label2 === "B" && b.year === 2001 && b.rating === 7.5 && b.title === "Title b"
+                && b.plot === "Plot b" && b.duration === 5400 && b.playCount === 2
+                && b.art.poster === "big" && b.art.fanart === "red"
+                && c.resumePercent === 50 && c.season === 1 && c.episode === 2
+                && c.showTitle === "Show" && c.path === "test://c"
+                && items.info(1, "ListItem.Studio") === "Studio b"
+                && list.itemAtIndex(1) !== null && list.itemAtIndex(1).label2 === "B"
+        }
+    }
+    Indicator {
+        slot: 4
+        ok: list.count === 4 && list.currentItem !== null && list.currentItem.label === "c"
+            && items.get(2).label2 === "B2" && root.resets === 0
+    }
+    Indicator { slot: 5; ok: list.count === 2 && list.currentIndex === 1 && root.resets === 0 }
+    Indicator { slot: 6; ok: root.toggles === 1 }
+    Indicator { slot: 7; ok: Kodi.localize(42) === "forty-two" && root.executed }
+    Indicator { slot: 8; ok: image.status === Image.Ready }
+
+    Image {
+        id: image
+        x: 0; y: 40; width: 50; height: 30
+        sourceSize: Qt.size(50, 30)
+        source: Kodi.image("big")
+    }
+}
+)QML";
+
+// Converted windows: laid out in the skin's coordinates and scaled to the output.
+const char* CONVERTED_QML = R"QML(
+import QtQuick
+Item {
+    property bool open
+    property int skinWidth: 1920
+    property int skinHeight: 1080
+    Rectangle { x: 100; y: 100; width: 10; height: 10; color: "#00ff00" }
+    Text { x: 200; y: 100; text: "Kodi"; font.pixelSize: 40; color: "white" }
+}
+)QML";
+
+const char* SHADOWED_QML = R"QML(
+import QtQuick
+Item {
+    property bool open
+    property int skinWidth: 1920
+    property int skinHeight: 1080
+    Rectangle { width: 20; height: 20; color: "#ff00ff" }
+}
+)QML";
+
+bool Write(const std::string& path, const char* text)
+{
+  FILE* f = std::fopen(path.c_str(), "w");
+  if (!f)
+    return false;
+  std::fputs(text, f);
+  std::fclose(f);
+  return true;
+}
+
+ListItem Item(const std::string& label)
+{
+  ListItem item;
+  item.label = label;
+  item.path = "test://" + label;
+  return item;
+}
+
+std::string Str(const SRgba& p)
+{
+  char buf[40];
+  std::snprintf(buf, sizeof(buf), "(%d,%d,%d,%d)", p.r, p.g, p.b, p.a);
+  return buf;
+}
+
+bool Green(const SRgba& p)
+{
+  return p.r < 30 && p.g > 225 && p.b < 30 && p.a > 225;
+}
+
+} // namespace
+
+void Run(SProbe& probe)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  const auto check = probe.check;
+
+  char dirTemplate[] = "/tmp/qtui-native-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  mkdir((dir + "/native").c_str(), 0755);
+  Write(dir + "/native/Native.qml", NATIVE_QML);
+  Write(dir + "/Native.qml", SHADOWED_QML);
+  Write(dir + "/Converted.qml", CONVERTED_QML);
+  host.SetSkinDir(dir);
+
+  check(host.IsNativeWindow("Native") && host.HasWindow("Native") &&
+            !host.IsNativeWindow("Converted") && host.HasWindow("Converted"),
+        "native/<name>.qml is a native window", "");
+
+  // The scene's pixels are output pixels: indicator i is at (60 i + 20, 20) with ratio 2.
+  host.SetDevicePixelRatio(2.0);
+  auto indicator = [&probe](int slot) { return probe.pixel(slot * 60 + 20, 20); };
+
+  backend.lists["test://list"].updating = true;
+  check(host.OpenWindow(500, "Native"), "a native window opens", host.GetError());
+  probe.settle();
+  const SRgba corner = probe.pixel(10, 10);
+  check(!(corner.r > 200 && corner.b > 200), "the native file wins over the converted one",
+        Str(corner));
+  check(Green(indicator(0)), "the native root's focus scope has active focus",
+        Str(indicator(0)));
+  check(Green(indicator(2)), "a list being fetched is Loading and empty", Str(indicator(2)));
+  check(backend.opened == 1, "the model opens its list once",
+        std::to_string(backend.opened));
+
+  // Rows and their roles
+  ListItem a = Item("a");
+  a.isFolder = true;
+  a.mediaType = "movie";
+  ListItem b = Item("b");
+  b.label2 = "B";
+  b.title = "Title b";
+  b.plot = "Plot b";
+  b.year = 2001;
+  b.rating = 7.5;
+  b.duration = 5400;
+  b.playCount = 2;
+  b.art = {{"poster", "big"}, {"fanart", "red"}};
+  ListItem c = Item("c");
+  c.resumePercent = 50;
+  c.season = 1;
+  c.episode = 2;
+  c.showTitle = "Show";
+  auto& list = backend.lists["test://list"];
+  list.items = {a, b, c};
+  list.labels["1:ListItem.Studio"] = "Studio b";
+  list.updating = false;
+  list.generation = 1;
+  probe.settle();
+  check(Green(indicator(3)), "the model's rows, roles, get() and info()", Str(indicator(3)));
+  check(Green(indicator(8)), "Kodi.image() loads through the backend", Str(indicator(8)));
+  const auto request = probe.imageRequest("big");
+  check(request.first == 100 && request.second == 60,
+        "an image is decoded at sourceSize times the device pixel ratio",
+        std::to_string(request.first) + "x" + std::to_string(request.second));
+  check(!probe.loadedOnMainThread(), "images load on worker threads", "");
+
+  // Keys
+  check(host.SendAction(NavKey::Left, 1, "left"), "a handled key is accepted", "");
+  probe.settle();
+  check(Green(indicator(1)), "the key reached the focused item as Qt::Key_Left",
+        Str(indicator(1)));
+  check(!host.SendAction(NavKey::PageDown, 6, "pagedown"), "an unhandled key is not accepted",
+        "");
+  check(host.SendAction(NavKey::None, 300, "togglewatched") &&
+            !host.SendAction(NavKey::None, 301, "other"),
+        "other actions go to Kodi.actionTriggered, accepted by a handler only", "");
+  probe.settle();
+  check(Green(indicator(6)), "the action handler ran once", Str(indicator(6)));
+
+  // Updates keep the current item and are not resets.
+  host.SendAction(NavKey::Right, 2, "right");
+  host.SendAction(NavKey::Right, 2, "right");
+  ListItem x = Item("x");
+  ListItem b2 = b;
+  b2.label2 = "B2";
+  list.items = {x, a, b2, c};
+  list.generation = 2;
+  probe.settle();
+  check(Green(indicator(4)),
+        "an insertion and a change are applied in place; the current item stays",
+        Str(indicator(4)));
+  list.items = {x, c};
+  list.generation = 3;
+  probe.settle();
+  check(Green(indicator(5)), "removals keep the current item", Str(indicator(5)));
+
+  // Item actions on the current row (c, row 1)
+  backend.actions.clear();
+  const bool handled = host.SendAction(NavKey::Select, 7, "select") &&
+                       host.SendAction(NavKey::ContextMenu, 117, "contextmenu") &&
+                       host.SendAction(NavKey::Info, 11, "info") &&
+                       host.SendAction(NavKey::Play, 79, "play");
+  const bool actionsOk =
+      backend.actions.size() == 4 &&
+      backend.actions[0] == std::make_tuple(std::string("test://list"), 1, ItemAction::Activate) &&
+      std::get<2>(backend.actions[1]) == ItemAction::ContextMenu &&
+      std::get<2>(backend.actions[2]) == ItemAction::Info &&
+      std::get<2>(backend.actions[3]) == ItemAction::Play;
+  check(handled && actionsOk, "item actions reach the backend for the current row",
+        std::to_string(backend.actions.size()) + " actions");
+
+  backend.builtins.clear();
+  host.SendAction(NavKey::Home, 159, "firstpage");
+  probe.settle();
+  check(backend.builtins.size() == 1 && backend.builtins[0].first == 500 &&
+            backend.builtins[0].second == "ActivateWindow(Videos)" && Green(indicator(7)),
+        "Kodi.execute() and Kodi.localize() go to the backend for the input window", "");
+
+  check(probe.countDraws(100) == 0 && !host.IsAnimating(), "an idle native window draws nothing",
+        "");
+
+  // Closing: the root keeps the window busy until its transition ends.
+  host.CloseWindow(500);
+  probe.countDraws(1);
+  check(host.IsWindowBusy(500) && host.IsAnimating(), "a closing native window is busy", "");
+  probe.advance(400);
+  check(!host.IsWindowBusy(500), "it is no longer busy once its transition ended", "");
+  host.DestroyWindow(500);
+  probe.countDraws(2);
+  check(backend.closed == backend.opened, "destroying the window closes its lists",
+        std::to_string(backend.closed) + " of " + std::to_string(backend.opened));
+
+  // Converted windows look the same at any ratio: (100, 100) in a 1920x1080 skin is
+  // (200, 200) in a 3840x2160 output.
+  std::vector<SRgba> pixels[2];
+  for (const double ratio : {1.0, 2.0})
+  {
+    host.SetDevicePixelRatio(ratio);
+    host.OpenWindow(501, "Converted");
+    probe.settle();
+    auto& out = pixels[ratio == 2.0 ? 1 : 0];
+    for (const auto& [px, py] : std::vector<std::pair<int, int>>{
+             {205, 205}, {195, 205}, {225, 205}, {420, 240}, {460, 250}, {500, 230}})
+      out.push_back(probe.pixel(px, py));
+    host.DestroyWindow(501);
+    probe.settle();
+  }
+  bool same = Green(pixels[0][0]) && !Green(pixels[0][1]);
+  for (size_t i = 0; i < pixels[0].size(); ++i)
+    same = same && std::abs(pixels[0][i].r - pixels[1][i].r) <= 8 &&
+           std::abs(pixels[0][i].a - pixels[1][i].a) <= 8;
+  check(same, "a converted window renders the same at ratios 1 and 2",
+        Str(pixels[0][0]) + " " + Str(pixels[1][0]));
+
+  // The native Home, idle: deployed by the caller with its shaders baked.
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP the native Home (QTUI_NATIVE_SKIN is not set)\n");
+    host.SetDevicePixelRatio(1.0);
+    return;
+  }
+  for (const char* condition :
+       {"!Skin.HasSetting(HomeMenuNoMovieButton)", "!Skin.HasSetting(HomeMenuNoTVShowButton)"})
+    probe.setBool(condition, true);
+  host.SetSkinDir(skin);
+  host.SetDevicePixelRatio(2.0);
+  check(host.IsNativeWindow("Home") && host.OpenWindow(10000, "Home"), "the native Home opens",
+        host.GetError());
+  probe.settle();
+  const auto t0 = std::chrono::steady_clock::now();
+  const int draws = probe.countDraws(300);
+  const double idleMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
+      300;
+  check(draws == 0 && !host.IsAnimating(), "the idle native Home draws nothing",
+        std::to_string(draws) + " draws in 300 frames, " + std::to_string(idleMs) +
+            " ms per idle frame");
+  check(host.SendAction(NavKey::Down, 4, "down") && host.SendAction(NavKey::Back, 92, "back"),
+        "Home takes navigation and Back", "");
+  probe.settle();
+  check(probe.countDraws(100) == 0 && !host.IsAnimating(), "and is idle again after moving", "");
+  host.CloseWindow(10000);
+  probe.countDraws(1);
+  check(host.IsWindowBusy(10000), "Home is busy while it closes", "");
+  probe.advance(600);
+  check(!host.IsWindowBusy(10000), "and done after its transition", "");
+  host.DestroyWindow(10000);
+  probe.settle();
+  host.SetDevicePixelRatio(1.0);
+}
+
+} // namespace NATIVE_PROBE

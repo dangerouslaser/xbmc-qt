@@ -10,6 +10,7 @@
 
 #include "QtUiBackend.h"
 
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <string>
@@ -44,6 +45,21 @@ public:
   uint32_t GetColor(const std::string& name) override;
   bool LoadImage(const std::string& url, int maxWidth, int maxHeight, Image& image) override;
 
+  int OpenList(int windowId, const ListSpec& spec) override;
+  void CloseList(int handle) override;
+  ListState GetListState(int handle) override;
+  std::vector<ListItem> GetListItems(int handle) override;
+  std::string GetListItemLabel(int handle, int row, const std::string& label) override;
+  bool DoListItemAction(int handle, int row, ItemAction action) override;
+  bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
+  std::string Localize(int id) override;
+
+  //! Simulated time in ms, for lists that take time to load.
+  void SetClock(double ms) { m_clock = ms; }
+  //! Built-ins and item actions are written here, one per line; may be null.
+  void SetLog(FILE* log) { m_log = log; }
+  void Log(const std::string& line);
+
   //! Evaluate a condition or resolve a label directly; for tests.
   bool Evaluate(const std::string& expression, const ItemRef& item = {});
   std::string Resolve(const std::string& label, const ItemRef& item = {});
@@ -60,6 +76,19 @@ private:
   {
     ContainerState state;
     std::vector<Item> items;
+  };
+  struct FixtureList
+  {
+    std::vector<ListItem> items;
+    std::vector<std::unordered_map<std::string, std::string>> labels; //!< per item, lower-case
+    double delay{0}; //!< ms from opening until the items are there
+  };
+  struct OpenedList
+  {
+    std::string path;
+    int limit{0};
+    double readyAt{0};
+    bool open{false};
   };
   struct VariableValue
   {
@@ -89,6 +118,10 @@ private:
   std::unordered_map<int, Container> m_containers;
   std::unordered_map<int, std::vector<ChildInfo>> m_groups;
   std::unordered_map<std::string, std::string> m_images; //!< read by worker threads
+  std::unordered_map<std::string, FixtureList> m_lists;
+  std::vector<OpenedList> m_opened;
+  double m_clock{0};
+  FILE* m_log{nullptr};
 
   std::vector<std::shared_ptr<Node>> m_boolHandles;
   std::map<std::string, int> m_boolIndex;
