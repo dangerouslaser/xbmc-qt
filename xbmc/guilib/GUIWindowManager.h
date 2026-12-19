@@ -123,6 +123,11 @@ public:
    Returns true only if it has rendered something.
    */
   bool Render();
+  /*!
+   * \brief When Render() draws nothing because the scene presents pages of its own, draw the
+   * page on screen for a capture; nothing presents it.
+   */
+  bool RenderPresentedPage();
 
   void RenderEx() const;
 

@@ -908,6 +908,7 @@ void CApplication::Render()
   const auto appPower = GetComponent<CApplicationPowerHandling>();
 
   bool hasRendered = false;
+  bool capturedOnly = false;
 
   // Whether externalplayer is playing and we're unfocused
   bool extPlayerActive = appPlayer->IsExternalPlaying() && !m_AppFocused;
@@ -948,6 +949,13 @@ void CApplication::Render()
     // execute post rendering actions (finalize window closing)
     CServiceBroker::GetGUI()->GetWindowManager().AfterRender();
 
+    // a frame that drew nothing for a GUI presented outside the main loop: a capture reads
+    // what is on screen, drawn here and not presented
+    if (const auto captureService = CServiceBroker::GetCaptureService();
+        !hasRendered && captureService &&
+        !captureService->TakeActive(KODI::RENDERING::CAPTURE::CaptureContent::COMPOSITE).empty())
+      capturedOnly = CServiceBroker::GetGUI()->GetWindowManager().RenderPresentedPage();
+
     m_lastRenderTime = std::chrono::steady_clock::now();
   }
 
@@ -965,7 +973,7 @@ void CApplication::Render()
   // serve pending requests from the finished frame, then fail any left
   // unserved. Both need a frame that really drew: on a skipped frame nothing
   // could be served, so FrameComplete would kill live requests.
-  if (hasRendered)
+  if (hasRendered || capturedOnly)
   {
     ServiceCaptureTaps(*appPlayer);
     if (const auto captureService = CServiceBroker::GetCaptureService())

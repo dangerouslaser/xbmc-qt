@@ -1468,6 +1468,15 @@ void CGUIWindowManager::RenderEx() const
   */
 }
 
+bool CGUIWindowManager::RenderPresentedPage()
+{
+#ifdef HAVE_QTUI
+  return m_qtUi->PublishesPages() && m_qtUi->DrawShownPage();
+#else
+  return false;
+#endif
+}
+
 bool CGUIWindowManager::Render()
 {
   assert(CServiceBroker::GetAppMessenger()->IsProcessThread());

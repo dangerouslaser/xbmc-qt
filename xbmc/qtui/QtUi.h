@@ -106,6 +106,8 @@ public:
 
   //! The scene's pages go to the screen without the main loop, which then renders nothing.
   bool PublishesPages() const { return m_publishing; }
+  //! While pages are published: draw the one on screen, which the main loop does not present.
+  bool DrawShownPage();
 
 private:
   enum class Kind

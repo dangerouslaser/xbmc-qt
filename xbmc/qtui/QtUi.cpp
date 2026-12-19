@@ -42,6 +42,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -208,8 +209,14 @@ public:
       times->taken = SteadyNs();
       m_host.PageTaken();
     };
-    page.decided = [this, times, timeNs, periodNs = m_periodNs](bool shown, int64_t shownNs)
+    page.decided = [this, times, timeNs, periodNs = m_periodNs,
+                    hold = page.hold](bool shown, int64_t shownNs)
     {
+      if (shown)
+      {
+        std::lock_guard lock(m_shownLock);
+        m_shown = *std::static_pointer_cast<CQtUiBuffer>(hold);
+      }
       if (!times->taken)
         m_host.PageTaken();
       m_host.PageShown(shown, shown && shownNs - timeNs > periodNs / 2);
@@ -231,6 +238,18 @@ public:
   //! KODI_FRAME_STATS: the scene took a key pressed at \p ns; the next page shows it.
   void KeyTaken(int64_t ns) { m_keyNs = ns; }
 
+  //! The page shown last, held.
+  CQtUiBuffer Shown()
+  {
+    std::lock_guard lock(m_shownLock);
+    return m_shown;
+  }
+  void ForgetShown()
+  {
+    std::lock_guard lock(m_shownLock);
+    m_shown.Reset();
+  }
+
 private:
   //! Of a page, from SteadyNs()
   struct STimes
@@ -245,6 +264,8 @@ private:
   KODI::WINDOWING::IGuiPageSink& m_sink;
   std::atomic<int64_t> m_keyNs{0};
   int64_t m_periodNs{16'666'667};
+  std::mutex m_shownLock;
+  CQtUiBuffer m_shown;
 };
 
 CQtUi::CQtUi(CGUIWindowManager& windowManager)
@@ -467,6 +488,7 @@ void CQtUi::StopPublishing()
     return;
   m_host->StopPresenting();
   m_sink->ClosePages();
+  m_publisher->ForgetShown();
   m_publishing = false;
   m_windowManager.MarkDirty();
 }
@@ -810,6 +832,12 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
       m_drawnTexture = m_import->Texture(m_drawn);
     }
   }
+  else if (m_publishing && m_drawn)
+  {
+    // drawn for a capture (DrawShownPage())
+    m_drawn.Reset();
+    m_drawnTexture = 0;
+  }
 
   for (Window& entry : m_windows)
   {
@@ -935,6 +963,19 @@ void CQtUi::RenderPass(CGUIWindow* activeWindow,
   }
   if (!drawn)
     DrawScene();
+}
+
+bool CQtUi::DrawShownPage()
+{
+  if (!m_publishing)
+    return false;
+  // held until the next frame, as a buffer drawn when not publishing
+  m_drawn = m_publisher->Shown();
+  m_drawnTexture = m_drawn ? m_import->Texture(m_drawn) : 0;
+  if (!m_drawnTexture)
+    return false;
+  DrawScene();
+  return true;
 }
 
 void CQtUi::DrawScene() const
