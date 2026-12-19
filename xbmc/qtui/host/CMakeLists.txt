@@ -9,6 +9,11 @@ target_sources(qtuiplatform PRIVATE QtUiPlatform.cpp QtUiPlatform.h)
 set_target_properties(qtuiplatform PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(qtuiplatform PRIVATE QT_NO_KEYWORDS)
 target_link_libraries(qtuiplatform PRIVATE Qt6::Core Qt6::Gui Qt6::GuiPrivate PkgConfig::QTUI_EGL)
+# Lets Qt render with Vulkan on an instance the host creates. Off for Kodi.
+option(QTUI_VULKAN "Qt platform plugin provides a Vulkan instance" OFF)
+if(QTUI_VULKAN)
+  target_compile_definitions(qtuiplatform PRIVATE QTUI_VULKAN)
+endif()
 
 # Material shaders, compiled by the host tool qsb and compiled into the library.
 find_program(QTUI_QSB qsb

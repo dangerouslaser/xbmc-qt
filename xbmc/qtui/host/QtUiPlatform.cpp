@@ -29,6 +29,9 @@
 #include <QtGui/qpa/qplatformservices.h>
 #include <QtGui/qpa/qplatformwindow.h>
 #include <QtGui/qpa/qwindowsysteminterface.h>
+#ifdef QTUI_VULKAN
+#include <QtGui/private/qbasicvulkanplatforminstance_p.h>
+#endif
 
 namespace
 {
@@ -146,6 +149,23 @@ private:
   QSurfaceFormat m_format;
 };
 
+#ifdef QTUI_VULKAN
+// Adopts the VkInstance the host hands to QVulkanInstance::setVkInstance(). Nothing is presented.
+class CVulkanInstance : public QBasicPlatformVulkanInstance
+{
+public:
+  explicit CVulkanInstance(QVulkanInstance* instance) : m_instance(instance)
+  {
+    loadVulkanLibrary(QStringLiteral("vulkan"), 1);
+  }
+  void createOrAdoptInstance() override { initInstance(m_instance, {}); }
+  bool supportsPresent(VkPhysicalDevice, uint32_t, QWindow*) override { return false; }
+
+private:
+  QVulkanInstance* m_instance;
+};
+#endif
+
 class CIntegration : public QPlatformIntegration
 {
 public:
@@ -180,6 +200,13 @@ public:
   {
     return new CGLContext;
   }
+
+#ifdef QTUI_VULKAN
+  QPlatformVulkanInstance* createPlatformVulkanInstance(QVulkanInstance* instance) const override
+  {
+    return new CVulkanInstance(instance);
+  }
+#endif
 
   QPlatformOffscreenSurface* createPlatformOffscreenSurface(
       QOffscreenSurface* surface) const override
