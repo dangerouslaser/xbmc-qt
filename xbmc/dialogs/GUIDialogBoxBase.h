@@ -49,8 +49,13 @@ protected:
   std::string GetLocalized(const CVariant &var) const;
 
   void Process(unsigned int currentTime, CDirtyRegionList &dirtyregions) override;
+#ifdef HAVE_QTUI
+  void DoProcess(unsigned int currentTime, CDirtyRegionList& dirtyregions) override;
+#endif
   void OnInitWindow() override;
   void OnDeinitWindow(int nextWindowID) override;
+  //! Gives the heading, text and choices to their controls.
+  void SetLabels();
 
   bool m_bConfirmed;
   bool m_hasTextbox;

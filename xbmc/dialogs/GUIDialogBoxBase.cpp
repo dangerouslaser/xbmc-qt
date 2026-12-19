@@ -9,7 +9,9 @@
 #include "GUIDialogBoxBase.h"
 
 #include "ServiceBroker.h"
+#include "guilib/GUIComponent.h"
 #include "guilib/GUIMessage.h"
+#include "guilib/GUIWindowManager.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "utils/StringUtils.h"
@@ -115,33 +117,50 @@ void CGUIDialogBoxBase::SetChoice(int iButton, const CVariant &choice) // iButto
 void CGUIDialogBoxBase::Process(unsigned int currentTime, CDirtyRegionList &dirtyregions)
 {
   if (m_bInvalidated)
-  { // take a copy of our labels to save holding the lock for too long
-    std::string heading, text;
-    std::vector<std::string> choices;
-    choices.reserve(DIALOG_MAX_CHOICES);
-    {
-      std::unique_lock lock(m_section);
-      heading = m_strHeading;
-      text = m_text;
-      for (const std::string& choice : m_strChoices)
-        choices.push_back(choice);
-    }
-    SET_CONTROL_LABEL(CONTROL_HEADING, heading);
-    if (m_hasTextbox)
-    {
-      SET_CONTROL_LABEL(CONTROL_TEXTBOX, text);
-    }
-    else
-    {
-      std::vector<std::string> lines = StringUtils::Split(text, "\n", DIALOG_MAX_LINES);
-      lines.resize(DIALOG_MAX_LINES);
-      for (size_t i = 0 ; i < lines.size(); ++i)
-        SET_CONTROL_LABEL(CONTROL_LINES_START + i, lines[i]);
-    }
-    for (size_t i = 0 ; i < choices.size() ; ++i)
-      SET_CONTROL_LABEL(CONTROL_CHOICES_START + i, choices[i]);
-  }
+    SetLabels();
   CGUIDialog::Process(currentTime, dirtyregions);
+}
+
+#ifdef HAVE_QTUI
+void CGUIDialogBoxBase::DoProcess(unsigned int currentTime, CDirtyRegionList& dirtyregions)
+{
+  // a native window's controls are not processed, but its QML shows their labels
+  if (m_bInvalidated && CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+  {
+    SetLabels();
+    m_bInvalidated = false;
+  }
+  CGUIDialog::DoProcess(currentTime, dirtyregions);
+}
+#endif
+
+void CGUIDialogBoxBase::SetLabels()
+{
+  // take a copy of our labels to save holding the lock for too long
+  std::string heading, text;
+  std::vector<std::string> choices;
+  choices.reserve(DIALOG_MAX_CHOICES);
+  {
+    std::unique_lock lock(m_section);
+    heading = m_strHeading;
+    text = m_text;
+    for (const std::string& choice : m_strChoices)
+      choices.push_back(choice);
+  }
+  SET_CONTROL_LABEL(CONTROL_HEADING, heading);
+  if (m_hasTextbox)
+  {
+    SET_CONTROL_LABEL(CONTROL_TEXTBOX, text);
+  }
+  else
+  {
+    std::vector<std::string> lines = StringUtils::Split(text, "\n", DIALOG_MAX_LINES);
+    lines.resize(DIALOG_MAX_LINES);
+    for (size_t i = 0 ; i < lines.size(); ++i)
+      SET_CONTROL_LABEL(CONTROL_LINES_START + i, lines[i]);
+  }
+  for (size_t i = 0 ; i < choices.size() ; ++i)
+    SET_CONTROL_LABEL(CONTROL_CHOICES_START + i, choices[i]);
 }
 
 void CGUIDialogBoxBase::OnInitWindow()
