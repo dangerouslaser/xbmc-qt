@@ -126,7 +126,9 @@ FocusScope {
         id: content
 
         x: menu.x + menu.width + 64 + (1 - home.reveal) * 260
-        width: home.width - x
+        // As wide as beside the rail: it moves with the menu and the
+        // reveal, and resizing it would lay out every section's rows anew.
+        width: home.width - menu.railWidth - 64
         height: home.height - y
         opacity: home.reveal
 
