@@ -115,6 +115,8 @@ void KODI::QTUI::ReadRow(const CGUIListItem& listItem, int contextWindow, ItemRo
     row.rating = tag.GetRating().rating;
     row.duration = static_cast<int>(tag.GetDuration());
     row.playCount = tag.GetPlayCount();
+    row.totalEpisodes = static_cast<int>(item.GetProperty("totalepisodes").asInteger());
+    row.watchedEpisodes = static_cast<int>(item.GetProperty("watchedepisodes").asInteger());
     const CBookmark resume = tag.GetResumePoint();
     if (resume.IsPartWay())
       row.resumePercent =

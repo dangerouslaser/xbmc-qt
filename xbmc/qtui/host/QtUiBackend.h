@@ -135,6 +135,8 @@ struct ListState
   X(rating, Number, 0.0f) \
   X(duration, Int, 0) /* seconds */ \
   X(playCount, Int, 0) \
+  X(totalEpisodes, Int, 0) /* a show's or season's */ \
+  X(watchedEpisodes, Int, 0) \
   X(resumePercent, Number, 0.0f) \
   X(isPlaying, Bool, false)
 
