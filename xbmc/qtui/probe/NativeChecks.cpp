@@ -415,8 +415,9 @@ void Run(SProbe& probe)
   check(draws == 0 && !host.IsAnimating(), "the idle native Home draws nothing",
         std::to_string(draws) + " draws in 300 frames, " + std::to_string(idleMs) +
             " ms per idle frame");
-  check(host.SendAction(NavKey::Down, 4, "down") && host.SendAction(NavKey::Back, 92, "back"),
-        "Home takes navigation and Back", "");
+  check(host.SendAction(NavKey::Down, 4, "down") && host.SendAction(NavKey::Up, 3, "up") &&
+            !host.SendAction(NavKey::Back, 92, "back") && !host.SendAction(NavKey::Left, 1, "left"),
+        "Home takes navigation and leaves Back and Left at its menu to Kodi", "");
   probe.settle();
   check(probe.countDraws(100) == 0 && !host.IsAnimating(), "and is idle again after moving", "");
   host.CloseWindow(10000);

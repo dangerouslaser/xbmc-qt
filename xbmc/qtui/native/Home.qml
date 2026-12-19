@@ -181,10 +181,4 @@ FocusScope {
         }
         onEnterContent: home.enterContent()
     }
-
-    // Back on Home goes nowhere.
-    Keys.onPressed: event => {
-        if (event.key === Qt.Key_Back)
-            event.accepted = true
-    }
 }

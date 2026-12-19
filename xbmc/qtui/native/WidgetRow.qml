@@ -152,9 +152,13 @@ FocusScope {
                 row.items.play(currentIndex)
                 break
             case Qt.Key_Home:
+                if (currentIndex === 0)
+                    return
                 currentIndex = 0
                 break
             case Qt.Key_End:
+                if (currentIndex === count - 1)
+                    return
                 currentIndex = count - 1
                 break
             case Qt.Key_Back:

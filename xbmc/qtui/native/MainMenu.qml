@@ -145,7 +145,10 @@ FocusScope {
 
         Keys.onReturnPressed: menu.run(currentItem.spec)
         Keys.onEnterPressed: menu.run(currentItem.spec)
-        Keys.onRightPressed: menu.enterContent()
+        Keys.onRightPressed: event => {
+            menu.enterContent()
+            event.accepted = !menu.activeFocus
+        }
         Keys.onUpPressed: event => {
             if (currentIndex > 0)
                 event.accepted = false
@@ -218,12 +221,16 @@ FocusScope {
                 Keys.onLeftPressed: event => {
                     if (index > 0)
                         repeater.itemAt(index - 1).forceActiveFocus()
+                    else
+                        event.accepted = false
                 }
                 Keys.onRightPressed: event => {
-                    if (index < repeater.count - 1)
+                    if (index < repeater.count - 1) {
                         repeater.itemAt(index + 1).forceActiveFocus()
-                    else
+                    } else {
                         menu.enterContent()
+                        event.accepted = !button.activeFocus
+                    }
                 }
                 Keys.onUpPressed: {
                     list.currentIndex = list.count - 1
