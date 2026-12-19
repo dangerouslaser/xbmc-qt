@@ -305,7 +305,20 @@ private:
   void PresentWithPresenter();
   // Presenter thread: one refresh.
   bool PresenterRefresh();
+  // With no video the presenter commits the GUI pages the main loop draws.
+  bool PresenterGuiSteady(bool videoLayer) const;
+  void EngageGuiPresenter();
+  // Main thread, the presenter engaged with no video: the page drawn is published.
+  void PresentGuiWithPresenter(bool rendered);
+  // Main thread: the fates of the pages published, for the frame statistics.
+  void SettleGuiPages();
+  void GuiPageNotShown();
+  // Presenter thread: one GUI page.
+  bool PresenterGuiRefresh();
   std::unique_ptr<CDVPresenter> m_presenter;
+  bool m_presenterGui{false};
+  CGuiPageMailbox m_guiPages;
+  uint64_t m_guiPageSerial{0};
   CDVGuiMailbox m_guiMailbox;
   std::atomic<IDVPresenterSource*> m_presenterSource{nullptr};
   std::mutex m_presenterPlacement;

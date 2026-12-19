@@ -277,6 +277,25 @@ void DVBRIDGE::RequestScanoutDump(const std::string& path)
 bool CWinSystemGbmGLESContext::GetNextPresentation(int64_t& timeNs, int64_t& periodNs)
 {
 #ifdef HAVE_DVBRIDGE
+  if (m_presenter && m_presenter->Engaged() && m_presenterGui)
+  {
+    // A page waiting or being committed is shown first: the next one a refresh later.
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+      uint64_t sequence = 0, ns = 0, again = 0, againNs = 0;
+      if (!m_DRM->VBlank(sequence, ns))
+        return false;
+      const bool queued = m_guiPages.Undecided();
+      if (!m_DRM->VBlank(again, againNs))
+        return false;
+      if (again != sequence)
+        continue;
+      periodNs = m_presenterPeriodNs;
+      timeNs = static_cast<int64_t>(ns) + (queued ? 2 : 1) * periodNs;
+      return true;
+    }
+    return false;
+  }
   if (m_presenter && m_presenter->Engaged())
     return m_presenter->NextPresentation(timeNs, periodNs);
 #endif
@@ -306,7 +325,8 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 
   if (m_presenter)
   {
-    if (m_presenter->Engaged() && !PresenterSteady(false))
+    if (m_presenter->Engaged() &&
+        !(m_presenterGui ? PresenterGuiSteady(videoLayer) : PresenterSteady(false)))
       HoldPresenter("the output changes");
     if (m_presenterWasEngaged && !m_presenter->Engaged())
       ResumeFromPresenter();
@@ -394,6 +414,13 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
     m_dvModesetDeferred = false;
     CLog::Log(LOGINFO, "DVBridge: native output did not start, committing the refresh change alone");
   }
+
+  if (m_presenter && m_presenter->Engaged() && m_presenterGui)
+  {
+    PresentGuiWithPresenter(rendered);
+    sendPendingDisplayReset();
+    return;
+  }
 #endif
 
   if (rendered || videoLayer)
@@ -436,6 +463,10 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 
     CFrameStats::Enter(CFrameStats::Phase::PRESENT_COMMIT);
     CWinSystemGbm::FlipPage(rendered, videoLayer, async);
+#ifdef HAVE_DVBRIDGE
+    if (m_presenter && rendered && m_presenterRetry.IsTimePast() && PresenterGuiSteady(videoLayer))
+      EngageGuiPresenter();
+#endif
   }
   else
   {
@@ -549,14 +580,20 @@ bool CWinSystemGbmGLESContext::PresenterSteady(bool engaging) const
          (!engaging || drm->DVScanoutStable());
 }
 
+namespace
+{
+int64_t RefreshPeriodNs(const drmModeModeInfo* mode)
+{
+  return mode && mode->clock ? int64_t{mode->htotal} * mode->vtotal * 1000000 / mode->clock : 0;
+}
+} // namespace
+
 void CWinSystemGbmGLESContext::EngagePresenter()
 {
-  const drmModeModeInfo* mode = m_DRM->GetSelectedMode();
-  m_presenterPeriodNs = mode && mode->clock ? int64_t{mode->htotal} * mode->vtotal * 1000000 /
-                                                  mode->clock
-                                            : 0;
+  m_presenterPeriodNs = RefreshPeriodNs(m_DRM->GetSelectedMode());
   if (m_presenterPeriodNs <= 0)
     return;
+  m_presenterGui = false;
   m_guiBuffers[m_guiSlot].clean = m_guiFboClean;
   m_guiMailbox.Start({m_guiSlot, m_guiFboClean, m_guiWrites});
   m_guiSlotDrawn = false;
@@ -578,8 +615,15 @@ void CWinSystemGbmGLESContext::HoldPresenter(const char* reason)
 void CWinSystemGbmGLESContext::ResumeFromPresenter()
 {
   HoldPresenter("resumed");
+  if (m_presenterGui)
+  {
+    SettleGuiPages();
+    // A page the presenter did not take is drawn again and committed here.
+    if (m_guiPages.Withdraw())
+      GuiPageNotShown();
+  }
   // The newest complete GUI: one drawn this frame and not yet published, else the last published.
-  if (m_guiSlotDrawn)
+  else if (m_guiSlotDrawn)
     m_guiSlot = m_guiDrawSlot;
   else
   {
@@ -611,6 +655,8 @@ void CWinSystemGbmGLESContext::PresentWithPresenter()
 
 bool CWinSystemGbmGLESContext::PresenterRefresh()
 {
+  if (m_presenterGui)
+    return PresenterGuiRefresh();
   using clock = std::chrono::steady_clock;
   const auto ms = [](clock::duration duration)
   { return std::chrono::duration<double, std::milli>(duration).count(); };
@@ -681,6 +727,118 @@ bool CWinSystemGbmGLESContext::PresenterRefresh()
 
   if (drm->VBlank(sequence, vblank))
     m_presenter->Shown(sequence, vblank, m_presenterPeriodNs);
+  m_presenter->Account(refreshed);
+  return true;
+}
+
+bool CWinSystemGbmGLESContext::PresenterGuiSteady(bool videoLayer) const
+{
+  const auto& player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+  return std::dynamic_pointer_cast<CDRMAtomic>(m_DRM) && !m_DRM->UseVrr() && !m_dvBridge &&
+         !m_dvState.Captured() && !m_dvMenu && !m_dvExitPending && !m_dvRestorePending &&
+         !m_dvModesetDeferred && !videoLayer && !m_videoLayerBridge && player &&
+         !player->IsPlayingVideo() && !player->IsRenderingVideo();
+}
+
+void CWinSystemGbmGLESContext::EngageGuiPresenter()
+{
+  m_presenterPeriodNs = RefreshPeriodNs(m_DRM->GetSelectedMode());
+  if (m_presenterPeriodNs <= 0)
+    return;
+  // The main loop's own last commit is accounted to it before the presenter commits.
+  m_DRM->FinishReports();
+  m_presenterGui = true;
+  m_presenterWasEngaged = true;
+  m_presenter->Engage();
+}
+
+void CWinSystemGbmGLESContext::PresentGuiWithPresenter(bool rendered)
+{
+  SettleGuiPages();
+  if (!rendered)
+  {
+    // Nothing new: nothing is committed, and the presenter sleeps.
+    CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
+    KODI::TIME::Sleep(10ms);
+    return;
+  }
+  if (!m_eglContext.TrySwapBuffers())
+  {
+    CEGLUtils::Log(LOGERROR, "eglSwapBuffers failed");
+    throw std::runtime_error("eglSwapBuffers failed");
+  }
+  // The surface keeps its three newest pages: the one shown, the one being committed and this
+  // one. Implicit sync: the commit waits in the kernel for the drawing of the page.
+  gbm_bo* bo = m_GBM->GetDevice().GetSurface().LockFrontBuffer().Get();
+  uint64_t sequence = 0, ns = 0;
+  m_DRM->VBlank(sequence, ns);
+  CFrameStats::Committed(sequence);
+  const uint64_t serial = ++m_guiPageSerial;
+  m_guiPages.Publish({bo, serial});
+  m_presenter->MainDone();
+  // Taken, it is committed after the page before it was shown: the next page is drawn meanwhile.
+  CFrameStats::CScope stats(CFrameStats::Phase::PRESENT_WAIT);
+  while (m_presenter->Engaged() && !m_guiPages.WaitTaken(serial, 20ms))
+    ;
+}
+
+void CWinSystemGbmGLESContext::SettleGuiPages()
+{
+  CGuiPageMailbox::Fate fate;
+  while (m_guiPages.TakeFate(fate))
+  {
+    if (fate.shown)
+      CFrameStats::Flipped(fate.sequence);
+    else
+      GuiPageNotShown();
+  }
+}
+
+void CWinSystemGbmGLESContext::GuiPageNotShown()
+{
+  uint64_t sequence = 0, ns = 0;
+  m_DRM->VBlank(sequence, ns);
+  CFrameStats::Flipped(sequence);
+  CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
+}
+
+bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
+{
+  using clock = std::chrono::steady_clock;
+  const auto ms = [](clock::duration duration)
+  { return std::chrono::duration<double, std::milli>(duration).count(); };
+  auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
+  if (!drm)
+    return false;
+  CDVPresenter::Refreshed refreshed;
+  auto page = m_guiPages.Take();
+  if (!page)
+  {
+    const auto start = clock::now();
+    if (!m_presenter->WaitMain())
+      return true;
+    refreshed.waitMainMs = ms(clock::now() - start);
+    page = m_guiPages.Take();
+    if (!page)
+      return true;
+  }
+  refreshed.guiNew = true;
+
+  const auto commit = clock::now();
+  const bool shown = drm->CommitPage(page->bo, true, false, false);
+  refreshed.commitMs = ms(clock::now() - commit);
+  uint64_t sequence = 0, vblank = 0;
+  drm->VBlank(sequence, vblank);
+  m_guiPages.Decided({page->serial, shown, sequence});
+  if (!shown)
+  {
+    CLog::Log(LOGWARNING, "Presenter: the GUI commit failed");
+    return false;
+  }
+  refreshed.committed = true;
+  // A GUI that did not change for longer than a refresh missed nothing meanwhile.
+  m_presenter->Shown(sequence, vblank, m_presenterPeriodNs,
+                     refreshed.waitMainMs * 1e6 < 1.5 * m_presenterPeriodNs);
   m_presenter->Account(refreshed);
   return true;
 }

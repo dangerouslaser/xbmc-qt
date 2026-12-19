@@ -101,6 +101,8 @@ public:
 
   //! The vertical blank count and its time (CLOCK_MONOTONIC)
   bool VBlank(uint64_t& sequence, uint64_t& ns) const;
+  //! KODI_FRAME_STATS: the nonblocking commits not yet reported are, once shown
+  void FinishReports() { ReportFlips(true); }
 
   //! KODI_PRESENT_THREAD: called before a change to the display's state; it parks the
   //! presenter thread when another thread makes the change.
@@ -159,7 +161,7 @@ private:
   bool IsReplacedByVrrMode(const drmModeModeInfo& mode) const;
   void PrintDrmDeviceInfo(drmDevicePtr device);
 
-  void ReportFlips();
+  void ReportFlips(bool wait = false);
 
   std::function<void()> m_claim;
   int m_renderFd{-1};

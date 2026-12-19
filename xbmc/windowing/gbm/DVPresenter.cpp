@@ -100,6 +100,7 @@ void CDVPresenter::Park(const char* reason)
     return;
   m_state = State::PARKED;
   m_engaged = false;
+  m_wake.notify_all();
   m_done.wait(lock, [this] { return !m_running; });
   lock.unlock();
   CLog::Log(LOGINFO, "Presenter: parked ({})", reason);
@@ -137,10 +138,19 @@ bool CDVPresenter::WaitMain(std::chrono::steady_clock::time_point deadline)
   return done;
 }
 
-void CDVPresenter::Shown(uint64_t sequence, uint64_t ns, int64_t periodNs)
+bool CDVPresenter::WaitMain()
+{
+  std::unique_lock lock(m_lock);
+  m_wake.wait(lock, [this] { return m_mainDone > m_mainMark || m_state != State::ENGAGED; });
+  const bool done = m_mainDone > m_mainMark;
+  m_mainMark = m_mainDone;
+  return done;
+}
+
+void CDVPresenter::Shown(uint64_t sequence, uint64_t ns, int64_t periodNs, bool continuous)
 {
   const uint64_t last = m_sequence.exchange(sequence);
-  if (last && sequence > last + 1)
+  if (continuous && last && sequence > last + 1)
     m_stats.missed += static_cast<unsigned>(sequence - last - 1);
   m_vblankNs = ns;
   m_periodNs = periodNs;
@@ -273,4 +283,62 @@ CDVGuiMailbox::Frame CDVGuiMailbox::Latest() const
 {
   std::unique_lock lock(m_lock);
   return m_pending ? *m_pending : m_front;
+}
+
+void CGuiPageMailbox::Publish(const Page& page)
+{
+  std::unique_lock lock(m_lock);
+  if (m_pending)
+    m_fates.push_back({m_pending->serial, false, 0});
+  m_pending = page;
+}
+
+bool CGuiPageMailbox::WaitTaken(uint64_t serial, std::chrono::milliseconds timeout)
+{
+  std::unique_lock lock(m_lock);
+  return m_taken.wait_for(lock, timeout, [this, serial] { return m_takenSerial >= serial; });
+}
+
+bool CGuiPageMailbox::TakeFate(Fate& fate)
+{
+  std::unique_lock lock(m_lock);
+  if (m_fates.empty())
+    return false;
+  fate = m_fates.front();
+  m_fates.pop_front();
+  return true;
+}
+
+bool CGuiPageMailbox::Undecided() const
+{
+  std::unique_lock lock(m_lock);
+  return m_pending || m_committing;
+}
+
+std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Withdraw()
+{
+  std::unique_lock lock(m_lock);
+  return std::exchange(m_pending, std::nullopt);
+}
+
+std::optional<CGuiPageMailbox::Page> CGuiPageMailbox::Take()
+{
+  std::optional<Page> page;
+  {
+    std::unique_lock lock(m_lock);
+    page = std::exchange(m_pending, std::nullopt);
+    if (!page)
+      return page;
+    m_takenSerial = page->serial;
+    m_committing = true;
+  }
+  m_taken.notify_all();
+  return page;
+}
+
+void CGuiPageMailbox::Decided(const Fate& fate)
+{
+  std::unique_lock lock(m_lock);
+  m_committing = false;
+  m_fates.push_back(fate);
 }

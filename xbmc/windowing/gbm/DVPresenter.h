@@ -12,11 +12,14 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <thread>
 #include <vector>
+
+struct gbm_bo;
 
 namespace KODI
 {
@@ -65,8 +68,11 @@ public:
 
   //! Presenter: waits for the main loop's iteration for this refresh, until the deadline
   bool WaitMain(std::chrono::steady_clock::time_point deadline);
-  //! Presenter: the vertical blank its refresh ended at (CLOCK_MONOTONIC)
-  void Shown(uint64_t sequence, uint64_t ns, int64_t periodNs);
+  //! Presenter: waits for the main loop's next iteration; false when parked meanwhile
+  bool WaitMain();
+  //! Presenter: the vertical blank its refresh ended at (CLOCK_MONOTONIC). Not continuous:
+  //! the refreshes since the last one were not missed (nothing was there to show).
+  void Shown(uint64_t sequence, uint64_t ns, int64_t periodNs, bool continuous = true);
   uint64_t LastSequence() const { return m_sequence.load(); }
   uint64_t LastVBlankNs() const { return m_vblankNs.load(); }
   //! When the GUI published now is shown (the next refresh's vertical blank)
@@ -158,6 +164,51 @@ private:
   Frame m_front;
   std::optional<Frame> m_pending;
   unsigned m_back{1};
+};
+
+/*!
+ * \brief With no video, the GUI pages a publisher hands to the presenter
+ *
+ * The publisher (the main loop) draws its next page while the presenter commits the one before.
+ * A page published before the presenter took the one before replaces it, which is then not
+ * shown. Each page's fate (shown at a vertical blank, or not) goes back to the publisher, in
+ * publishing order.
+ */
+class CGuiPageMailbox
+{
+public:
+  struct Page
+  {
+    gbm_bo* bo{nullptr};
+    uint64_t serial{0};
+  };
+  struct Fate
+  {
+    uint64_t serial{0};
+    bool shown{false};
+    uint64_t sequence{0}; // the vertical blank it was shown at
+  };
+
+  //! Publisher
+  void Publish(const Page& page);
+  //! Publisher: false when the presenter has not taken this page (or a later one) in time
+  bool WaitTaken(uint64_t serial, std::chrono::milliseconds timeout);
+  bool TakeFate(Fate& fate);
+  //! A page is waiting or being committed
+  bool Undecided() const;
+  //! Publisher, the presenter parked: the page it did not take
+  std::optional<Page> Withdraw();
+  //! Presenter: the newest page
+  std::optional<Page> Take();
+  void Decided(const Fate& fate);
+
+private:
+  mutable std::mutex m_lock;
+  std::condition_variable m_taken;
+  std::optional<Page> m_pending;
+  uint64_t m_takenSerial{0};
+  bool m_committing{false};
+  std::deque<Fate> m_fates;
 };
 
 } // namespace GBM

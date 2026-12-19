@@ -596,6 +596,11 @@ bool CDRMAtomic::FlipPageTransactional(struct gbm_bo* bo, bool restore, bool* qu
 
 void CDRMAtomic::FlipPage(struct gbm_bo* bo, bool rendered, bool videoLayer, bool async)
 {
+  CommitPage(bo, rendered, videoLayer, async);
+}
+
+bool CDRMAtomic::CommitPage(struct gbm_bo* bo, bool rendered, bool videoLayer, bool async)
+{
   Claim();
   struct drm_fb* drm_fb = nullptr;
   uint32_t flags = 0;
@@ -606,7 +611,7 @@ void CDRMAtomic::FlipPage(struct gbm_bo* bo, bool rendered, bool videoLayer, boo
     if (!drm_fb)
     {
       CLog::LogF(LOGERROR, "Failed to get a new FBO");
-      return;
+      return false;
     }
 
     if (async && !m_need_modeset)
@@ -625,7 +630,7 @@ void CDRMAtomic::FlipPage(struct gbm_bo* bo, bool rendered, bool videoLayer, boo
   // ... and comes after a Dolby Vision flip that is still queued.
   if (m_dvFlipFence >= 0)
     WaitDVFlip(1000);
-  DrmAtomicCommit(!drm_fb ? 0 : drm_fb->fb_id, flags, rendered, videoLayer);
+  return DrmAtomicCommit(!drm_fb ? 0 : drm_fb->fb_id, flags, rendered, videoLayer);
 }
 
 bool CDRMAtomic::InitDrm()

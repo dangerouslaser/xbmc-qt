@@ -114,13 +114,13 @@ void CDRMUtils::ReportCommit(bool blocking, int outFenceFd)
   CFrameStats::Flipped(blocking ? sequence : sequence + 1);
 }
 
-void CDRMUtils::ReportFlips()
+void CDRMUtils::ReportFlips(bool wait)
 {
   while (!m_reportFences.empty())
   {
     const int fd = m_reportFences.front();
     pollfd fence{fd, POLLIN, 0};
-    if (poll(&fence, 1, 0) == 0)
+    if (poll(&fence, 1, wait ? 1000 : 0) == 0)
       return;
     // The out-fence signals with the time of the vertical blank its flip was shown at.
     sync_fence_info info{};

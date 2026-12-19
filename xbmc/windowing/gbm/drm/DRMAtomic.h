@@ -32,6 +32,8 @@ public:
   CDRMAtomic() = default;
   ~CDRMAtomic() override = default;
   void FlipPage(struct gbm_bo* bo, bool rendered, bool videoLayer, bool async) override;
+  //! FlipPage(); false: the kernel did not take the page
+  bool CommitPage(struct gbm_bo* bo, bool rendered, bool videoLayer, bool async);
   bool SetVideoMode(const RESOLUTION_INFO& res, struct gbm_bo* bo) override;
   bool SetActive(bool active) override;
   void RequestModeset() override
