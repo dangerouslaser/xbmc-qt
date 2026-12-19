@@ -10,6 +10,9 @@
 
 #include "VaapiEGL.h"
 #include "cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.h"
+#ifdef HAVE_DVBRIDGE
+#include "cores/VideoPlayer/VideoRenderers/DVPictureView.h"
+#endif
 
 #include <array>
 #include <memory>
@@ -59,8 +62,10 @@ protected:
   bool RenderHook(int idx) override;
 #ifdef HAVE_DVBRIDGE
   bool RenderDVBridge(int idx) override;
-  // False: the engine does not place this picture (a cropped source).
-  bool DVGeometry(dvbridge_geometry& geometry) const;
+  // Where the engine places the picture, and what of it the rectangle shows (view: also the
+  // brightness, contrast and scaling method of an SDR or HDR10 video). False: nothing of it
+  // is on the screen.
+  bool DVGeometry(dvbridge_geometry& geometry, DVPictureView& view) const;
   // An SDR or HDR10 video the engine shows as it is (DVBRIDGE::EngineVideo): a video setting
   // it does not apply gives the title back to Kodi's renderer.
   void CheckEngineVideo() const;

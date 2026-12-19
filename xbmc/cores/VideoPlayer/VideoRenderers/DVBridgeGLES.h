@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 
+#include "DVPictureView.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVMetadataBuffer.h"
 #include "utils/DVBridgeDiagnosticState.h"
 
@@ -61,10 +62,12 @@ public:
   void SetCanvas(int width, int height);
   void Reset();
   // mayHold: when the picture is the one on screen already, nothing is rendered and Held()
-  // says so; the caller then presents nothing for this refresh.
+  // says so; the caller then presents nothing for this refresh. view: what of the picture
+  // the geometry's rectangle shows, and how.
   bool PrepareHardware(const Layer& base, const AVFrame* enhancement,
                        const CDVMetadataBuffer& metadata, dvbridge_geometry geometry,
-                       const DVPrivateOverlay* overlay, bool mayHold = false);
+                       const DVPictureView& view, const DVPrivateOverlay* overlay,
+                       bool mayHold = false);
   bool Held() const { return m_held; }
   // Graphics only (no video): static metadata for a GUI whose white is at whiteNits, then the
   // transport packed directly from the sRGB GUI texture.

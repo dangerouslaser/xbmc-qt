@@ -351,6 +351,8 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
   // nothing committed (a pause, or a 24p film on a 60 Hz mode, would otherwise
   // run the whole pipeline every refresh).
   static const bool skipRepeats = !EnvIs("DV_PRIVATE_SKIP_REPEATS", "0");
+  if (m_vulkan)
+    m_vulkan->SetView(m_view);
   if (skipRepeats && mayHold && sequence && m_vulkan && m_scanout && m_shown.valid &&
       m_shown.sequence == sequence && m_shown.owner == owner && display == m_display &&
       m_shown.slot == m_scanout->Front() && !m_scanout->NextRefresh() &&
@@ -390,6 +392,7 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
   // Whatever comes of it, the engine's last frame is no longer the one on screen.
   m_shown.valid = m_preparing.valid = false;
   // The engine waits for the decoder's and the GUI's implicit fences on the GPU.
+  m_vulkan->SetView(m_view);
   const int result = m_vulkan->Render(m_scanout->Slot(), surface, elSurface, metadata, size, pts,
                                       geometry, input, packet, refresh, overlay);
   const auto renderDone = trace ? std::chrono::steady_clock::now() : started;

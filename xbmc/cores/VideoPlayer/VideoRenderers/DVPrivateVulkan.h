@@ -2,6 +2,7 @@
 #pragma once
 #include "source_geometry.h"
 #include "source_input.h"
+#include "DVPictureView.h"
 #include "DVPrivateOverlay.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
 #include <EGL/egl.h>
@@ -50,6 +51,8 @@ public:
   static bool SDRDisplayUsable();
   /* The library has the upscaler (dvvk_set_scaler, an optional symbol). */
   static bool HasScaler();
+  /* ... and the view: crop, brightness and contrast (dvvk_set_view, an optional symbol). */
+  static bool HasView();
   /* The display-target flags the library takes (dvvk_target_flags, an optional
    * symbol; 0 without it): DVVK_HDR10_TARGET, DVVK_LLDV_10BIT. */
   static uint32_t TargetFlags();
@@ -104,6 +107,8 @@ public:
   bool Repeats(unsigned blSurface, unsigned elSurface, const void* metadata, size_t size,
                int64_t pts, const dv_source_geometry& geometry, const dv_source_input& input,
                bool refresh, const DVPrivateOverlay* overlay) const;
+  /* The view of the next pictures Render() and Repeats() see. */
+  void SetView(const DVPictureView& view) { m_view = view; }
   bool Async() const { return m_async; }
   uint64_t Ticket() const { return m_ticket; }
   /* 1 frame `ticket` is complete (its error flags logged), 0 still running
@@ -132,6 +137,7 @@ private:
     std::vector<unsigned char> metadata;
     uint32_t outputMode{DVVK_OUTPUT_DV};
     bool overlay{false}, overlayBefore{false};
+    DVPictureView view;
   } m_last;
   void* m_library{nullptr};
   dvvk_engine* m_engine{nullptr};
@@ -155,12 +161,17 @@ private:
   decltype(&dvvk_output_signal) m_outputSignal{nullptr};       // optional (HDR10 output)
   decltype(&dvvk_hdr10plus_packet) m_hdr10PlusPacket{nullptr}; // optional (HDR10+ output)
   decltype(&dvvk_set_scaler) m_setScaler{nullptr};             // optional (the upscaler)
+  decltype(&dvvk_set_view) m_setView{nullptr};                 // optional (crop, brightness)
+  // The view asked for, and the one the engine has.
+  DVPictureView m_view, m_viewSet;
   decltype(&dvvk_set_display_primaries) m_setDisplayPrimaries{nullptr}; // optional (LLDV)
   // Picture upscaling (DV_UPSCALER, DV_UPSCALER_SD): the method asked for sources of 1080p and
   // above and for smaller ones (DVVK_SCALER_*), and the one the engine has.
   uint32_t m_scalerLarge{DVVK_SCALER_BILINEAR}, m_scalerSmall{DVVK_SCALER_BILINEAR};
   uint32_t m_scaler{DVVK_SCALER_BILINEAR};
   void SelectScaler(const dv_source_geometry& geometry);
+  // m_view to the engine (dvvk_set_view): false when it does not take it.
+  bool SelectView();
   // The output mode the engine has (DVVK_OUTPUT_*): DVBRIDGE::playbackSDR and
   // playbackTunnelHDR10 for each frame, and the last HDR10 signal logged.
   uint32_t m_outputMode{DVVK_OUTPUT_DV};

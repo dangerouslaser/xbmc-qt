@@ -7,6 +7,7 @@
 #include <memory>
 #include "source_geometry.h"
 #include "source_input.h"
+#include "DVPictureView.h"
 #include "DVPrivateOverlay.h"
 
 class CVideoBuffer;
@@ -33,6 +34,8 @@ public:
               const dv_source_geometry& geometry, const dv_source_input& input,
               const DVPrivateOverlay* overlay = nullptr, uint64_t sequence = 0,
               bool mayHold = false);
+  /* The view of the pictures prepared from here (the engine's dvvk_set_view). */
+  void SetView(const DVPictureView& view) { m_view = view; }
   bool Close();
   void Reset();
   /* The window's commit of the prepared picture. queued: the display took it
@@ -62,6 +65,7 @@ private:
   bool HoldPool(CVideoBuffer* owner, const AVFrame* enhancement);
   void ReleasePool();
   void* m_display{nullptr};
+  DVPictureView m_view;
   CDVPrivateScanout* m_scanout{nullptr};
   CDVPrivateVulkan* m_vulkan{nullptr};
   CVideoBuffer* m_owner{nullptr};

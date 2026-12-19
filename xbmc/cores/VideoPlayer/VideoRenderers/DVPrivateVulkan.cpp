@@ -22,6 +22,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <tuple>
 
 namespace
 {
@@ -772,6 +773,26 @@ bool CDVPrivateVulkan::HasScaler()
   return has;
 }
 
+bool CDVPrivateVulkan::HasView()
+{
+  static std::once_flag probed;
+  static bool has = false;
+  if (!Usable())
+    return false;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    has = dlsym(handle, "dvvk_set_view") != nullptr;
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: crop, brightness and contrast {}", library,
+              has ? "available" : "not available");
+  });
+  return has;
+}
+
 uint32_t CDVPrivateVulkan::TargetFlags()
 {
   static std::once_flag probed;
@@ -882,7 +903,10 @@ void CDVPrivateVulkan::SelectScaler(const dv_source_geometry& geometry)
 {
   // 1080p and above: 1920 wide or 1080 high (a 1920x800 film too), as CroqueMr's CB1 sorts them.
   const bool large = geometry.width >= 1920 || geometry.height >= 1080;
-  uint32_t& want = large ? m_scalerLarge : m_scalerSmall;
+  // The video's own scaling method, where Kodi's maps to one; else the settings' by tier.
+  const bool own = m_view.scaler >= 0 && m_setScaler;
+  uint32_t chosen = own ? static_cast<uint32_t>(m_view.scaler) : 0;
+  uint32_t& want = own ? chosen : large ? m_scalerLarge : m_scalerSmall;
   if (want == m_scaler)
     return;
   const int result = m_setScaler ? m_setScaler(m_engine, want) : -2;
@@ -895,8 +919,40 @@ void CDVPrivateVulkan::SelectScaler(const dv_source_geometry& geometry)
     return;
   }
   m_scaler = want;
-  CLog::Log(LOGINFO, "Vulkan engine upscaler: {} for enlarged pictures of {} sources",
-            ScalerName(m_scaler), large ? "1080p and larger" : "smaller");
+  if (own)
+    CLog::Log(LOGINFO, "Vulkan engine upscaler: {} for enlarged pictures (the video's scaling method)",
+              ScalerName(m_scaler));
+  else
+    CLog::Log(LOGINFO, "Vulkan engine upscaler: {} for enlarged pictures of {} sources",
+              ScalerName(m_scaler), large ? "1080p and larger" : "smaller");
+}
+
+bool CDVPrivateVulkan::SelectView()
+{
+  const auto shown = [](const DVPictureView& v) {
+    return std::make_tuple(v.crop[0], v.crop[1], v.crop[2], v.crop[3], v.brightness, v.contrast);
+  };
+  if (shown(m_view) == shown(m_viewSet))
+    return true;
+  const dvvk_view view{{m_view.crop[0], m_view.crop[1], m_view.crop[2], m_view.crop[3]},
+                       m_view.brightness, m_view.contrast, {0, 0}};
+  const int result = m_setView ? m_setView(m_engine, &view) : -2;
+  if (result != 0)
+  {
+    if (m_reports < 16)
+    {
+      ++m_reports;
+      CLog::Log(LOGWARNING, "Vulkan engine: this library does not show the view (crop {},{} {}x{}, "
+                "brightness {}, contrast {}): {}", view.crop[0], view.crop[1], view.crop[2],
+                view.crop[3], view.brightness, view.contrast, result);
+    }
+    return false;
+  }
+  m_viewSet = m_view;
+  CLog::Log(LOGINFO, "Vulkan engine view: crop {},{} {}x{}, brightness {}, contrast {}",
+            view.crop[0], view.crop[1], view.crop[2], view.crop[3], view.brightness,
+            view.contrast);
+  return true;
 }
 
 bool CDVPrivateVulkan::MasterReference()
@@ -945,6 +1001,9 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_hdr10PlusPacket = reinterpret_cast<decltype(m_hdr10PlusPacket)>(dlsym(m_library, "dvvk_hdr10plus_packet"));
   // A new engine enlarges with bilinear until a picture's tier asks for another method.
   m_setScaler = reinterpret_cast<decltype(m_setScaler)>(dlsym(m_library, "dvvk_set_scaler"));
+  // A new engine shows the whole picture, unchanged.
+  m_setView = reinterpret_cast<decltype(m_setView)>(dlsym(m_library, "dvvk_set_view"));
+  m_viewSet = {};
   m_setDisplayPrimaries = reinterpret_cast<decltype(m_setDisplayPrimaries)>(
       dlsym(m_library, "dvvk_set_display_primaries"));
   m_hdr10Target = Hdr10Target(m_hdr10TargetMode, m_hdr10TargetName);
@@ -1093,15 +1152,17 @@ dvvk_frame CDVPrivateVulkan::Frame(unsigned blSurface, unsigned elSurface, const
                                    const dv_source_input& input, bool refresh,
                                    const DVPrivateOverlay* overlay) const
 {
-  const bool resized = geometry.destination_width &&
-      (geometry.destination_width != geometry.width || geometry.destination_height != geometry.height);
+  const bool resized = m_view.Cropped() ||
+      (geometry.destination_width &&
+       (geometry.destination_width != geometry.width || geometry.destination_height != geometry.height));
   dvvk_frame frame{};
   frame.plan.width = geometry.width;
   frame.plan.height = geometry.height;
   frame.plan.x = geometry.x;
   frame.plan.y = geometry.y;
-  frame.plan.dw = resized ? geometry.destination_width : 0;
-  frame.plan.dh = resized ? geometry.destination_height : 0;
+  // (a crop at the picture's own size: its size; no destination is no resize)
+  frame.plan.dw = !resized ? 0 : geometry.destination_width ? geometry.destination_width : geometry.width;
+  frame.plan.dh = !resized ? 0 : geometry.destination_height ? geometry.destination_height : geometry.height;
   frame.plan.chroma_top_left = geometry.chroma_siting == DV_SOURCE_CHROMA_TOP_LEFT;
   frame.plan.has_el = elSurface != UINT32_MAX;
   frame.plan.nv12 = input.format == DV_SOURCE_INPUT_NV12;
@@ -1144,7 +1205,7 @@ bool CDVPrivateVulkan::Repeats(unsigned blSurface, unsigned elSurface, const voi
                                const DVPrivateOverlay* overlay) const
 {
   if (!m_engine || m_failed || !m_last.valid || overlay || m_last.overlay || m_last.overlayBefore ||
-      m_outputMode == DVVK_OUTPUT_HDR10PLUS || WantedOutputMode() != m_outputMode ||
+      !(m_view == m_last.view) || m_outputMode == DVVK_OUTPUT_HDR10PLUS || WantedOutputMode() != m_outputMode ||
       m_last.outputMode != m_outputMode ||
       (input.transfer == DV_SOURCE_TRANSFER_HLG) != m_outputHLG ||
       (input.transfer == DV_SOURCE_TRANSFER_SDR) != m_outputSDR ||
@@ -1273,6 +1334,8 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   m_sourceBits = input.bit_depth;
   SelectOutputMode();
   SelectScaler(geometry);
+  if (!SelectView())
+    return -2;
   // The display's signal is the window's (the tunnel, or an ordinary picture for SDR): a
   // picture of the other kind is never written, whatever kept the engine from changing.
   if ((m_outputMode == DVVK_OUTPUT_SDR) != (WantedOutputMode() == DVVK_OUTPUT_SDR) ||
@@ -1289,8 +1352,10 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
     DVBRIDGE::pictureLLDV.store(m_outputMode == DVVK_OUTPUT_LLDV);
     // The upscaler the engine used (scaler.rs effective): an enlarged picture's, neither side
     // smaller (a resized plan is never the source's own size).
-    const bool enlarged = frame.plan.dw && frame.plan.dw >= frame.plan.width &&
-                          frame.plan.dh >= frame.plan.height;
+    const unsigned shownW = m_view.Cropped() ? std::lround(m_view.crop[2]) : frame.plan.width;
+    const unsigned shownH = m_view.Cropped() ? std::lround(m_view.crop[3]) : frame.plan.height;
+    const bool enlarged = frame.plan.dw && frame.plan.dw >= shownW && frame.plan.dh >= shownH &&
+                          (frame.plan.dw != shownW || frame.plan.dh != shownH);
     CDVPlaybackInfo::upscaler.store(
         !enlarged ? 0u
         : CDVPlaybackInfo::ENLARGED | (m_scaler == DVVK_SCALER_FSR1_RCAS   ? CDVPlaybackInfo::RCAS
@@ -1318,6 +1383,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   m_last.metadata.assign(static_cast<const unsigned char*>(metadata),
                          static_cast<const unsigned char*>(metadata) + size);
   m_last.outputMode = m_outputMode;
+  m_last.view = m_view;
   m_last.valid = true;
   if (m_dmOptions && m_dmStatus)
   {

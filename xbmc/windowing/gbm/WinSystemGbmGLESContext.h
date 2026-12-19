@@ -133,7 +133,7 @@ public:
   }
   bool RenderDVBridge(const CDVBridgeGLES::Layer& layer, const AVFrame* enhancement,
                        const CDVMetadataBuffer& metadata,
-                       dvbridge_geometry geometry);
+                       dvbridge_geometry geometry, const DVPictureView& view);
   bool EndDVBridge();
   // Renderer teardown: when a refresh-rate restore is about to follow, the DV signal is
   // restored in that mode change instead of in a separate one.
@@ -152,8 +152,8 @@ public:
   // The presenter stops showing this source's frames, and forgets it.
   void ReleaseDVPresenterSource(IDVPresenterSource* source);
   // Main thread, the presenter engaged: where the pictures go (null: the engine cannot place
-  // them).
-  void PlaceDVPicture(const dvbridge_geometry* geometry);
+  // them), and what of them is shown.
+  void PlaceDVPicture(const dvbridge_geometry* geometry, const DVPictureView& view);
 #endif
 
 protected:
@@ -354,6 +354,7 @@ private:
   std::atomic<IDVPresenterSource*> m_presenterSource{nullptr};
   std::mutex m_presenterPlacement;
   dvbridge_geometry m_presenterGeometry{};
+  DVPictureView m_presenterView;
   bool m_presenterPlaced{false};
   std::atomic<int64_t> m_presenterPeriodNs{0};
   //! The last vertical blank the GUI presenter read (CLOCK_MONOTONIC).

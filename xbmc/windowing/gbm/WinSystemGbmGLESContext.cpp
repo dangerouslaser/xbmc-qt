@@ -711,10 +711,12 @@ bool CWinSystemGbmGLESContext::PresenterRefresh()
   refreshed.picture = source->PresenterTake(frame);
   const CDVGuiMailbox::Frame gui = m_guiMailbox.Take(refreshed.guiNew);
   dvbridge_geometry geometry;
+  DVPictureView view;
   bool placed;
   {
     std::unique_lock lock(m_presenterPlacement);
     geometry = m_presenterGeometry;
+    view = m_presenterView;
     placed = m_presenterPlaced;
   }
   m_dvFrame = false;
@@ -752,7 +754,7 @@ bool CWinSystemGbmGLESContext::PresenterRefresh()
         : page  ? PageOverlay(*page, ++m_overlayWrites)
                 : PageOverlay(*m_overlayPage, m_overlayWrites);
     m_dvFrame = m_dvBridge->PrepareHardware(frame.layer, frame.enhancement.get(), frame.metadata,
-                                            geometry, &overlay,
+                                            geometry, view, &overlay,
                                             drm->DVScanoutStable() && !m_dvModesetDeferred);
     if (!m_dvFrame && m_dvBridge->TakeOverlayRefused())
     {
@@ -1049,12 +1051,16 @@ void CWinSystemGbmGLESContext::ReleaseDVPresenterSource(IDVPresenterSource* sour
   m_presenterSource = nullptr;
 }
 
-void CWinSystemGbmGLESContext::PlaceDVPicture(const dvbridge_geometry* geometry)
+void CWinSystemGbmGLESContext::PlaceDVPicture(const dvbridge_geometry* geometry,
+                                              const DVPictureView& view)
 {
   std::unique_lock lock(m_presenterPlacement);
   m_presenterPlaced = geometry != nullptr;
   if (geometry)
+  {
     m_presenterGeometry = *geometry;
+    m_presenterView = view;
+  }
 }
 
 bool CWinSystemGbmGLESContext::DVQueueing() const
@@ -2310,18 +2316,16 @@ bool DVBRIDGE::EngineHDR10Output()
 
 const char* DVBRIDGE::EngineVideoRefuses(const CVideoSettings& settings)
 {
-  // The engine places the whole picture, scaled bilinearly, and changes nothing of it.
-  if (settings.m_ViewMode != ViewModeNormal || settings.m_CustomZoomAmount != 1.0f ||
-      settings.m_CustomPixelRatio != 1.0f || settings.m_CustomVerticalShift != 0.0f ||
-      settings.m_CustomNonLinStretch)
-    return "a zoom or view mode is set";
-  if (settings.m_Brightness != 50.0f || settings.m_Contrast != 50.0f)
-    return "brightness or contrast is set";
-  if (settings.m_ScalingMethod != VS_SCALINGMETHOD_LINEAR &&
-      settings.m_ScalingMethod != VS_SCALINGMETHOD_AUTO)
-    return "a scaler other than bilinear is set";
+  // The engine crops, places, enlarges and adjusts the picture (dvvk_set_view); it does not
+  // rotate it. Non-linear stretch is linear, as in Kodi's GLES renderer.
   if (settings.m_Orientation != 0)
     return "a rotation is set";
+  if (!CDVPrivateVulkan::HasView() &&
+      (settings.m_ViewMode != ViewModeNormal || settings.m_CustomZoomAmount != 1.0f ||
+       settings.m_CustomPixelRatio != 1.0f || settings.m_CustomVerticalShift != 0.0f ||
+       settings.m_Brightness != 50.0f || settings.m_Contrast != 50.0f))
+    return "a zoom, view mode, brightness or contrast is set, which this engine library does not "
+           "show (no dvvk_set_view)";
   return nullptr;
 }
 
@@ -2949,7 +2953,8 @@ DVPrivateOverlay CWinSystemGbmGLESContext::PageOverlay(const IGuiPageSink::Page&
 bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
                                             const AVFrame* enhancement,
                                             const CDVMetadataBuffer& metadata,
-                                            dvbridge_geometry geometry)
+                                            dvbridge_geometry geometry,
+                                            const DVPictureView& view)
 {
   CFrameStats::CScope stats(CFrameStats::Phase::RENDER_ENGINE);
   if (m_dvStartup)
@@ -2966,6 +2971,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
   {
     std::unique_lock lock(m_presenterPlacement);
     m_presenterGeometry = geometry;
+    m_presenterView = view;
     m_presenterPlaced = true;
   }
   // PGS (PQ bitmap) subtitles are drawn into the GUI layer with native coverage
@@ -2993,7 +2999,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
   // waits for the next commit.
   const auto atomic = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);
   const bool mayHold = atomic && atomic->DVScanoutStable() && !m_dvModesetDeferred;
-  m_dvFrame = m_dvBridge->PrepareHardware(layer, enhancement, metadata, geometry,
+  m_dvFrame = m_dvBridge->PrepareHardware(layer, enhancement, metadata, geometry, view,
                                          m_nativeGuiCoverage ? &gui : nullptr, mayHold);
   if (!m_dvFrame && m_dvBridge->TakeOverlayRefused() && (pages || m_guiBufferCount))
   {

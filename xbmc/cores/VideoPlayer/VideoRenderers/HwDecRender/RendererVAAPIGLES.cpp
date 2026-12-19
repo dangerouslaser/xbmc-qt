@@ -23,7 +23,9 @@
 #ifdef HAVE_DVBRIDGE
 #include "ServiceBroker.h"
 #include "windowing/gbm/WinSystemGbmGLESContext.h"
+#include <algorithm>
 #include <cmath>
+#include <dv-engine-vk/dv_engine_vk.h>
 #endif
 
 #include <memory>
@@ -221,15 +223,75 @@ bool CRendererVAAPIGLES::GetDVPicture(int idx, DVPresenterFrame& frame)
   return true;
 }
 
-bool CRendererVAAPIGLES::DVGeometry(dvbridge_geometry& geometry) const
+namespace
 {
-  if (m_sourceRect.x1 != 0 || m_sourceRect.y1 != 0 ||
-      m_sourceRect.Width() != m_sourceWidth || m_sourceRect.Height() != m_sourceHeight)
+// Kodi's scaling methods as the engine's upscalers (it has bilinear and FSR 1): -1 the YBLOD
+// upscaler settings; the soft cubics bilinear; the sharp ones FSR 1; the sharpest FSR 1 with
+// RCAS.
+int EngineScaler(ESCALINGMETHOD method)
+{
+  switch (method)
+  {
+    case VS_SCALINGMETHOD_NEAREST:
+    case VS_SCALINGMETHOD_CUBIC_B_SPLINE:
+    case VS_SCALINGMETHOD_CUBIC_MITCHELL:
+      return DVVK_SCALER_BILINEAR;
+    case VS_SCALINGMETHOD_CUBIC_CATMULL:
+    case VS_SCALINGMETHOD_CUBIC_0_075:
+    case VS_SCALINGMETHOD_CUBIC_0_1:
+    case VS_SCALINGMETHOD_LANCZOS2:
+    case VS_SCALINGMETHOD_LANCZOS3_FAST:
+    case VS_SCALINGMETHOD_SPLINE36_FAST:
+      return DVVK_SCALER_FSR1_EASU;
+    case VS_SCALINGMETHOD_LANCZOS3:
+    case VS_SCALINGMETHOD_SPLINE36:
+    case VS_SCALINGMETHOD_SINC8:
+      return DVVK_SCALER_FSR1_RCAS;
+    default:
+      return -1;
+  }
+}
+} // namespace
+
+bool CRendererVAAPIGLES::DVGeometry(dvbridge_geometry& geometry, DVPictureView& view) const
+{
+  view = {};
+  if (m_dvEngineVideo)
+  {
+    view.brightness = m_videoSettings.m_Brightness * 0.01f - 0.5f;
+    view.contrast = m_videoSettings.m_Contrast * 0.02f;
+    view.scaler = EngineScaler(m_videoSettings.m_ScalingMethod);
+  }
+  const CRect& source = m_sourceRect;
+  const CRect& dest = m_destRect;
+  if (source.IsEmpty() || dest.IsEmpty())
     return false;
-  geometry = {static_cast<int>(m_sourceWidth), static_cast<int>(m_sourceHeight),
-      static_cast<int>(std::lround(m_destRect.x1)), static_cast<int>(std::lround(m_destRect.y1)),
-      static_cast<int>(std::lround(m_destRect.Width())),
-      static_cast<int>(std::lround(m_destRect.Height()))};
+  const auto& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
+  const float width = static_cast<float>(gfx.GetWidth()), height = static_cast<float>(gfx.GetHeight());
+  if (source.x1 == 0 && source.y1 == 0 && source.Width() == m_sourceWidth &&
+      source.Height() == m_sourceHeight && dest.x1 >= 0 && dest.y1 >= 0 && dest.x2 <= width &&
+      dest.y2 <= height)
+  {
+    geometry = {static_cast<int>(m_sourceWidth), static_cast<int>(m_sourceHeight),
+        static_cast<int>(std::lround(dest.x1)), static_cast<int>(std::lround(dest.y1)),
+        static_cast<int>(std::lround(dest.Width())), static_cast<int>(std::lround(dest.Height()))};
+    return true;
+  }
+  // A part of the picture (a zoom, a shift, a rectangle beyond the screen): the rectangle on
+  // the screen, from even pixels in multiples of 4 within it, and exactly the source's part
+  // that falls there.
+  const int x = (static_cast<int>(std::ceil(std::max(dest.x1, 0.0f))) + 1) & ~1;
+  const int y = (static_cast<int>(std::ceil(std::max(dest.y1, 0.0f))) + 1) & ~1;
+  const int w = (static_cast<int>(std::floor(std::min(dest.x2, width))) - x) & ~3;
+  const int h = (static_cast<int>(std::floor(std::min(dest.y2, height))) - y) & ~3;
+  if (w <= 0 || h <= 0)
+    return false;
+  const float sx = source.Width() / dest.Width(), sy = source.Height() / dest.Height();
+  view.crop[0] = source.x1 + (x - dest.x1) * sx;
+  view.crop[1] = source.y1 + (y - dest.y1) * sy;
+  view.crop[2] = w * sx;
+  view.crop[3] = h * sy;
+  geometry = {static_cast<int>(m_sourceWidth), static_cast<int>(m_sourceHeight), x, y, w, h};
   return true;
 }
 
@@ -250,7 +312,8 @@ void CRendererVAAPIGLES::PlaceDVPicture()
   CheckEngineVideo();
   ManageRenderArea();
   dvbridge_geometry geometry;
-  window->PlaceDVPicture(DVGeometry(geometry) ? &geometry : nullptr);
+  DVPictureView view;
+  window->PlaceDVPicture(DVGeometry(geometry, view) ? &geometry : nullptr, view);
 }
 
 bool CRendererVAAPIGLES::RenderDVBridge(int idx)
@@ -259,10 +322,12 @@ bool CRendererVAAPIGLES::RenderDVBridge(int idx)
       CServiceBroker::GetWinSystem());
   DVPresenterFrame frame;
   dvbridge_geometry geometry;
+  DVPictureView view;
   CheckEngineVideo();
-  if (!window || !GetDVPicture(idx, frame) || !DVGeometry(geometry))
+  if (!window || !GetDVPicture(idx, frame) || !DVGeometry(geometry, view))
     return false;
-  return window->RenderDVBridge(frame.layer, frame.enhancement.get(), frame.metadata, geometry);
+  return window->RenderDVBridge(frame.layer, frame.enhancement.get(), frame.metadata, geometry,
+                                view);
 }
 #endif
 

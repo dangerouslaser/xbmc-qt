@@ -131,7 +131,8 @@ bool CDVBridgeGLES::SourceEligible(const Layer& base, const AVFrame* enhancement
 
 bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhancement,
                                   const CDVMetadataBuffer& metadata, dvbridge_geometry geometry,
-                                  const DVPrivateOverlay* overlay, bool mayHold)
+                                  const DVPictureView& view, const DVPrivateOverlay* overlay,
+                                  bool mayHold)
 {
   m_sourceFrame = m_held = false;
   m_prepared = m_packed = false;
@@ -139,9 +140,15 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
   Layer base = decoded;
   // The engine scales in multiples of 4: a scaled single-layer picture (1920x1038 to 4K, or
   // 3834 wide to 3840) leaves out its last 1-3 rows and columns, and its rectangle shrinks
-  // to match around the same centre. An unscaled picture keeps every row.
-  if ((geometry.width != base.width || geometry.height != base.height) && !enhancement &&
-      !base.pairedSiting && base.width > 0 && base.height > 0)
+  // to match around the same centre. An unscaled picture keeps every row. A crop's
+  // rectangle is the renderer's, in multiples of 4 already (and the crop the engine clips).
+  if (view.Cropped() && !enhancement && !base.pairedSiting)
+  {
+    base.width &= ~3;
+    base.height &= ~3;
+  }
+  else if ((geometry.width != base.width || geometry.height != base.height) && !enhancement &&
+           !base.pairedSiting && base.width > 0 && base.height > 0)
   {
     const int width = base.width & ~3, height = base.height & ~3;
     const int dw = static_cast<int>(std::lround(static_cast<double>(geometry.width) * width / base.width)) & ~3;
@@ -161,12 +168,14 @@ bool CDVBridgeGLES::PrepareHardware(const Layer& decoded, const AVFrame* enhance
   {
     if (!m_source) m_source = new CDVPrivateSource;
     if (!m_wasSource) m_source->Reset();
+    m_source->SetView(view);
     const dv_source_geometry placement{static_cast<unsigned>(base.width), static_cast<unsigned>(base.height),
                                        static_cast<unsigned>(m_canvasWidth),
                                        static_cast<unsigned>(m_canvasHeight),
                                        static_cast<unsigned>(geometry.x), static_cast<unsigned>(geometry.y),
-                                       PlaneSiting(VulkanCB1(m_source->MasterReference(), base.width,
-                                                             base.height, geometry),
+                                       PlaneSiting(!view.Cropped() &&
+                                                       VulkanCB1(m_source->MasterReference(), base.width,
+                                                                 base.height, geometry),
                                                    enhancement || base.pairedSiting, base.chromaPosition),
                                        static_cast<unsigned>(geometry.width), static_cast<unsigned>(geometry.height)};
     const dv_source_input input{sizeof(dv_source_input),
