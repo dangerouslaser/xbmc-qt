@@ -215,6 +215,15 @@ static int WakeOnLAN(const std::vector<std::string>& params)
 ///
 
 #ifdef HAVE_DVBRIDGE
+/*! \brief Debugging: the engine's next frame fails (an engine restart mid-playback).
+ *  \param params The parameters (none).
+ */
+static int DebugEngineFailure(const std::vector<std::string>& params)
+{
+  DVBRIDGE::debugEngineFailure = true;
+  return 0;
+}
+
 /*! \brief Debugging: write the next engine picture committed to a file.
  *  \param params The parameters.
  *  \details params[0] = the file.
@@ -249,6 +258,7 @@ CBuiltins::CommandMap CApplicationBuiltins::GetOperations() const
 {
   return {
 #ifdef HAVE_DVBRIDGE
+           {"debugenginefailure", {"Debugging: fail the engine's next frame", 0, DebugEngineFailure}},
            {"dumpscanout", {"Debugging: write the next engine picture shown to a file", 1, DumpScanout}},
 #endif
            {"debugstall", {"Debugging: stop the main loop for N ms", 1, DebugStall}},

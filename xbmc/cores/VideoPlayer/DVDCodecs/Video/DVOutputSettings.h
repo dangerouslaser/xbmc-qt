@@ -183,6 +183,8 @@ inline std::atomic<bool> outputReconfigure{false};
 void RestartForOutput();
 // Debugging: the next engine picture committed is written to this file (raw rows).
 void RequestScanoutDump(const std::string& path);
+// Debugging: the engine's next frame fails, as an engine failure would (DVPrivateVulkan).
+inline std::atomic<bool> debugEngineFailure{false};
 
 // The render manager: the first picture of a title restarted for another output.
 inline bool OutputReconfigure()

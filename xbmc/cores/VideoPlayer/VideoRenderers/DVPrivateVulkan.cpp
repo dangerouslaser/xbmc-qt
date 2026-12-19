@@ -1132,6 +1132,11 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
                              unsigned packet, bool refresh, const DVPrivateOverlay* overlay)
 {
   if (!m_engine || m_failed) return DV_VULKAN_FAILED;
+  if (DVBRIDGE::debugEngineFailure.exchange(false))
+  {
+    CLog::Log(LOGWARNING, "Vulkan engine: failure injected (DebugEngineFailure)");
+    return DV_VULKAN_FAILED;
+  }
   m_guiDirect = overlay && overlay->dmabufFd >= 0 && m_setOverlayEx && m_implicitFailed;
   if (m_guiDirect)
   {
