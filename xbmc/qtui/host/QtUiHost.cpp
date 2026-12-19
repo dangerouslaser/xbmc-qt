@@ -1352,6 +1352,8 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
   d.thread->SetIdle([&d] { d.Present(); }, [dispatcher] { dispatcher->wakeUp(); });
   // A buffer the presenter lets go of can take the next page.
   d.buffers->SetOnRelease([thread = d.thread] { thread->Wake(); });
+  // A page at once, even of a still scene: a capture draws the page shown last.
+  d.sceneChanged = true;
   return true;
 }
 
