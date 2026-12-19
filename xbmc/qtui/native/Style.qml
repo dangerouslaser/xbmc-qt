@@ -11,6 +11,8 @@ QtObject {
     readonly property color grey: Kodi.color("grey")
     readonly property color background: Kodi.color("primary_background")
     readonly property color card: "#d0182226"
+    // A dialog's panel, which nothing behind should show through.
+    readonly property color dialog: "#182226"
     readonly property color glass: "#800b1418"
 
     readonly property string font: Kodi.fontFamily("NotoSans-Regular.ttf")

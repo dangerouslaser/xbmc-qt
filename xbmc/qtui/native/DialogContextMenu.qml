@@ -25,10 +25,12 @@ FocusScope {
         active: false
     }
 
-    // Kodi's buttons, read while the menu shows: as many as it made.
+    // Kodi's buttons: as many as it made. Made once, as making and
+    // destroying them on every open costs a long frame; a hidden menu does
+    // not poll them.
     Instantiator {
         id: buttons
-        model: menu.open || menu.busy ? 40 : 0
+        model: 40
         delegate: ControlState { controlId: menu.firstId + index }
     }
     readonly property int count: {
@@ -98,7 +100,7 @@ FocusScope {
         anchors.centerIn: parent
         width: 640
         height: list.height
-        color: Style.card
+        color: Style.dialog
         opacity: menu.appear
         scale: 0.96 + 0.04 * menu.appear
 
