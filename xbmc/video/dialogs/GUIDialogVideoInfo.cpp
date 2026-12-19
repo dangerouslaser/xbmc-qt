@@ -823,7 +823,9 @@ void CGUIDialogVideoInfo::Play(bool resume)
   }
   else
   {
-    if (GetControl(CONTROL_BTN_RESUME))
+    // a native window has its own resume button
+    if (GetControl(CONTROL_BTN_RESUME) ||
+        CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
     {
       // if dialog has a resume button, play button has always the purpose to start from beginning
       KODI::VIDEO::GUILIB::CVideoPlayActionProcessor proc{m_movieItem};
