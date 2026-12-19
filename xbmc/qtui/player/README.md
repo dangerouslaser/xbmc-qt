@@ -9,7 +9,7 @@ with a simulated clock.
 qtui-player --skin <converted skin dir> --window Home --fixture f.json --out home.png
             [--size 1920x1080] [--frames N] [--time ms] [--background RRGGBB]
             [--idle N] [--device /dev/dri/renderD128]
-            [--dpr R] [--script file] [--log file]
+            [--dpr R] [--script file] [--log file] [--threaded] [--split]
             [--vulkan [--buffers N] [--max-planes N] [--modifiers M,M...] [--validation]]
 ```
 
@@ -24,6 +24,10 @@ qtui-player --skin <converted skin dir> --window Home --fixture f.json --out hom
 * `--vulkan`: `InitializeVulkan` instead, with `VulkanOptions` from the
   options after it (`--modifiers`: the consumer's list, hex); the layout
   chosen is printed. Frames are read back through `CQtUiGlImport`.
+* `--threaded`: Qt on a thread of the host's own (`SetThreaded`); OpenGL ES
+  then also draws into buffers, read back as with `--vulkan`.
+* `--split`: print the phases of every drawn frame (`QTUI_FRAME_SPLIT`):
+  events, poll, incubate, polish, sync, record, submit and wait, in ms.
 * Frames advance the clock by 16.67 ms. Without `--frames` or `--time` the
   player stops once the scene has drawn nothing and run no animation for
   `--idle` frames (default 10), or after 30 s of simulated time.

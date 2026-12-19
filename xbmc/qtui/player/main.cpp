@@ -44,7 +44,7 @@ void Usage()
                "<file.png>\n"
                "                   [--size WxH] [--frames N] [--time ms] [--background RRGGBB]\n"
                "                   [--idle N] [--device /dev/dri/renderD128]\n"
-               "                   [--dpr R] [--script file] [--log file]\n"
+               "                   [--dpr R] [--script file] [--log file] [--threaded] [--split]\n"
                "                   [--vulkan [--buffers N] [--max-planes N] [--modifiers M,M...]\n"
                "                    [--validation]]\n");
 }
@@ -66,6 +66,8 @@ struct SOptions
   std::string script;
   std::string log;
   bool vulkan{false};
+  bool threaded{false};
+  bool split{false};
   KODI::QTUI::VulkanOptions vulkanOptions;
 };
 
@@ -80,6 +82,11 @@ bool ParseOptions(int argc, char** argv, SOptions& o)
     if (arg == "--vulkan" || arg == "--validation")
     {
       (arg == "--vulkan" ? o.vulkan : o.vulkanOptions.validation) = true;
+      continue;
+    }
+    if (arg == "--threaded" || arg == "--split")
+    {
+      (arg == "--threaded" ? o.threaded : o.split) = true;
       continue;
     }
     if (!value)
@@ -202,30 +209,30 @@ bool CreateContext(const std::string& node, int width, int height, int& fd, EGLD
   return true;
 }
 
-// What the host drew last as a texture of the player's context; in Vulkan mode its newest
-// buffer, imported and held until Release().
+// What the host drew last as a texture of the player's context; with buffers (Vulkan or
+// threaded) its newest buffer, imported and held until Release().
 class CScene
 {
 public:
-  CScene(KODI::QTUI::CQtUiHost& host, EGLDisplay display, bool vulkan)
-    : m_host(host), m_import(display), m_vulkan(vulkan)
+  CScene(KODI::QTUI::CQtUiHost& host, EGLDisplay display, bool buffers)
+    : m_host(host), m_import(display), m_buffers(buffers)
   {
   }
   GLuint Texture()
   {
-    if (!m_vulkan)
+    if (!m_buffers)
       return m_host.GetTexture();
     m_held = m_host.AcquireBuffer();
     return m_import.Texture(m_held);
   }
   void Release() { m_held.Reset(); }
-  bool TopFirst() const { return m_vulkan; }
+  bool TopFirst() const { return m_buffers; }
 
 private:
   KODI::QTUI::CQtUiHost& m_host;
   KODI::QTUI::CQtUiGlImport m_import;
   KODI::QTUI::CQtUiBuffer m_held;
-  bool m_vulkan;
+  bool m_buffers;
 };
 
 // The scene, premultiplied, over an opaque background colour.
@@ -713,7 +720,10 @@ int main(int argc, char** argv)
     backend.SetLog(log);
   }
 
+  if (options.split)
+    setenv("QTUI_FRAME_SPLIT", "1", 1);
   KODI::QTUI::CQtUiHost host;
+  host.SetThreaded(options.threaded);
   host.SetDevicePixelRatio(options.dpr > 0 ? options.dpr : options.height / 1080.0);
   options.vulkanOptions.drmFd = fd;
   options.vulkanOptions.eglDisplay = display;
@@ -724,14 +734,15 @@ int main(int argc, char** argv)
     std::fprintf(stderr, "qtui-player: %s\n", host.GetError().c_str());
     return 2;
   }
-  if (options.vulkan)
+  const bool buffers = options.vulkan || options.threaded;
+  if (buffers)
   {
     const KODI::QTUI::VulkanInfo info = host.GetVulkanInfo();
-    std::printf("vulkan: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
+    std::printf("buffers: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
                 info.bufferCount, info.modifierName.c_str(), info.planeCount,
                 info.scanout ? "" : "no ");
   }
-  CScene scene(host, display, options.vulkan);
+  CScene scene(host, display, buffers);
   host.SetSkinDir(options.skin);
   if (!host.OpenWindow(backend.WindowId(), options.window))
   {
