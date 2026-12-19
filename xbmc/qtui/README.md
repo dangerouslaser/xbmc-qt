@@ -173,6 +173,9 @@ ancestor and is polled while that item is visible. `InfoBool` and
 they may show the item; when they do, the item's other objects are polled
 and posted events (`Qt.callLater`) delivered in the same frame. So an
 item's own `visible` should depend only on `InfoBool`s and `ControlState`s.
+QML that scrolls a view in answer to the view's own signals defers that
+(`Qt.callLater`): a view emits them while it lays itself out, and does not
+survive being scrolled then.
 
 ## Window roots
 

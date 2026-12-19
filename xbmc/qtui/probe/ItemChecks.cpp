@@ -11,6 +11,7 @@
 #include "QtUiModel.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <map>
 #include <cstdio>
@@ -19,6 +20,8 @@
 #include <sys/stat.h>
 
 #include <QtCore/QPersistentModelIndex>
+#include <QtCore/QString>
+#include <QtCore/QtLogging>
 
 using namespace KODI::QTUI;
 
@@ -180,6 +183,119 @@ import Kodi
 Item {
     property bool open
     Component.onCompleted: Kodi.execute("log kind=" + (kodiNative ? "native" : "converted"))
+}
+)QML";
+
+// Views as Home's rows and sections: transitions on adds, removes and moves, scrolled by
+// Glide, their models changed and their current item and scroll set between frames.
+const char* VIEW_SCROLL_QML = R"QML(
+import QtQuick
+import Kodi
+import "file://NATIVE_DIR"
+
+Item {
+    id: root
+    property bool open
+    property int seed: 11
+    property int next: 0
+    function rand(n) { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
+
+    ListModel { id: across }
+    ListModel { id: down }
+    Component.onCompleted: {
+        for (let i = 0; i < 30; ++i) across.append({ key: next++ })
+        for (let i = 0; i < 12; ++i) down.append({ key: next++ })
+    }
+
+    function change(model, view) {
+        for (let k = 0, ops = 1 + rand(4); k < ops; ++k) {
+            const n = model.count
+            switch (rand(5)) {
+            case 0: if (n > 2) { const at = rand(n); model.remove(at, Math.min(1 + rand(4), n - at)) } break
+            case 1: { const at = rand(n + 1); for (let j = 0, c = 1 + rand(4); j < c; ++j) model.insert(at, { key: next++ }) } break
+            case 2: if (n > 1) model.move(rand(n), rand(n), 1); break
+            case 3: if (n > 0) view.currentIndex = rand(n); break
+            case 4: if (n < 8) for (let j = 0; j < 10; ++j) model.append({ key: next++ }); break
+            }
+        }
+    }
+
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name !== "change")
+                return
+            change(across, list)
+            change(down, rows)
+            glideAcross.instant = rand(3) > 0
+            glideDown.instant = rand(3) > 0
+            list.restoring = rand(2) > 0
+            action.accepted = true
+        }
+    }
+
+    ListView {
+        id: list
+        property bool restoring: true
+        y: 60; width: 1200; height: 300
+        orientation: ListView.Horizontal
+        spacing: 20
+        model: across
+        reuseItems: true
+        cacheBuffer: 440
+        highlightRangeMode: ListView.NoHighlightRange
+        highlightFollowsCurrentItem: false
+        // a remembered item and scroll, given back as the list arrives
+        onCountChanged: if (restoring && count > 0) Qt.callLater(restore)
+        function restore() {
+            if (count === 0)
+                return
+            currentIndex = root.rand(count)
+            contentX = Math.max(originX, Math.min(root.rand(4000), originX + contentWidth - width))
+            glideAcross.follow()
+        }
+        delegate: Rectangle { required property int key; width: 200; height: 300 }
+        add: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 240 }
+            NumberAnimation { property: "scale"; from: 0.85; to: 1; duration: 240; easing.type: Easing.OutBack }
+        }
+        remove: Transition {
+            NumberAnimation { property: "opacity"; to: 0; duration: 160 }
+            NumberAnimation { property: "scale"; to: 0.85; duration: 160 }
+        }
+        displaced: Transition {
+            NumberAnimation { properties: "x"; duration: 240; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; to: 1; duration: 160 }
+            NumberAnimation { property: "scale"; to: 1; duration: 160 }
+        }
+    }
+    Glide { id: glideAcross; view: list; after: 140; instant: true }
+
+    ListView {
+        id: rows
+        y: 400; width: 800; height: 600
+        model: down
+        cacheBuffer: 1200
+        interactive: false
+        highlightRangeMode: ListView.NoHighlightRange
+        highlightFollowsCurrentItem: false
+        delegate: Rectangle {
+            required property int key
+            property real appear: 1
+            width: 800; height: 180 + (key % 3) * 40; opacity: appear
+        }
+        add: Transition {
+            NumberAnimation { property: "appear"; from: 0; to: 1; duration: 400 }
+            NumberAnimation { property: "x"; from: 80; to: 0; duration: 400; easing.type: Easing.OutCubic }
+        }
+        remove: Transition { NumberAnimation { property: "appear"; to: 0; duration: 160 } }
+        displaced: Transition {
+            NumberAnimation { property: "y"; duration: 400; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "appear"; to: 1; duration: 160 }
+            NumberAnimation { property: "x"; to: 0; duration: 160 }
+        }
+    }
+    Glide { id: glideDown; view: rows; after: rows.height; instant: true }
 }
 )QML";
 
@@ -617,6 +733,53 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
 
 } // namespace
 
+// Views scrolled by native/Glide.qml survive their models changing under them.
+void RunViewScroll(SProbe& probe, const std::string& dir)
+{
+  CQtUiHost& host = probe.host;
+  constexpr int WINDOW = 720;
+  constexpr int CHANGES = 6000;
+
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP views scrolled by Glide (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  std::string qml = VIEW_SCROLL_QML;
+  qml.replace(qml.find("NATIVE_DIR"), 10, std::string(skin) + "/native");
+  WriteFile(dir + "/native/ViewScroll.qml", qml.c_str());
+  host.SetSkinDir(dir);
+
+  // Qt warns of a view whose items it lost track of before it crashes on them.
+  static int lost;
+  static QtMessageHandler previous;
+  lost = 0;
+  previous = qInstallMessageHandler(
+      [](QtMsgType type, const QMessageLogContext& context, const QString& message)
+      {
+        if (message.contains(QStringLiteral("prepareTransition")))
+          ++lost;
+        previous(type, context, message);
+      });
+
+  const bool opened = host.OpenWindow(WINDOW, "ViewScroll");
+  probe.settle();
+  std::mt19937 random(11);
+  constexpr std::array<int64_t, 8> WAITS{0, 0, 0, 16, 16, 33, 100, 200};
+  for (int i = 0; i < CHANGES && opened; ++i)
+  {
+    host.SendAction(NavKey::None, 1, "change");
+    probe.advance(WAITS[random() % WAITS.size()]);
+  }
+  qInstallMessageHandler(previous);
+  probe.check(opened && lost == 0,
+              "views that Glide scrolls keep track of their items as their models change",
+              opened ? std::to_string(lost) + " lost" : host.GetError());
+  host.DestroyWindow(WINDOW);
+  probe.settle();
+}
+
 void RunItems(SProbe& probe)
 {
   CQtUiHost& host = probe.host;
@@ -744,6 +907,7 @@ void RunItems(SProbe& probe)
   probe.settle();
 
   RunMediaWindow(probe, dir);
+  RunViewScroll(probe, dir);
 }
 
 } // namespace NATIVE_PROBE

@@ -21,6 +21,11 @@ Item {
     property real target
     property real position
 
+    // The view moves its items and changes its current one while it lays
+    // them out: scrolling it then would lay it out again inside that, which
+    // it does not survive. It is followed once it is done.
+    function schedule() { Qt.callLater(glide.follow) }
+
     function follow() {
         const item = view ? view.currentItem : null
         if (!item)
@@ -74,16 +79,16 @@ Item {
 
     Connections {
         target: glide.view
-        function onCurrentItemChanged() { glide.follow() }
-        function onWidthChanged() { glide.follow() }
-        function onHeightChanged() { glide.follow() }
+        function onCurrentItemChanged() { glide.schedule() }
+        function onWidthChanged() { glide.schedule() }
+        function onHeightChanged() { glide.schedule() }
     }
 
     Connections {
         target: glide.view ? glide.view.currentItem : null
-        function onXChanged() { if (!glide.vertical) glide.follow() }
-        function onYChanged() { if (glide.vertical) glide.follow() }
-        function onWidthChanged() { if (!glide.vertical) glide.follow() }
-        function onHeightChanged() { if (glide.vertical) glide.follow() }
+        function onXChanged() { if (!glide.vertical) glide.schedule() }
+        function onYChanged() { if (glide.vertical) glide.schedule() }
+        function onWidthChanged() { if (!glide.vertical) glide.schedule() }
+        function onHeightChanged() { if (glide.vertical) glide.schedule() }
     }
 }
