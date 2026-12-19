@@ -358,6 +358,10 @@ rating, 13 same director, 14 versions, 15 extras, 10 art, 6 refresh);
 `native/DialogContextMenu.qml` lists the buttons `CGUIDialogContextMenu`
 makes (ids from 1001, their labels read with `ControlState`) and clicks
 the one chosen.
+`native/DialogSelect.qml` (only for `selectdialog`, as other windows share
+the XML) shows `CGUIDialogSelect`'s list from container 3, or 6 with
+details, starts on the row Kodi selected, and gives it `act(row,
+"select")` and the clicks of buttons 5, 8 and 7.
 
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the

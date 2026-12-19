@@ -1,0 +1,336 @@
+// qtui-when: Window.Is(selectdialog)
+import QtQuick
+import Kodi
+
+// The select dialog. CGUIDialogSelect fills its list (3, or 6 with
+// details), keeps what is chosen and shows the buttons it offers (5 and 8,
+// OK in a multiple choice; 7, cancel); this shows them and gives it the
+// presses.
+FocusScope {
+    id: dialog
+
+    property bool open
+    property bool busy
+    // Hidden, not destroyed, when the window closes.
+    property bool keepAlive: true
+
+    width: 1920
+    height: 1080
+    focus: true
+
+    WindowItems {
+        id: window
+        active: false
+    }
+    WindowItems {
+        id: simple
+        control: 3
+    }
+    WindowItems {
+        id: detailed
+        control: 6
+    }
+    // Kodi fills the view it shows and empties the other.
+    readonly property bool details: detailed.count > 0
+    readonly property var rows: details ? detailed : simple
+    readonly property int count: rows.count
+
+    ContainerState {
+        id: kodiList
+        controlId: dialog.details ? 6 : 3
+    }
+    ControlState { id: heading; controlId: 1 }
+    ControlState { id: extra; controlId: 5 }
+    ControlState { id: extra2; controlId: 8 }
+    ControlState { id: cancel; controlId: 7 }
+    readonly property var buttons: [extra, extra2, cancel].filter(b => b.exists && b.visible)
+
+    readonly property int rowHeight: details ? 126 : 70
+    readonly property int maxRows: details ? 5 : 9
+
+    // "list" or "buttons"
+    property string zone: "list"
+    property int button: 0
+    // the place Kodi gives the dialog, until a key moves it
+    property bool moved: false
+
+    function place() {
+        if (!open || moved)
+            return
+        const focused = buttons.findIndex(b => b.focused)
+        if (count === 0 || focused >= 0) {
+            zone = "buttons"
+            button = Math.max(focused, 0)
+        } else {
+            zone = "list"
+        }
+        if (count > 0)
+            list.currentIndex = Math.min(Math.max(kodiList.offset + kodiList.cursor, 0), count - 1)
+    }
+    // once the view is laid out, which a model change does
+    function reveal() {
+        if (list.currentIndex >= 0)
+            list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+    }
+    onCountChanged: place()
+    onButtonsChanged: place()
+    Connections {
+        target: kodiList
+        function onOffsetChanged() { dialog.place() }
+        function onCursorChanged() { dialog.place() }
+    }
+    Connections {
+        target: extra
+        function onFocusedChanged() { dialog.place() }
+    }
+    Connections {
+        target: cancel
+        function onFocusedChanged() { dialog.place() }
+    }
+
+    property real appear: 0
+
+    onOpenChanged: {
+        busy = true
+        if (open) {
+            moved = false
+            place()
+            leaving.stop()
+            arrival.restart()
+        } else {
+            arrival.stop()
+            leaving.restart()
+        }
+    }
+
+    NumberAnimation {
+        id: arrival
+        target: dialog
+        property: "appear"
+        to: 1
+        duration: Style.quick
+        easing.type: Easing.OutCubic
+        onFinished: dialog.busy = false
+    }
+    NumberAnimation {
+        id: leaving
+        target: dialog
+        property: "appear"
+        to: 0
+        duration: 120
+        easing.type: Easing.InCubic
+        onFinished: dialog.busy = false
+    }
+
+    ImageAdmission {
+        id: images
+        limit: 4
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#99000000"
+        opacity: dialog.appear
+    }
+
+    Rectangle {
+        id: panel
+        anchors.centerIn: parent
+        width: 1220
+        height: header.height + Math.max(list.height, side.height)
+        color: Style.dialog
+        opacity: dialog.appear
+        scale: 0.96 + 0.04 * dialog.appear
+
+        Rectangle {
+            id: header
+            width: parent.width
+            height: 84
+            color: "#e6101418"
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 36
+                width: parent.width - 72
+                text: heading.label
+                elide: Text.ElideRight
+                font.family: Style.font
+                font.pixelSize: 34
+                color: Style.text
+            }
+        }
+
+        ListView {
+            id: list
+            y: header.height
+            width: 920
+            height: Math.max(Math.min(dialog.count, dialog.maxRows), 1) * dialog.rowHeight
+            clip: true
+            interactive: false
+            highlightFollowsCurrentItem: false
+            model: dialog.rows
+            onCurrentIndexChanged: Qt.callLater(dialog.reveal)
+
+            delegate: Rectangle {
+                id: row
+
+                required property int index
+                required property string label
+                required property string label2
+                required property bool isSelected
+                required property var art
+
+                readonly property bool lit: dialog.zone === "list" && index === list.currentIndex
+                readonly property string image: dialog.details ? art.thumb || art.icon || "" : ""
+                // ImageAdmission's, the nearest to focus first
+                property bool admitted: false
+                property var admittedFor
+                readonly property real priority: Math.abs(index - list.currentIndex)
+                function admits() {
+                    return admitted && (admittedFor === undefined || admittedFor === image)
+                }
+                onImageChanged: if (image) images.request(row)
+                Component.onCompleted: if (image) images.request(row)
+                Component.onDestruction: images.release(row)
+
+                width: list.width
+                height: dialog.rowHeight
+                color: lit ? Style.accent : "transparent"
+
+                Image {
+                    id: thumb
+                    x: 12
+                    y: 8
+                    width: 110
+                    height: 110
+                    visible: dialog.details
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize: Qt.size(width, height)
+                    source: visible && row.image && row.admits() ? Kodi.image(row.image) : ""
+                }
+
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: dialog.details ? 140 : 36
+                    width: parent.width - x - 84
+                    spacing: 4
+
+                    Text {
+                        width: parent.width
+                        text: row.label
+                        elide: Text.ElideRight
+                        font.family: Style.font
+                        font.pixelSize: 30
+                        color: Style.text
+                    }
+                    Text {
+                        width: parent.width
+                        visible: dialog.details && text !== ""
+                        text: row.label2
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        font.family: Style.font
+                        font.pixelSize: 22
+                        color: row.lit ? Style.text : Style.dimText
+                    }
+                }
+
+                // chosen
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 36
+                    width: 18
+                    height: 18
+                    visible: row.isSelected
+                    color: row.lit ? Style.text : Style.accent
+                }
+            }
+        }
+
+        Column {
+            id: side
+            x: list.width
+            y: header.height
+            width: panel.width - list.width
+
+            Repeater {
+                model: dialog.buttons
+
+                delegate: Rectangle {
+                    required property int index
+                    required property var modelData
+                    readonly property bool lit: dialog.zone === "buttons" && index === dialog.button
+
+                    width: side.width
+                    height: 70
+                    color: lit ? Style.accent : "transparent"
+
+                    Text {
+                        anchors.centerIn: parent
+                        width: parent.width - 48
+                        horizontalAlignment: Text.AlignHCenter
+                        text: modelData.label
+                        elide: Text.ElideRight
+                        font.family: Style.font
+                        font.pixelSize: 28
+                        color: Style.text
+                    }
+                }
+            }
+        }
+    }
+
+    function moveList(step) {
+        if (count === 0)
+            return
+        list.currentIndex = (list.currentIndex + step + count) % count
+    }
+
+    Keys.onPressed: event => {
+        if (!open) {
+            event.accepted = event.key !== Qt.Key_Back
+            return
+        }
+        const inList = zone === "list" && count > 0
+        switch (event.key) {
+        case Qt.Key_Up:
+        case Qt.Key_Down:
+            moved = true
+            if (inList)
+                moveList(event.key === Qt.Key_Down ? 1 : -1)
+            else
+                button = Math.min(Math.max(button + (event.key === Qt.Key_Down ? 1 : -1), 0), buttons.length - 1)
+            event.accepted = true
+            break
+        case Qt.Key_PageUp:
+        case Qt.Key_PageDown:
+            moved = true
+            if (inList)
+                list.currentIndex = Math.min(Math.max(list.currentIndex + (event.key === Qt.Key_PageDown ? maxRows : -maxRows), 0), count - 1)
+            event.accepted = true
+            break
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            moved = true
+            if (event.key === Qt.Key_Right && buttons.length > 0)
+                zone = "buttons"
+            else if (event.key === Qt.Key_Left && count > 0)
+                zone = "list"
+            event.accepted = true
+            break
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            moved = true
+            if (inList)
+                rows.act(list.currentIndex, "select")
+            else if (button < buttons.length)
+                window.click(buttons[button].controlId)
+            event.accepted = true
+            break
+        default:
+            event.accepted = false
+        }
+    }
+}
