@@ -58,6 +58,7 @@ public:
   void SelectMediaItem(int handle, int row) override;
   void CancelMediaLoad(int handle) override;
   void SendMediaAction(int handle, int action, const std::string& text) override;
+  void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -71,6 +72,9 @@ public:
 
   //! What the media window does with Back once its QML declined it. \return false: it leaves
   bool MediaBack();
+  //! Flip the media window's selected item between watched and not, and list its directory again,
+  //! as Kodi refreshes it.
+  bool ToggleWatched();
 
   //! Simulated time in ms, for lists that take time to load.
   void SetClock(double ms) { m_clock = ms; }
@@ -121,6 +125,9 @@ private:
     std::vector<std::pair<std::string, int>> historyBefore; //!< restored by a cancelled load
     MediaWindowState mediaState;
     MediaWindowState mediaSent;
+    //! A media window's rows: the fixture list's items they are, sorted and filtered
+    std::vector<int> rows;
+    int watchedMode{0}; //!< all, unwatched, watched
   };
   struct MediaDirectory
   {
@@ -129,10 +136,17 @@ private:
     ItemArt art;
     std::vector<std::pair<std::string, std::string>> properties;
     int selected{0};
+    bool options{false}; //!< sorted, filtered by watched mode and text
+  };
+  struct MediaSort
+  {
+    SortInfo info;
+    std::string field; //!< title, year or rating
   };
   void LoadDirectory(OpenedList& opened, const std::string& path, int selected);
-  std::vector<LetterInfo> Letters(const std::string& path) const;
-  int ListSize(const std::string& path) const;
+  //! The media window's rows, letters and options for its directory.
+  void Arrange(OpenedList& opened);
+  int ItemIndex(const OpenedList& opened, int row) const;
   ListState StateOf(const OpenedList& opened) const;
   const ItemData* FindListItem(int handle, int row) const;
   bool IsEmptied(const OpenedList& opened) const;
@@ -171,6 +185,7 @@ private:
   std::unordered_map<std::string, MediaDirectory> m_mediaDirectories;
   std::vector<ViewInfo> m_mediaViews;
   int m_mediaView{0};
+  std::vector<MediaSort> m_mediaSorts;
   std::vector<OpenedList> m_opened;
   std::unordered_map<std::string, ItemDetails> m_details; //!< by item key
   std::vector<std::pair<int, ItemDetails>> m_detailRequests;

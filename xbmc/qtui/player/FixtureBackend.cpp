@@ -9,6 +9,7 @@
 #include "FixtureBackend.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <climits>
@@ -517,6 +518,7 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     directory.label = o.value("label").toString().toStdString();
     directory.content = o.value("content").toString().toStdString();
     directory.selected = o.value("selected").toInt();
+    directory.options = o.value("options").toBool();
     const QJsonObject art = o.value("art").toObject();
     for (auto a = art.begin(); a != art.end(); ++a)
       directory.art.emplace_back(a.key().toStdString(), a.value().toString().toStdString());
@@ -532,6 +534,12 @@ bool CFixtureBackend::Load(const std::string& skinDir,
                             o.value("label").toString().toStdString()});
   }
   m_mediaView = mediaWindow.value("view").toInt(m_mediaViews.empty() ? 0 : m_mediaViews.front().id);
+  for (const QJsonValue v : mediaWindow.value("sorts").toArray())
+  {
+    const QJsonObject o = v.toObject();
+    m_mediaSorts.push_back({{o.value("method").toInt(), o.value("label").toString().toStdString()},
+                            o.value("field").toString().toStdString()});
+  }
   return true;
 }
 
@@ -931,20 +939,146 @@ void CFixtureBackend::SendMediaAction(int handle, int action, const std::string&
   ++state.selectSequence;
 }
 
-std::vector<LetterInfo> CFixtureBackend::Letters(const std::string& path) const
+namespace
 {
-  std::vector<LetterInfo> letters;
-  const auto it = m_lists.find(path);
-  if (it == m_lists.end())
-    return letters;
-  for (size_t i = 0; i < it->second.items.size(); ++i)
+const std::array<std::string, 3> WATCHED_MODES{"All", "Unwatched", "Watched"};
+}
+
+void CFixtureBackend::Arrange(OpenedList& opened)
+{
+  MediaWindowState& state = opened.mediaState;
+  opened.rows.clear();
+  state.letters.clear();
+  const auto list = m_lists.find(opened.path);
+  const auto directory = m_mediaDirectories.find(opened.path);
+  const bool options = directory != m_mediaDirectories.end() && directory->second.options;
+  if (options)
   {
-    const std::string& title = it->second.items[i].title;
-    const std::string letter = QString::fromStdString(title).left(1).toUpper().toStdString();
-    if (letters.empty() || letters.back().letter != letter)
-      letters.push_back({letter, static_cast<int>(i)});
+    if (state.sorts.empty())
+    {
+      for (const MediaSort& sort : m_mediaSorts)
+        state.sorts.push_back(sort.info);
+      state.sort = state.sorts.empty() ? -1 : 0;
+      state.order = state.sorts.empty() ? SortDirection::None : SortDirection::Ascending;
+    }
+    state.watched = WATCHED_MODES[opened.watchedMode];
   }
-  return letters;
+  else
+  {
+    state.sorts.clear();
+    state.sort = -1;
+    state.order = SortDirection::None;
+    state.watched.clear();
+    state.filter.clear();
+  }
+  if (list == m_lists.end())
+    return;
+  const std::vector<ItemData>& items = list->second.items;
+  const std::string filter = Lower(state.filter);
+  for (int i = 0; i < static_cast<int>(items.size()); ++i)
+  {
+    const ItemData& item = items[i];
+    if (opened.watchedMode == 1 && item.playCount > 0)
+      continue;
+    if (opened.watchedMode == 2 && item.playCount == 0)
+      continue;
+    if (!filter.empty() && Lower(item.label).find(filter) == std::string::npos)
+      continue;
+    opened.rows.push_back(i);
+  }
+  const std::string field =
+      options && state.sort >= 0 ? m_mediaSorts[state.sort].field : std::string("title");
+  const auto key = [&items, &field](int i) -> std::string
+  {
+    const ItemData& item = items[i];
+    if (field == "year")
+      return std::to_string(item.year);
+    if (field == "rating")
+      return QString::number(item.rating, 'f', 1).rightJustified(5, '0').toStdString();
+    return QString::fromStdString(item.title.empty() ? item.label : item.title)
+        .toUpper()
+        .toStdString();
+  };
+  if (options && state.sort >= 0)
+  {
+    std::ranges::stable_sort(opened.rows, [&key](int a, int b) { return key(a) < key(b); });
+    if (state.order == SortDirection::Descending)
+      std::ranges::reverse(opened.rows);
+  }
+  // as Kodi's views make them, from the first character of each sort label
+  for (size_t row = 0; row < opened.rows.size(); ++row)
+  {
+    const std::string letter =
+        QString::fromStdString(key(opened.rows[row])).left(1).toUpper().toStdString();
+    if (state.letters.empty() || state.letters.back().letter != letter)
+      state.letters.push_back({letter, static_cast<int>(row)});
+  }
+}
+
+int CFixtureBackend::ItemIndex(const OpenedList& opened, int row) const
+{
+  if (opened.media)
+    return row >= 0 && row < static_cast<int>(opened.rows.size()) ? opened.rows[row] : -1;
+  return row;
+}
+
+void CFixtureBackend::SendMediaCommand(int handle,
+                                       MediaCommand command,
+                                       int value,
+                                       const std::string& text)
+{
+  if (handle < 0 || handle >= static_cast<int>(m_opened.size()) || !m_opened[handle].media ||
+      !m_opened[handle].pending.empty())
+    return;
+  OpenedList& opened = m_opened[handle];
+  MediaWindowState& state = opened.mediaState;
+  static const std::array<std::string, 7> names{"sort",   "order",          "view",  "watched",
+                                                "filter", "open filter", "search"};
+  Log("command " + names[static_cast<int>(command)] + " " + std::to_string(value) +
+      (text.empty() ? "" : " " + text));
+  switch (command)
+  {
+    case MediaCommand::Sort:
+      if (value < 0 || value >= static_cast<int>(state.sorts.size()))
+        return;
+      state.sort = value;
+      break;
+    case MediaCommand::Order:
+      if (state.order == SortDirection::None)
+        return;
+      state.order = state.order == SortDirection::Ascending ? SortDirection::Descending
+                                                            : SortDirection::Ascending;
+      break;
+    case MediaCommand::View:
+      for (const ViewInfo& view : state.views)
+      {
+        if (view.id == value)
+        {
+          state.view = view;
+          m_mediaView = value;
+        }
+      }
+      return;
+    case MediaCommand::Watched:
+      if (state.watched.empty())
+        return;
+      opened.watchedMode = (opened.watchedMode + 1) % static_cast<int>(WATCHED_MODES.size());
+      break;
+    case MediaCommand::Filter:
+      state.filter = text;
+      break;
+    default:
+      return;
+  }
+  // the window lists its items again and keeps the selected one selected, if still there
+  const int item = ItemIndex(opened, state.selected);
+  Arrange(opened);
+  const auto at = std::ranges::find(opened.rows, item);
+  state.selected = at != opened.rows.end() ? static_cast<int>(at - opened.rows.begin())
+                                           : std::min(std::max(0, state.selected),
+                                                      static_cast<int>(opened.rows.size()) - 1);
+  state.list = {state.list.generation + 1, false};
+  ++state.selectSequence;
 }
 
 void CFixtureBackend::LoadDirectory(OpenedList& opened, const std::string& path, int selected)
@@ -955,12 +1089,6 @@ void CFixtureBackend::LoadDirectory(OpenedList& opened, const std::string& path,
   const auto directory = m_mediaDirectories.find(path);
   opened.pendingSelected =
       selected >= 0 ? selected : directory != m_mediaDirectories.end() ? directory->second.selected : 0;
-}
-
-int CFixtureBackend::ListSize(const std::string& path) const
-{
-  const auto it = m_lists.find(path);
-  return it != m_lists.end() ? static_cast<int>(it->second.items.size()) : 0;
 }
 
 bool CFixtureBackend::MediaBack()
@@ -979,6 +1107,26 @@ bool CFixtureBackend::MediaBack()
     opened.history.pop_back();
     Log("back " + path);
     LoadDirectory(opened, path, row);
+    return true;
+  }
+  return false;
+}
+
+bool CFixtureBackend::ToggleWatched()
+{
+  for (OpenedList& opened : m_opened)
+  {
+    if (!opened.open || !opened.media || !opened.pending.empty())
+      continue;
+    const auto list = m_lists.find(opened.path);
+    const int index = ItemIndex(opened, opened.mediaState.selected);
+    if (list == m_lists.end() || index < 0)
+      return false;
+    ItemData& item = list->second.items[index];
+    item.playCount = item.playCount > 0 ? 0 : 1;
+    Log("watched " + item.path + " " + std::to_string(item.playCount));
+    opened.historyBefore = opened.history;
+    LoadDirectory(opened, opened.path, opened.mediaState.selected);
     return true;
   }
   return false;
@@ -1016,7 +1164,7 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
                                                            : Navigation::Jump;
           ++state.navigationSequence;
         }
-        state.letters = Letters(list.path);
+        Arrange(list);
         const auto directory = m_mediaDirectories.find(list.path);
         const MediaDirectory none;
         const MediaDirectory& d = directory != m_mediaDirectories.end() ? directory->second : none;
@@ -1026,7 +1174,7 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
         state.art = d.art;
         state.properties = d.properties;
         state.list = {state.list.generation + 1, false};
-        state.selected = std::min(list.pendingSelected, ListSize(list.path) - 1);
+        state.selected = std::min(list.pendingSelected, static_cast<int>(list.rows.size()) - 1);
         ++state.selectSequence;
       }
       if (state == list.mediaSent)
@@ -1074,10 +1222,11 @@ const ItemData* CFixtureBackend::FindListItem(int handle, int row) const
     return nullptr;
   const OpenedList& opened = m_opened[handle];
   auto it = m_lists.find(opened.path);
-  if (it == m_lists.end() || IsEmptied(opened) || row < 0 ||
-      row >= static_cast<int>(it->second.items.size()) || (opened.limit > 0 && row >= opened.limit))
+  const int index = ItemIndex(opened, row);
+  if (it == m_lists.end() || IsEmptied(opened) || index < 0 ||
+      index >= static_cast<int>(it->second.items.size()) || (opened.limit > 0 && row >= opened.limit))
     return nullptr;
-  return &it->second.items[row];
+  return &it->second.items[index];
 }
 
 std::vector<ItemRow> CFixtureBackend::GetListItems(int handle)
@@ -1102,6 +1251,7 @@ std::string CFixtureBackend::GetListItemLabel(int handle, int row, const std::st
   if (handle < 0 || handle >= static_cast<int>(m_opened.size()))
     return {};
   auto it = m_lists.find(m_opened[handle].path);
+  row = ItemIndex(m_opened[handle], row);
   if (it == m_lists.end() || row < 0 || row >= static_cast<int>(it->second.items.size()))
     return {};
 

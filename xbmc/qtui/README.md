@@ -319,6 +319,19 @@ letter action (next or previous letter, SMS 2 to 9, a typed letter with its
 `text`) to the window's container, which moves the selection as guilib
 would.
 
+The window's side menu is there too: `sorts` (the names of the sort
+methods), `sort` (the one in use), `order` (`ascending`, `descending`, or
+empty), `watched` (the watched mode's name, empty where the window has
+none) and `filter`, all notified by `optionsChanged()`. `setSort(index)`,
+`toggleOrder()`, `setView(id)` (one of `views`; Kodi keeps it for the
+content, so the converted window shows that view), `nextWatched()`,
+`setFilter(text)`, `openFilter()` (the filter dialog, or the keyboard where
+there is none) and `search()` reach the window as its side menu's controls
+and the `Container.*` built-ins would, posted as clicks are. When the rows
+of the same directory change (a sort, a filter, items gone),
+`rearranging()` is emitted with the old rows and `rearranged()` with the
+new, so that a view can move its items from where they were.
+
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
 window opens and whenever its view is given items, and the window's
@@ -425,7 +438,8 @@ in place and the answers to `loadDetails()` come in the batch as well.
 * `OpenMediaWindow(windowId)`: a list handle for a media window's view,
   or -1; its state (`STATE_MEDIA_WINDOW`) carries the directory, the views
   and the selection with a sequence number, so that a stale one does not
-  undo `SelectMediaItem(handle, row)` from the QML.
+  undo `SelectMediaItem(handle, row)` from the QML, and the side menu's
+  sort, order, watched mode and filter, which `SendMediaCommand()` changes.
 
 All of them are called on the scene's thread. In Kodi (`StateTracker.*`),
 Kodi's announcements, GUI messages, setting and add-on events and the

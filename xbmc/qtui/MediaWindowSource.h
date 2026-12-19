@@ -59,6 +59,8 @@ public:
   void CancelLoad();
   //! The view handles \p action on its list (a letter jump; \p text for KEY_UNICODE).
   bool SendAction(int action, const std::string& text);
+  //! Do what the window's side menu does for \p command (MediaCommand).
+  bool Command(MediaCommand command, int value, const std::string& text);
 
 private:
   int m_windowId;

@@ -55,6 +55,8 @@ public:
   std::vector<std::pair<int, int>> mediaSelects; //!< window id, row
   std::vector<int> mediaCancels; //!< window id
   std::vector<std::tuple<int, int, std::string>> mediaActions; //!< window id, action, text
+  //! window id, command, value, text
+  std::vector<std::tuple<int, KODI::QTUI::MediaCommand, int, std::string>> mediaCommands;
 
   KODI::QTUI::CStateStore state;
 
@@ -77,6 +79,8 @@ public:
   void SelectMediaItem(int handle, int row);
   void CancelMediaLoad(int handle);
   void SendMediaAction(int handle, int action, const std::string& text);
+  void SendMediaCommand(int handle, KODI::QTUI::MediaCommand command, int value,
+                        const std::string& text);
 
 private:
   std::map<int, std::string> m_handles;

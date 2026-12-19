@@ -51,6 +51,7 @@ by 16.67 ms; nothing happens between commands.
 | `key <name> [hold [ms]]` | `SendAction` with the key and Kodi's action id, then one frame. `hold` marks it a key repeat, held for `ms`. Names: `left right up down pageup pagedown select back info menu home end play pause playpause stop next previous forward rewind`. Back that the window declines goes up a level of a media window |
 | `holdkey <name> <ms>` | the key held for `ms`: pressed, then repeated every 50 ms with its hold time, as a remote repeats |
 | `type <char>` | a typed character, as Kodi's `KEY_UNICODE` action |
+| `watched` | the media window's selected item turns watched, or unwatched, and the window lists its directory again |
 | `action <id> <name>` | an action with no key, to `Kodi.actionTriggered` |
 | `wait <ms>` | run frames for that long |
 | `settle` | run frames until the scene is idle (`--idle`), at most 30 s |
@@ -211,7 +212,8 @@ A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:
                                   "art": {}, "properties": {} }
   },
   "views": [ { "id": 54, "type": "bigwrap", "label": "Showcase" } ],
-  "view": 54
+  "view": 54,
+  "sorts": [ { "method": 1, "label": "Title", "field": "title" } ]
 }
 ```
 
@@ -223,9 +225,15 @@ A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:
   and is printed as leaving the window from the first one. Until the
   directory is ready the window is `loading` with the old rows;
   `cancelLoad()` keeps the old directory.
-* `letters` are the first letters of the items' titles; `sendAction()`
-  moves to the next (140) or previous (141) letter, or to the first item
-  of a typed letter.
+* `letters` are the first letters of the items' sort labels;
+  `sendAction()` moves to the next (140) or previous (141) letter, or to the
+  first item of a typed letter.
+* A directory with `"options": true` has the side menu: it sorts by the
+  `sorts` (`field` is `title`, `year` or `rating`), ascending or
+  descending, shows all, unwatched or watched items (by `playCount`) and
+  those whose label has the filter text in it. The commands change them
+  and list the directory again, the selected item staying selected; the
+  view command sets the view; open filter and search are printed only.
 
 ### Textures
 

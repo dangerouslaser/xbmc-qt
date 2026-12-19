@@ -91,6 +91,7 @@ public:
   void SelectMediaItem(int handle, int row) override;
   void CancelMediaLoad(int handle) override;
   void SendMediaAction(int handle, int action, const std::string& text) override;
+  void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;

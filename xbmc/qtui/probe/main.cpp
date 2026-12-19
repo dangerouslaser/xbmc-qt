@@ -542,6 +542,13 @@ public:
   {
     native.SendMediaAction(handle, action, text);
   }
+  void SendMediaCommand(int handle,
+                        KODI::QTUI::MediaCommand command,
+                        int value,
+                        const std::string& text) override
+  {
+    native.SendMediaCommand(handle, command, value, text);
+  }
 
 private:
   static int Handle(std::vector<std::string>& names, const std::string& name)

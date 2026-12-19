@@ -299,6 +299,15 @@ std::vector<SortDescription> CGUIViewState::GetSortDescriptions() const
   return descriptions;
 }
 
+std::vector<int> CGUIViewState::GetSortMethodLabels() const
+{
+  std::vector<int> labels;
+  labels.reserve(m_sortMethods.size());
+  for (const auto& desc : m_sortMethods)
+    labels.emplace_back(desc.m_buttonLabel);
+  return labels;
+}
+
 void CGUIViewState::AddSortMethod(SortBy sortBy,
                                   int buttonLabel,
                                   const LABEL_MASKS& labelMasks,

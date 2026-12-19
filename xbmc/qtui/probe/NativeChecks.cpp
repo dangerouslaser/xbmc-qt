@@ -65,6 +65,15 @@ void CNativeBackend::SendMediaAction(int handle, int action, const std::string& 
     mediaActions.emplace_back(it->second, action, text);
 }
 
+void CNativeBackend::SendMediaCommand(int handle,
+                                      MediaCommand command,
+                                      int value,
+                                      const std::string& text)
+{
+  if (const auto it = m_media.find(handle); it != m_media.end())
+    mediaCommands.emplace_back(it->second, command, value, text);
+}
+
 bool CNativeBackend::TakeStateChanges(StateBatch& batch)
 {
   bool changed = state.Take(batch);

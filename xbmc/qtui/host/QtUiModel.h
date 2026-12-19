@@ -218,6 +218,11 @@ class CMediaWindow : public CItemListModel, public QQmlParserStatus
   Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
   Q_PROPERTY(Navigation navigation READ navigation NOTIFY directoryChanged)
   Q_PROPERTY(QVariantList letters READ letters NOTIFY lettersChanged)
+  Q_PROPERTY(QStringList sorts READ sorts NOTIFY optionsChanged)
+  Q_PROPERTY(int sort READ sort NOTIFY optionsChanged)
+  Q_PROPERTY(QString order READ order NOTIFY optionsChanged)
+  Q_PROPERTY(QString watched READ watched NOTIFY optionsChanged)
+  Q_PROPERTY(QString filter READ filter NOTIFY optionsChanged)
 
 public:
   //! Where the window went to show the directory it shows.
@@ -255,6 +260,14 @@ public:
   Navigation navigation() const { return static_cast<Navigation>(m_state.navigation); }
   //! [{letter, row}]: the first row of each run of rows whose sort label starts alike
   QVariantList letters() const;
+  //! The names of the ways the directory can be sorted; sort is the one it is sorted by
+  QStringList sorts() const;
+  int sort() const { return m_state.sort; }
+  //! "ascending", "descending", or empty if the sort has no order
+  QString order() const;
+  //! The watched mode's name, empty if the window has none
+  QString watched() const { return QString::fromStdString(m_state.watched); }
+  QString filter() const { return QString::fromStdString(m_state.filter); }
 
   //! Stop the window's directory fetch; it stays where it is.
   Q_INVOKABLE void cancelLoad();
@@ -263,6 +276,17 @@ public:
    * letter, the SMS jumps, a typed character (\p text). The selection moves, as windowSelected().
    */
   Q_INVOKABLE void sendAction(int action, const QString& text = QString());
+
+  // As the window's side menu does; the rows change in place (rearranging()).
+  Q_INVOKABLE void setSort(int index);
+  Q_INVOKABLE void toggleOrder();
+  //! Show the view of \p id, one of views; the window keeps it for the content.
+  Q_INVOKABLE void setView(int id);
+  Q_INVOKABLE void nextWatched();
+  Q_INVOKABLE void setFilter(const QString& text);
+  //! The window's filter dialog where it has one, else the keyboard to filter by text
+  Q_INVOKABLE void openFilter();
+  Q_INVOKABLE void search();
 
   void Apply(const MediaWindowState& state);
 
@@ -277,6 +301,13 @@ Q_SIGNALS:
   void lettersChanged();
   //! Another directory replaces the rows, right after this; the old rows are still there.
   void navigating(KODI::QTUI::CMediaWindow::Navigation navigation);
+  void optionsChanged();
+  /*!
+   * \brief The rows of the directory shown change, right after this: sorted, filtered, items
+   * added or gone. rearranged() follows once the rows are the new ones.
+   */
+  void rearranging();
+  void rearranged();
 
 protected:
   void RowsChanged() override;
@@ -284,6 +315,7 @@ protected:
 
 private:
   void UpdateCurrent();
+  void Command(MediaCommand command, int value = 0, const QString& text = QString());
 
   MediaWindowState m_state;
   int m_currentIndex{-1};

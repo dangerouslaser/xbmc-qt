@@ -593,6 +593,72 @@ void CMediaWindow::sendAction(int action, const QString& text)
     backend->SendMediaAction(Handle(), action, text.toStdString());
 }
 
+QStringList CMediaWindow::sorts() const
+{
+  QStringList list;
+  for (const SortInfo& sort : m_state.sorts)
+    list.append(QString::fromStdString(sort.label));
+  return list;
+}
+
+QString CMediaWindow::order() const
+{
+  switch (m_state.order)
+  {
+    case SortDirection::Ascending:
+      return QStringLiteral("ascending");
+    case SortDirection::Descending:
+      return QStringLiteral("descending");
+    default:
+      return {};
+  }
+}
+
+void CMediaWindow::Command(MediaCommand command, int value, const QString& text)
+{
+  if (IBackend* backend = Backend(); backend && Handle() >= 0 && !m_state.loading)
+    backend->SendMediaCommand(Handle(), command, value, text.toStdString());
+}
+
+void CMediaWindow::setSort(int index)
+{
+  if (index >= 0 && index < static_cast<int>(m_state.sorts.size()))
+    Command(MediaCommand::Sort, index);
+}
+
+void CMediaWindow::toggleOrder()
+{
+  if (m_state.order != SortDirection::None)
+    Command(MediaCommand::Order);
+}
+
+void CMediaWindow::setView(int id)
+{
+  if (std::ranges::any_of(m_state.views, [id](const ViewInfo& view) { return view.id == id; }))
+    Command(MediaCommand::View, id);
+}
+
+void CMediaWindow::nextWatched()
+{
+  if (!m_state.watched.empty())
+    Command(MediaCommand::Watched);
+}
+
+void CMediaWindow::setFilter(const QString& text)
+{
+  Command(MediaCommand::Filter, 0, text);
+}
+
+void CMediaWindow::openFilter()
+{
+  Command(MediaCommand::OpenFilter);
+}
+
+void CMediaWindow::search()
+{
+  Command(MediaCommand::Search);
+}
+
 void CMediaWindow::setCurrentIndex(int row)
 {
   if (row < 0 || row >= count() || row == m_currentIndex)
@@ -614,8 +680,16 @@ void CMediaWindow::Apply(const MediaWindowState& state)
   const bool selected = state.selectSequence != m_sequence;
   const bool loading = state.loading != m_state.loading;
   const bool letters = state.letters != m_state.letters;
-  if (state.navigationSequence != m_state.navigationSequence && count() > 0)
+  const bool options = state.sorts != m_state.sorts || state.sort != m_state.sort ||
+                       state.order != m_state.order || state.watched != m_state.watched ||
+                       state.filter != m_state.filter;
+  const bool navigated = state.navigationSequence != m_state.navigationSequence;
+  const bool rearrange = !navigated && state.list.generation != 0 &&
+                           state.list.generation != m_state.list.generation && count() > 0;
+  if (navigated && count() > 0)
     Q_EMIT navigating(static_cast<Navigation>(state.navigation));
+  if (rearrange)
+    Q_EMIT rearranging();
   m_state = state;
   m_sequence = state.selectSequence;
 
@@ -638,12 +712,16 @@ void CMediaWindow::Apply(const MediaWindowState& state)
     Q_EMIT viewChanged();
   if (letters)
     Q_EMIT lettersChanged();
+  if (options)
+    Q_EMIT optionsChanged();
   if (loading)
     Q_EMIT loadingChanged();
   if (m_currentIndex != previous)
     Q_EMIT currentIndexChanged();
   if (selected)
     Q_EMIT windowSelected();
+  if (rearrange)
+    Q_EMIT rearranged();
 }
 
 void CMediaWindow::RowsChanged()

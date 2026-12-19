@@ -42,6 +42,8 @@ public:
   void GetSortMethodLabelMasks(LABEL_MASKS& masks) const;
 
   std::vector<SortDescription> GetSortDescriptions() const;
+  //! The sort methods' labels, as the sort chooser shows them
+  std::vector<int> GetSortMethodLabels() const;
 
   SortOrder SetNextSortOrder();
   SortOrder GetSortOrder() const;

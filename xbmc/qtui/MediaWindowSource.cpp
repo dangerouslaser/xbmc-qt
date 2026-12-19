@@ -10,6 +10,7 @@
 
 #include "FileItem.h"
 #include "FileItemList.h"
+#include "GUIUserMessages.h"
 #include "ServiceBroker.h"
 #include "StateHooks.h"
 #include "URL.h"
@@ -21,12 +22,17 @@
 #include "guilib/IGUIContainer.h"
 #include "guilib/WindowIDs.h"
 #include "input/actions/Action.h"
+#include "input/actions/ActionIDs.h"
 #include "input/keymaps/keyboard/KeyIDs.h"
+#include "resources/LocalizeStrings.h"
+#include "resources/ResourcesComponent.h"
 #include "threads/Thread.h"
 #include "utils/CharsetConverter.h"
+#include "utils/SortUtils.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
 #include "view/GUIViewControl.h"
+#include "view/GUIViewState.h"
 #include "windows/GUIMediaWindow.h"
 
 #include <array>
@@ -150,6 +156,47 @@ void ReadLetters(SView& entry)
     if (letters.empty() || letters.back().letter != letter)
       letters.push_back({std::move(letter), static_cast<int>(i)});
   }
+}
+
+//! The video windows' watched mode button
+constexpr int CONTROL_WATCHED = 10;
+constexpr int CONTROL_SEARCH = 8;
+
+//! The window's sort, order and filter, as its side menu shows them: read when they are sent, as
+//! the window sets its buttons after it gives its view the items.
+void ReadOptions(MediaWindowState& state, int windowId)
+{
+  auto* window = dynamic_cast<CGUIMediaWindow*>(Window(windowId));
+  const CGUIViewState* viewState = window ? window->GetViewState() : nullptr;
+  if (!viewState)
+    return;
+  const auto& strings = CServiceBroker::GetResourcesComponent().GetLocalizeStrings();
+  const SortBy current = viewState->GetSortMethod().sortBy;
+  const std::vector<SortDescription> sorts = viewState->GetSortDescriptions();
+  const std::vector<int> labels = viewState->GetSortMethodLabels();
+  for (size_t i = 0; i < sorts.size(); ++i)
+  {
+    // the window takes the first method of a kind
+    if (state.sort < 0 && sorts[i].sortBy == current)
+      state.sort = static_cast<int>(i);
+    state.sorts.push_back({static_cast<int>(sorts[i].sortBy), strings.Get(labels[i])});
+  }
+  switch (viewState->GetSortOrder())
+  {
+    case SortOrder::ASCENDING:
+      state.order = SortDirection::Ascending;
+      break;
+    case SortOrder::DESCENDING:
+      state.order = SortDirection::Descending;
+      break;
+    default:
+      state.order = SortDirection::None;
+  }
+  // the window names its watched mode on its button only
+  if (const CGUIControl* button = window->GetControl(CONTROL_WATCHED);
+      button && button->GetControlType() == CGUIControl::GUICONTROL_BUTTON)
+    state.watched = button->GetDescription();
+  state.filter = window->GetProperty("filter").asString();
 }
 
 void Changed(SView& entry)
@@ -323,6 +370,7 @@ bool CMediaWindowSource::Take(MediaWindowState& state,
   const ListState list = state.list;
   state = entry->state;
   state.list = list;
+  ReadOptions(state, m_windowId);
   if (entry->binds != m_binds)
   {
     m_binds = entry->binds;
@@ -395,4 +443,53 @@ bool CMediaWindowSource::SendAction(int action, const std::string& text)
   ++entry->state.selectSequence;
   Changed(*entry);
   return true;
+}
+
+bool CMediaWindowSource::Command(MediaCommand command, int value, const std::string& text)
+{
+  SView* entry = FindView(m_windowId);
+  auto* window = dynamic_cast<CGUIMediaWindow*>(Window(m_windowId));
+  if (!entry || !entry->view || !window || entry->state.loading)
+    return false;
+  switch (command)
+  {
+    case MediaCommand::Sort:
+    {
+      const CGUIViewState* viewState = window->GetViewState();
+      const std::vector<SortDescription> sorts =
+          viewState ? viewState->GetSortDescriptions() : std::vector<SortDescription>{};
+      if (value < 0 || value >= static_cast<int>(sorts.size()))
+        return false;
+      CGUIMessage message(GUI_MSG_CHANGE_SORT_METHOD, m_windowId, 0,
+                          static_cast<int>(sorts[value].sortBy));
+      return window->OnMessage(message);
+    }
+    case MediaCommand::Order:
+    {
+      CGUIMessage message(GUI_MSG_CHANGE_SORT_DIRECTION, m_windowId, 0);
+      return window->OnMessage(message);
+    }
+    case MediaCommand::View:
+    {
+      CGUIMessage message(GUI_MSG_CHANGE_VIEW_MODE, m_windowId, 0, value);
+      return window->OnMessage(message);
+    }
+    case MediaCommand::Watched:
+    case MediaCommand::Search:
+    {
+      // as the side menu's button is clicked
+      const int control = command == MediaCommand::Watched ? CONTROL_WATCHED : CONTROL_SEARCH;
+      CGUIMessage message(GUI_MSG_CLICKED, control, m_windowId);
+      return window->OnMessage(message);
+    }
+    case MediaCommand::Filter:
+    {
+      CGUIMessage message(GUI_MSG_NOTIFY_ALL, m_windowId, 0, GUI_MSG_FILTER_ITEMS);
+      message.SetStringParam(text);
+      return window->OnMessage(message);
+    }
+    case MediaCommand::OpenFilter:
+      return window->OnAction(CAction(ACTION_FILTER));
+  }
+  return false;
 }

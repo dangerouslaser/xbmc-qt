@@ -266,6 +266,34 @@ struct LetterInfo
   bool operator==(const LetterInfo&) const = default;
 };
 
+//! A way a media window can sort its directory.
+struct SortInfo
+{
+  int method{0}; //!< the SortBy value
+  std::string label;
+
+  bool operator==(const SortInfo&) const = default;
+};
+
+enum class SortDirection
+{
+  None, //!< the sort has no order to turn around
+  Ascending,
+  Descending,
+};
+
+//! What a native view asks of a media window, as the controls of its side menu would.
+enum class MediaCommand
+{
+  Sort, //!< sort by MediaWindowState::sorts[value]
+  Order, //!< turn the order of the sort around
+  View, //!< show the view of id value; the window keeps it for the content
+  Watched, //!< go on to the next watched mode
+  Filter, //!< show the items whose labels have text in them
+  OpenFilter, //!< open the window's filter: its filter dialog, or else the keyboard
+  Search, //!< open the window's search
+};
+
 //! A media window (videos, music, programs, ...) as its controller last showed it.
 struct MediaWindowState
 {
@@ -287,6 +315,12 @@ struct MediaWindowState
   uint32_t navigationSequence{0};
   Navigation navigation{Navigation::Jump};
   std::vector<LetterInfo> letters;
+  std::vector<SortInfo> sorts; //!< the ways the directory can be sorted
+  int sort{-1}; //!< the one it is sorted by, in sorts
+  SortDirection order{SortDirection::None};
+  //! The watched mode's name ("All", "Unwatched", ...), empty if the window has none
+  std::string watched;
+  std::string filter; //!< the text the items are filtered by
 
   bool operator==(const MediaWindowState&) const = default;
 };
@@ -642,6 +676,10 @@ public:
    * previous letter, SMS keys, a typed character in \p text), which moves the selection.
    */
   virtual void SendMediaAction(int handle, int action, const std::string& text) {}
+  //! Sort, filter, switch views in the media window, as its side menu does (MediaCommand).
+  virtual void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text)
+  {
+  }
 
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }

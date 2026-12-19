@@ -586,6 +586,12 @@ bool RunScript(const SOptions& o,
       backend.Log("action " + rest + (accepted ? " accepted" : " unhandled"));
       clock.Step();
     }
+    else if (command == "watched")
+    {
+      if (!backend.ToggleWatched())
+        backend.Log("watched: no item");
+      clock.Step();
+    }
     else if (command == "wait")
       clock.Wait(std::atof(arg.c_str()));
     else if (command == "settle")

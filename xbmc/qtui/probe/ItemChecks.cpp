@@ -132,6 +132,9 @@ FocusScope {
         onLoadingChanged: root.log("loading", loading)
         onLettersChanged: root.log("letters", letters.map(l => l.letter + ":" + l.row).join(" "))
         onNavigating: navigation => root.log("navigating", [navigation, count, get(0).title].join("|"))
+        onOptionsChanged: root.log("options", [sorts.join(","), sort, order, watched, filter].join("|"))
+        onRearranging: root.log("rearranging", count + "|" + get(count - 1).title)
+        onRearranged: root.log("rearranged", count + "|" + get(count - 1).title)
     }
     readonly property string currentTitle: media.current.title
     onCurrentTitleChanged: log("title", currentTitle)
@@ -153,6 +156,22 @@ FocusScope {
                 root.log("count", media.count + "|" + media.get(0).title)
             else if (action.name === "cancel")
                 media.cancelLoad()
+            else if (action.name === "sort1")
+                media.setSort(1)
+            else if (action.name === "order")
+                media.toggleOrder()
+            else if (action.name === "view500")
+                media.setView(500)
+            else if (action.name === "view999")
+                media.setView(999)
+            else if (action.name === "watched")
+                media.nextWatched()
+            else if (action.name === "filter")
+                media.setFilter("ti")
+            else if (action.name === "openfilter")
+                media.openFilter()
+            else if (action.name === "search")
+                media.search()
             else if (action.id === 140 || action.id === 0xFFFE) {
                 root.log("text", action.text + "|" + action.holdTime)
                 media.sendAction(action.id, action.text)
@@ -664,6 +683,7 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
     return -1;
   };
   check(Logs(backend, "navigating") == std::vector<std::string>{"1|6|Title0"} &&
+            Logs(backend, "rearranging").empty() &&
             at("log navigating=1|6|Title0") < at("log current=1:Title11") &&
             Logs(backend, "loading") == std::vector<std::string>{"false"} &&
             Logs(backend, "letters") == std::vector<std::string>{"A:0 T:1"},
@@ -687,6 +707,55 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
             Logs(backend, "text") == std::vector<std::string>{"|0", "t|0"},
         "sendAction() hands a letter action and its typed text to the window",
         Join(Logs(backend, "text")));
+
+  // The side menu's options: what the window says, and what QML asks of it.
+  backend.builtins.clear();
+  state.sorts = {{1, "Title"}, {2, "Year"}};
+  state.sort = 0;
+  state.order = SortDirection::Ascending;
+  state.watched = "All videos";
+  state.filter = "ti";
+  frame();
+  check(Logs(backend, "options") ==
+            std::vector<std::string>{"Title,Year|0|ascending|All videos|ti"},
+        "a MediaWindow has the window's sorts, order, watched mode and filter",
+        Join(Logs(backend, "options")));
+
+  backend.mediaCommands.clear();
+  for (const char* name :
+       {"sort1", "order", "view500", "view999", "watched", "filter", "openfilter", "search"})
+    host.SendAction(NavKey::None, 1, name);
+  using Command = std::tuple<int, MediaCommand, int, std::string>;
+  check(backend.mediaCommands == std::vector<Command>{{WINDOW, MediaCommand::Sort, 1, ""},
+                                                      {WINDOW, MediaCommand::Order, 0, ""},
+                                                      {WINDOW, MediaCommand::Watched, 0, ""},
+                                                      {WINDOW, MediaCommand::Filter, 0, "ti"},
+                                                      {WINDOW, MediaCommand::OpenFilter, 0, ""},
+                                                      {WINDOW, MediaCommand::Search, 0, ""}},
+        "its options are the window's commands; a view it does not have is none",
+        std::to_string(backend.mediaCommands.size()));
+  backend.mediaCommands.clear();
+  state.views.push_back({500, "icon", "Wall"});
+  state.loading = true;
+  frame();
+  host.SendAction(NavKey::None, 1, "view500");
+  host.SendAction(NavKey::None, 1, "sort1");
+  state.loading = false;
+  frame();
+  host.SendAction(NavKey::None, 1, "view500");
+  check(backend.mediaCommands == std::vector<Command>{{WINDOW, MediaCommand::View, 500, ""}},
+        "no command is sent while the window loads", std::to_string(backend.mediaCommands.size()));
+
+  // The rows change in place: rearranging comes with the old rows, rearranged with the new.
+  backend.builtins.clear();
+  rows.items.push_back(Title(12));
+  ++rows.generation;
+  frame();
+  check(Logs(backend, "rearranging") == std::vector<std::string>{"2|Title11"} &&
+            Logs(backend, "rearranged") == std::vector<std::string>{"3|Title12"} &&
+            Logs(backend, "navigating").empty(),
+        "rows changed in the same directory signal rearranging, then rearranged",
+        Join(Logs(backend, "rearranging")) + Join(Logs(backend, "rearranged")));
 
   backend.builtins.clear();
   host.SendAction(NavKey::Down, 4, "down");

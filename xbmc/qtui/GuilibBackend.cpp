@@ -918,6 +918,21 @@ void CGuilibBackend::SendMediaAction(int handle, int action, const std::string& 
     list->media->SendAction(action, text);
 }
 
+void CGuilibBackend::SendMediaCommand(int handle,
+                                     MediaCommand command,
+                                     int value,
+                                     const std::string& text)
+{
+  // as the window's side menu would, once the press is shown
+  Post(
+      [this, handle, command, value, text]
+      {
+        if (const List* list = FindList(handle); list && list->media)
+          list->media->Command(command, value, text);
+      },
+      true);
+}
+
 void CGuilibBackend::UpdateMediaWindows(StateBatch& batch)
 {
   for (auto& [handle, list] : m_lists)
