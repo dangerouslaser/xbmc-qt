@@ -17,6 +17,12 @@ FocusScope {
     property bool repeating: false
     // The focused item, for the hero.
     readonly property var current: describe(list.currentIndex, list.count)
+    // Where NativeState keeps the focused item; "" to keep nothing.
+    property string stateKey
+    // The user has moved along the row. Until then the focused item is the
+    // remembered one, found by its path once the list has it.
+    property bool moved: false
+    property var wanted: stateKey ? NativeState.value("Home", "item/" + stateKey, null) : null
 
     signal stepped(int step)
 
@@ -122,7 +128,9 @@ FocusScope {
             row.stepped(currentIndex - previousIndex)
             previousIndex = currentIndex
             rest.restart()
+            row.save()
         }
+        onCountChanged: row.restore()
 
         add: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Style.move }
@@ -143,6 +151,9 @@ FocusScope {
         Keys.onMenuPressed: row.items.contextMenu(currentIndex)
         Keys.onPressed: event => {
             row.repeating = event.isAutoRepeat
+            if (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Home
+                    || event.key === Qt.Key_End || event.key === Qt.Key_Back)
+                row.moved = true
             switch (event.key) {
             case Qt.Key_Info:
                 row.items.showInfo(currentIndex)
@@ -174,8 +185,36 @@ FocusScope {
     }
 
     Glide {
+        id: glide
         view: list
         after: 140
+        instant: !row.moved
+        onMovingChanged: if (!moving) row.save()
+    }
+
+    Component.onCompleted: restore()
+
+    function save() {
+        if (moved && stateKey && list.currentIndex >= 0)
+            NativeState.remember("Home", "item/" + stateKey, {
+                path: items.get(list.currentIndex).path,
+                index: list.currentIndex,
+                contentX: glide.moving ? glide.target : list.contentX
+            })
+    }
+
+    function restore() {
+        if (moved || !wanted || list.count === 0)
+            return
+        let index = -1
+        for (let i = 0; i < list.count && index < 0; ++i) {
+            if (items.get(i).path === wanted.path)
+                index = i
+        }
+        list.currentIndex = index >= 0 ? index : Math.min(wanted.index, list.count - 1)
+        list.contentX = Math.max(list.originX, Math.min(wanted.contentX,
+                                 list.originX + list.contentWidth - list.width))
+        glide.follow()
     }
 
     // The light the focused artwork casts, behind every tile.

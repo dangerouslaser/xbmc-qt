@@ -470,6 +470,33 @@ void Run(SProbe& probe)
   check(host.SendAction(NavKey::Select, 7, "select") && activated(inProgress, 0),
         "and when the rows refresh under focus", "");
 
+  // Where focus was comes back when Home opens again, once the lists have.
+  host.SendAction(NavKey::Down, 4, "down");
+  host.SendAction(NavKey::Right, 2, "right");
+  probe.settle();
+  host.CloseWindow(10000);
+  probe.advance(600);
+  host.DestroyWindow(10000);
+  fill(inProgress, {}, 0);
+  fill(recent, {}, 0);
+  host.OpenWindow(10000, "Home");
+  probe.advance(200);
+  arrive(2);
+  check(host.SendAction(NavKey::Select, 7, "select") && activated(recent, 1),
+        "Home opens again on the row and item focus was on", "");
+
+  // The section empties under focus and fills again.
+  fill(inProgress, {}, 3);
+  fill(recent, {}, 3);
+  probe.settle();
+  arrive(4);
+  check(host.SendAction(NavKey::Select, 7, "select") && activated(recent, 1),
+        "focus returns to the rows when an emptied section fills again", "");
+  check(host.SendAction(NavKey::Back, 92, "back") && host.SendAction(NavKey::Back, 92, "back") &&
+            !host.SendAction(NavKey::Back, 92, "back"),
+        "Back goes to the row's start, then the menu, then to Kodi", "");
+  probe.settle();
+
   host.CloseWindow(10000);
   probe.countDraws(1);
   check(host.IsWindowBusy(10000), "Home is busy while it closes", "");

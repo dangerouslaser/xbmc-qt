@@ -7,7 +7,8 @@ import "HomeData.js" as Data
 // their content, animated. Lists are live only while the section is shown.
 // The focused row stays at Style.rowsTop, under the hero. Lists arrive in
 // any order: until the user moves between rows, the focused row is the
-// first row with media, wherever the rows that have arrived put it.
+// remembered one (NativeState) or else the first row with media, wherever
+// the rows that have arrived put it.
 FocusScope {
     id: section
 
@@ -25,6 +26,8 @@ FocusScope {
     readonly property string fanart: heroItem && heroItem.art ? heroItem.art.fanart || heroItem.art.landscape || "" : ""
     // The user has moved between the rows.
     property bool moved: false
+    // The row to focus until then: its path, or "" for the first with media.
+    property string wantedRow: NativeState.value("Home", "row/" + sectionId, "")
 
     // Whether every row's content is known.
     property bool settled: false
@@ -98,13 +101,21 @@ FocusScope {
             rowsView.currentIndex = wantedIndex()
     }
 
-    // The row to focus while the user has not moved: the first with media.
-    // -1 while that is not known yet, so that it does not change as the
-    // rows arrive; rows inserted above it are hidden.
+    // The row to focus while the user has not moved: the remembered one,
+    // else the first with media. -1 while that is not known yet, so that it
+    // does not change as the rows arrive; rows inserted above it are hidden.
     function wantedIndex() {
         const sourceAt = new Map()
         for (let i = 0; i < rows.count; ++i)
             sourceAt.set(rows.get(i).source, i)
+        const remembered = wantedRow ? spec.rows.findIndex(row => row.path === wantedRow) : -1
+        if (remembered >= 0) {
+            const source = sources.objectAt(remembered)
+            if (!source || !source.settled)
+                return -1
+            if (source.shown)
+                return sourceAt.get(remembered)
+        }
         let first = -1
         for (let i = 0; i < spec.rows.length; ++i) {
             const source = sources.objectAt(i)
@@ -141,6 +152,8 @@ FocusScope {
             if (currentIndex !== previousIndex)
                 section.heroDirection = Qt.point(0, currentIndex > previousIndex ? 1 : -1)
             previousIndex = currentIndex
+            if (section.moved && currentItem)
+                NativeState.remember("Home", "row/" + section.sectionId, currentItem.spec.path)
         }
         // Up and Down that the focused row left to the view.
         Keys.onPressed: event => {
@@ -159,6 +172,7 @@ FocusScope {
             height: implicitHeight
             spec: section.spec.rows[source]
             items: sources.objectAt(source).items
+            stateKey: section.sectionId + "/" + spec.path
             enter: Math.max(0, Math.min(1, section.enter * 1.6 - Math.max(0, index - rowsView.currentIndex) * 0.22))
             // Rows scrolled above the focused one make way for the hero, and
             // none shows before it is known which row is focused. The view's
@@ -205,6 +219,8 @@ FocusScope {
         height: parent.height - y
         spec: section.spec.empty || null
         focus: visible
+        // Its focus took the rows' away.
+        onVisibleChanged: if (!visible) rowsView.focus = true
         visible: spec !== null && rowsView.count === 0
                  && (always || condition.value || section.settled)
         enter: section.enter

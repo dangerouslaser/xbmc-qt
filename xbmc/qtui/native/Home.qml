@@ -62,6 +62,7 @@ FocusScope {
         heroDirection = Qt.point(0, order.indexOf(id) > order.indexOf(sectionId) ? 1 : -1)
         sectionId = id
         loaded = [id].concat(loaded.filter(other => other !== id)).slice(0, 4)
+        NativeState.remember("Home", "section", id)
     }
 
     function enterContent() {
@@ -173,12 +174,42 @@ FocusScope {
         opacity: home.reveal
         focus: true
         collapsed: !activeFocus
+        wantedId: NativeState.value("Home", "section", "")
         onCurrentIdChanged: {
-            if (home.sectionId)
+            if (home.sectionId && moved)
                 follow.restart()
             else
                 home.show(currentId)
         }
+        onMoving: home.restoreContent = false
         onEnterContent: home.enterContent()
     }
+
+    // Focus goes to the rows once they can take it, if it was there when
+    // Home closed or when they emptied; unless the user moves in the menu
+    // first.
+    property bool restoreContent: NativeState.value("Home", "focus", "menu") === "content"
+
+    function restoreFocus() {
+        if (restoreContent && section && section.focusable) {
+            restoreContent = false
+            content.forceActiveFocus()
+        }
+    }
+
+    Connections {
+        target: home.section
+        function onFocusableChanged() {
+            if (!home.section.focusable && content.activeFocus) {
+                home.restoreContent = true
+                menu.forceActiveFocus()
+            } else {
+                home.restoreFocus()
+            }
+        }
+    }
+    onSectionChanged: restoreFocus()
+
+    readonly property bool contentFocused: content.activeFocus || restoreContent
+    onContentFocusedChanged: if (open) NativeState.remember("Home", "focus", contentFocused ? "content" : "menu")
 }

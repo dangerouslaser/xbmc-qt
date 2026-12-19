@@ -17,8 +17,18 @@ FocusScope {
     readonly property string currentId: list.currentItem ? list.currentItem.entryId : ""
     readonly property real expandedWidth: 440
     readonly property real railWidth: 120
+    // The entry to select until the user moves along the menu.
+    property string wantedId
+    property bool moved: false
 
     signal enterContent()
+    // The user moves along the menu or to its buttons.
+    signal moving()
+
+    function move() {
+        moved = true
+        moving()
+    }
 
     function select(id) {
         for (let i = 0; i < entries.count; ++i) {
@@ -58,6 +68,8 @@ FocusScope {
                 entries.insert(row, { entry: i, id: Data.menu[i].id })
             ++row
         }
+        if (!moved && wantedId)
+            select(wantedId)
     }
 
     function run(entry) {
@@ -92,7 +104,10 @@ FocusScope {
 
         highlight: Item {
             y: list.currentItem ? list.currentItem.y : 0
-            Behavior on y { SpringAnimation { spring: 4; damping: 0.45; epsilon: 0.25 } }
+            Behavior on y {
+                enabled: menu.moved
+                SpringAnimation { spring: 4; damping: 0.45; epsilon: 0.25 }
+            }
 
             Artwork {
                 x: 16
@@ -150,12 +165,14 @@ FocusScope {
             event.accepted = !menu.activeFocus
         }
         Keys.onUpPressed: event => {
+            menu.move()
             if (currentIndex > 0)
                 event.accepted = false
             else
                 buttons.focusLast()
         }
         Keys.onDownPressed: event => {
+            menu.move()
             if (currentIndex < count - 1)
                 event.accepted = false
             else
@@ -167,6 +184,7 @@ FocusScope {
         view: list
         before: 88
         after: 88
+        instant: !menu.moved
     }
 
     Row {
@@ -233,10 +251,12 @@ FocusScope {
                     }
                 }
                 Keys.onUpPressed: {
+                    menu.move()
                     list.currentIndex = list.count - 1
                     list.forceActiveFocus()
                 }
                 Keys.onDownPressed: {
+                    menu.move()
                     list.currentIndex = 0
                     list.forceActiveFocus()
                 }
