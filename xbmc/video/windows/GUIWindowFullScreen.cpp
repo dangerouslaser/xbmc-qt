@@ -384,7 +384,13 @@ void CGUIWindowFullScreen::Process(unsigned int currentTime, CDirtyRegionList &d
   // independently.
   if (!appPlayer->IsRenderingVideoLayer() &&
       !CServiceBroker::GetWinSystem()->CanReuseGuiComposite())
+  {
     MarkDirtyRegion();
+    // a window Qt draws reports only its scene's changes, and the video is below the scene
+    dirtyregion.emplace_back(CRect(0, 0,
+                                   float(CServiceBroker::GetWinSystem()->GetGfxContext().GetWidth()),
+                                   float(CServiceBroker::GetWinSystem()->GetGfxContext().GetHeight())));
+  }
 
   m_controlStats->Reset();
 
