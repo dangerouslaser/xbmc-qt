@@ -18,6 +18,11 @@
 class CGUIWindow;
 class CGUIWindowManager;
 
+namespace INFO
+{
+class InfoBool;
+}
+
 namespace KODI::QTUI
 {
 
@@ -87,6 +92,7 @@ private:
   std::string m_skinDir;
   std::unordered_map<std::string, std::string> m_qmlNames; //!< lower case -> as on disk
   std::unordered_set<std::string> m_failedNames;
+  std::shared_ptr<INFO::InfoBool> m_offCondition;
 
   std::vector<Window> m_windows;
   std::vector<CGUIWindow*> m_rendered;

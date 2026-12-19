@@ -57,3 +57,9 @@ target_include_directories(qtuihost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
                                     PRIVATE ${QTUI_SHADER_DIR})
 target_link_libraries(qtuihost PRIVATE qtuiplatform Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Qml
                                        Qt6::Quick PkgConfig::QTUI_EGL)
+
+# Qt binds its own symbols at link time (-Bsymbolic-functions), so code that
+# compares addresses of Qt functions, as connect() does, has to stay position
+# independent. Link-time code generation for an executable does not keep it so.
+target_compile_options(qtuiplatform PRIVATE -fno-lto)
+target_compile_options(qtuihost PRIVATE -fno-lto)

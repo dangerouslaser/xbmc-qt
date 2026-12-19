@@ -8,12 +8,16 @@
 
 #include "QtUi.h"
 
+#include "GUIInfoManager.h"
 #include "GuilibBackend.h"
 #include "ServiceBroker.h"
 #include "filesystem/SpecialProtocol.h"
+#include "guilib/GUIComponent.h"
 #include "guilib/GUIControl.h"
 #include "guilib/GUIWindow.h"
 #include "guilib/WindowIDs.h"
+#include "interfaces/info/Info.h"
+#include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiHost.h"
 #include "rendering/gles/RenderSystemGLES.h"
 #include "settings/AdvancedSettings.h"
@@ -137,6 +141,24 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
 {
   if (m_skinDir.empty() || m_hostFailed)
     return false;
+
+  // a skin setting hands every window back to guilib, to compare the two
+  if (!m_offCondition)
+    m_offCondition =
+        CServiceBroker::GetGUI()->GetInfoManager().Register("Skin.HasSetting(QtUiOff)");
+  if (m_offCondition->Get(INFO::DEFAULT_CONTEXT))
+  {
+    if (m_windows.empty())
+      return false;
+    if (m_host)
+    {
+      m_backend->BeginFrame();
+      m_host->DestroyAllWindows();
+    }
+    m_windows.clear();
+    m_order.clear();
+    return true;
+  }
 
   m_rendered.clear();
   if (activeWindow)
