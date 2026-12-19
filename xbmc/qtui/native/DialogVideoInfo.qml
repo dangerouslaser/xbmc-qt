@@ -65,6 +65,9 @@ FocusScope {
     property bool flyBack: false
 
     onOpenChanged: open ? begin() : end()
+    // Kodi shows another item in the open dialog (a set's film)
+    readonly property string itemKey: item.key
+    onItemKeyChanged: if (started) home()
     onReadyChanged: if (ready && open && !started) begin()
     onFanartChanged: if (started && handed) Handoff.fanart = fanart
     onTextAreaChanged: if (started) Handoff.textArea = textArea
@@ -94,11 +97,16 @@ FocusScope {
         } else {
             travel = 1
         }
+        home()
+        arrival.restart()
+    }
+
+    function home() {
         section = "actions"
+        actions.litId = ""
         actions.currentIndex = 0
         cast.currentIndex = 0
         panel = ""
-        arrival.restart()
     }
 
     function end() {
@@ -501,6 +509,12 @@ FocusScope {
             transform: Translate { y: 30 * (1 - dialog.appear) }
             model: dialog.actionList
             onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            // the button that was lit stays lit when the buttons change (a rating set)
+            property string litId
+            onModelChanged: {
+                const at = dialog.actionList.findIndex(a => a.id === litId)
+                currentIndex = at >= 0 ? at : 0
+            }
 
             delegate: Rectangle {
                 id: button
@@ -808,7 +822,8 @@ FocusScope {
         const it = item
         const t = mediaType
         const out = []
-        const add = (label, icon, run) => out.push({ label: label, icon: icon, run: run })
+        const add = (label, icon, run) => out.push({
+            label: label, icon: icon, run: run, id: icon + out.filter(a => a.icon === icon).length })
         const addon = id => Kodi.addons.status(id).enabled
         if (t === "tvshow" || t === "season" || t === "set") {
             add(Kodi.localize(1024), "icons/filemanager.png", () => shown.click(8))
@@ -861,6 +876,8 @@ FocusScope {
     function step(view, by) {
         const to = Math.max(0, Math.min(view.count - 1, view.currentIndex + by))
         view.currentIndex = to
+        if (view === actions)
+            actions.litId = actionList[to].id
     }
 
     Keys.onPressed: event => {

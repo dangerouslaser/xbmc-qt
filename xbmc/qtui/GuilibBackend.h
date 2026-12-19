@@ -203,7 +203,8 @@ private:
    */
   void UpdateWindowItems(StateBatch& batch, bool reread);
   //! A row's item read again; true if it changed since it was sent.
-  bool ReadAgain(List& list, int handle, size_t row, StateBatch& batch);
+  //! \param details also when only detail fields may have changed
+  bool ReadAgain(List& list, int handle, size_t row, StateBatch& batch, bool details = false);
 
   //! Something the scene asked for, run on Kodi's thread after the scene showed that it did.
   struct Task

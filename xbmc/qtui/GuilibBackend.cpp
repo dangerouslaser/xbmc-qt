@@ -886,13 +886,13 @@ void CGuilibBackend::UpdateRows(StateBatch& batch, bool playing)
   }
 }
 
-bool CGuilibBackend::ReadAgain(List& list, int handle, size_t row, StateBatch& batch)
+bool CGuilibBackend::ReadAgain(List& list, int handle, size_t row, StateBatch& batch, bool details)
 {
   const CGUIListItem& item = *list.rows[row].item;
   RowUpdate update{handle, list.rowsGeneration, static_cast<int>(row), {}};
   list.rows[row].generation = item.GetInfoGeneration();
   ReadRow(item, list.windowId, update.item);
-  if (update.item == list.rows[row].sent)
+  if (!details && update.item == list.rows[row].sent)
     return false;
   list.rows[row].sent = update.item;
   batch.rows.push_back(std::move(update));
@@ -991,7 +991,27 @@ void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
                    dynamic_cast<const CGUIBaseContainer*>(window->GetControl(*list.control)))
         items = container->GetItems();
     }
-    if (items != list.items || list.generation == 0)
+    // rows of these items that changed in place, once the scene has them; the window's own item
+    // is read in full, as its details (a rating set, a refresh) change in place too
+    bool replaced = false;
+    if (items == list.items && list.rowsGeneration == list.generation)
+    {
+      for (size_t i = 0; i < list.rows.size(); ++i)
+      {
+        if (!reread && list.rows[i].item->GetInfoGeneration() == list.rows[i].generation)
+          continue;
+        // an item that became another (a set's film shown in its place) makes a new list
+        ItemRow row;
+        ReadRow(*list.rows[i].item, list.windowId, row);
+        if (row.key != list.rows[i].sent.key)
+        {
+          replaced = true;
+          break;
+        }
+        ReadAgain(list, handle, i, batch, *list.control == 0);
+      }
+    }
+    if (items != list.items || list.generation == 0 || replaced)
     {
       list.items = std::move(items);
       if (++list.generation == 0)
@@ -1002,14 +1022,6 @@ void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
     {
       list.sent = state;
       batch.lists.emplace_back(handle, state);
-    }
-    // rows of these items that changed in place, once the scene has them
-    if (list.rowsGeneration != list.generation)
-      continue;
-    for (size_t i = 0; i < list.rows.size(); ++i)
-    {
-      if (reread || list.rows[i].item->GetInfoGeneration() != list.rows[i].generation)
-        ReadAgain(list, handle, i, batch);
     }
   }
 }
