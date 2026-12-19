@@ -460,14 +460,39 @@ FocusScope {
         state.label = state.season > 0 && media.label === state.show ? "Season " + state.season : Style.plainLabel(media.label)
         episodeState = state
     }
-    onEpisodesChanged: Qt.callLater(countEpisodes)
+    // A show's season posters, by season, for its "All seasons" tile when
+    // that has none of its own; the show's poster for a season without one.
+    property var seasonPosters: []
+    readonly property var showPoster: media.art["tvshow.poster"] ? [media.art["tvshow.poster"]] : []
+    // The image a tile shows, for the drill.
+    function shownImage(tile) {
+        return tile.image || (tile.mosaic && tile.mosaic.length === 1 ? tile.mosaic[0] : "")
+    }
+    function collectSeasons() {
+        if (media.content !== "seasons")
+            return
+        const seasons = []
+        for (let i = 0; i < media.count; ++i) {
+            const row = media.get(i)
+            if (row.mediaType === "season" && row.season >= 0 && row.art.poster)
+                seasons.push(row)
+        }
+        seasons.sort((a, b) => a.season - b.season)
+        seasonPosters = seasons.slice(0, 4).map(row => row.art.poster)
+    }
+
+    function rowsChanged() {
+        Qt.callLater(countEpisodes)
+        Qt.callLater(collectSeasons)
+    }
+    onEpisodesChanged: rowsChanged()
     Connections {
         target: media
-        function onModelReset() { Qt.callLater(nav.countEpisodes) }
-        function onRowsInserted() { Qt.callLater(nav.countEpisodes) }
-        function onRowsRemoved() { Qt.callLater(nav.countEpisodes) }
-        function onDataChanged() { Qt.callLater(nav.countEpisodes) }
-        function onLayoutChanged() { Qt.callLater(nav.countEpisodes) }
+        function onModelReset() { nav.rowsChanged() }
+        function onRowsInserted() { nav.rowsChanged() }
+        function onRowsRemoved() { nav.rowsChanged() }
+        function onDataChanged() { nav.rowsChanged() }
+        function onLayoutChanged() { nav.rowsChanged() }
     }
 
     // The season the episodes are of: its poster (where the drill lands),
@@ -663,7 +688,7 @@ FocusScope {
             label: child.label, art: child.art, lit: child.lit,
             resumePercent: child.resumePercent || 0, mediaType: child.mediaType || "",
             playCount: child.playCount || 0, totalEpisodes: child.totalEpisodes || 0,
-            watchedEpisodes: child.watchedEpisodes || 0, image: child.image || "",
+            watchedEpisodes: child.watchedEpisodes || 0, image: child.image || "", mosaic: child.mosaic || [],
             title: child.title || "", tvShowTitle: child.tvShowTitle || "",
             season: child.season === undefined ? -1 : child.season,
             episode: child.episode === undefined ? -1 : child.episode,
@@ -835,6 +860,7 @@ FocusScope {
                         playCount: shadowTile.modelData.playCount
                         totalEpisodes: shadowTile.modelData.totalEpisodes
                         watchedEpisodes: shadowTile.modelData.watchedEpisodes
+                        mosaic: shadowTile.modelData.mosaic
                         lit: shadowTile.modelData.lit
                         width: shadowTile.width
                         height: shadowTile.height
@@ -1113,6 +1139,7 @@ FocusScope {
                 id: tile
 
                 required property string key
+                required property int season
 
                 // Images start a few a frame, the focused row's first, then
                 // the nearest; one shown when the wall starts moving fast is
@@ -1125,6 +1152,8 @@ FocusScope {
                     return Math.abs(rows) * 16 + (rows < 0 ? 8 : 0) + Math.abs(index % nav.columns - at % nav.columns)
                 }
                 admitted: false
+                mosaic: mediaType !== "season" ? [] : season >= 0 ? nav.showPoster
+                        : nav.seasonPosters.length > 0 ? nav.seasonPosters : nav.showPoster
                 onWantedChanged: wanted ? images.request(tile) : images.release(tile)
                 onImageChanged: if (wanted) images.request(tile)
                 Component.onCompleted: if (wanted) images.request(tile)
@@ -1339,9 +1368,9 @@ FocusScope {
                 || ![MediaWindow.Down, MediaWindow.Up].includes(navigation))
                 return
             const tile = tiles.find(tile => tile.key === it.key)
-            if (!tile || !tile.image)
+            if (!tile || !nav.shownImage(tile))
                 return
-            from = drill.rectOf(tile.x, tile.y, tile.width, tile.height, tile.image, tile.lit)
+            from = drill.rectOf(tile.x, tile.y, tile.width, tile.height, nav.shownImage(tile), tile.lit)
             fromKey = tile.key
             landing.restart()
         }
@@ -1359,7 +1388,7 @@ FocusScope {
             } else if (nav.showcase && media.currentIndex >= 0) {
                 wall.forceLayout()
                 const child = wall.itemAtIndex(media.currentIndex)
-                if (child && child.image) {
+                if (child && nav.shownImage(child)) {
                     target = drill.rectOf(wall.x + child.x - wall.contentX, wall.y + child.y - wall.contentY,
                                     child.width, child.height, child.image, child.lit)
                     target.key = child.key

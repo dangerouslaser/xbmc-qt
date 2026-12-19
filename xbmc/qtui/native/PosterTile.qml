@@ -31,6 +31,10 @@ Item {
         return admitted && (admittedFor === undefined || admittedFor === image)
     }
     readonly property alias artwork: artwork
+    // Without a poster of its own, other posters to show instead, up to four
+    // (a show's "All seasons", or its poster for a season), under its label.
+    property var mosaic: []
+    readonly property bool tiled: mosaic.length > 0 && image === ""
     readonly property bool hasEpisodes: totalEpisodes > 0
     readonly property bool watched: hasEpisodes ? watchedEpisodes >= totalEpisodes
                                                 : playCount > 0 && resumePercent <= 0
@@ -54,13 +58,68 @@ Item {
             source: tile.admits() ? tile.image : ""
             alignY: 0
             lit: tile.lit ? 1 : 0
-            progress: tile.resumePercent > 0 ? tile.resumePercent / 100
+            progress: tile.tiled ? -1
+                      : tile.resumePercent > 0 ? tile.resumePercent / 100
                       : tile.hasEpisodes && tile.watchedEpisodes > 0 && !tile.watched
                         ? tile.watchedEpisodes / tile.totalEpisodes : -1
             scale: tile.lit ? 1.06 : 1
 
-            fallbackIcon: tile.admits() ? Style.typeIcon(tile.mediaType, tile.art) : ""
-            fallbackTitle: tile.admits() ? tile.label : ""
+            fallbackIcon: tile.admits() && !tile.tiled ? Style.typeIcon(tile.mediaType, tile.art) : ""
+            fallbackTitle: tile.admits() && !tile.tiled ? Style.plainLabel(tile.label) : ""
+
+            Loader {
+                // inside the focus frame
+                anchors.fill: parent
+                anchors.margins: 5 * artwork.lit
+                active: tile.tiled
+                sourceComponent: Item {
+                    id: tiles
+                    readonly property real band: 64
+
+                    Grid {
+                        readonly property int count: Math.min(4, tile.mosaic.length)
+                        columns: count > 1 ? 2 : 1
+                        spacing: 2
+                        Repeater {
+                            model: parent.count === 3 ? 4 : parent.count
+                            Image {
+                                required property int index
+                                width: parent.count > 1 ? (tiles.width - 2) / 2 : tiles.width
+                                height: parent.count > 2 ? (tiles.height - tiles.band - 2) / 2 : tiles.height - tiles.band
+                                fillMode: Image.PreserveAspectCrop
+                                verticalAlignment: Image.AlignTop
+                                // not the size it is drawn at, which the focus frame changes
+                                sourceSize: Qt.size(parent.count > 1 ? tile.width / 2 : tile.width, parent.count > 2 ? tile.height / 2 : tile.height)
+                                source: tile.admits() ? Kodi.image(tile.mosaic[index % tile.mosaic.length]) : ""
+                            }
+                        }
+                    }
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: parent.band
+                        color: "#f0101418"
+
+                        Text {
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: -3
+                            text: Style.plainLabel(tile.label).toUpperCase()
+                            font.family: Style.boldFont
+                            font.bold: true
+                            font.pixelSize: 21
+                            font.letterSpacing: 1.5
+                            color: Style.text
+                        }
+                        Rectangle {
+                            anchors.bottom: parent.bottom
+                            width: parent.width * (tile.hasEpisodes ? tile.watchedEpisodes / tile.totalEpisodes : 0)
+                            height: 5
+                            visible: width > 0 && !tile.watched
+                            color: Style.accent
+                        }
+                    }
+                }
+            }
 
             // Estuary's watched overlay, and the count of episodes left in
             // its accent
