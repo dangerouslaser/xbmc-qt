@@ -15,12 +15,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
+#include <mutex>
 
 #include <QtCore/QRunnable>
 #include <QtCore/QThreadPool>
 #include <QtCore/QUrl>
 #include <QtGui/QImage>
 #include <QtQml/qqml.h>
+#include <QtQuick/QQuickWindow>
 
 using namespace KODI::QTUI;
 
@@ -73,6 +76,35 @@ private:
   QSize m_size;
 };
 
+// Uploaded as a texture of its own: the artwork's shader and mipmaps would
+// copy it out of the atlas again.
+class CImageTexture : public QQuickTextureFactory
+{
+public:
+  explicit CImageTexture(const QImage& image) : m_image(image) {}
+
+  QSGTexture* createTexture(QQuickWindow* window) const override
+  {
+    return window->createTextureFromImage(m_image);
+  }
+  QSize textureSize() const override { return m_image.size(); }
+  int textureByteCount() const override { return static_cast<int>(m_image.sizeInBytes()); }
+  QImage image() const override { return m_image; }
+
+private:
+  QImage m_image;
+};
+
+class CImageResponse;
+
+// Uploads are what an image costs a frame, so decoded images wait here for
+// AdmitImages(). The lock also keeps a response alive while it is admitted.
+std::mutex g_admissionLock;
+std::deque<CImageResponse*> g_admission;
+
+// Enough for a poster, an episode thumbnail or a few icons in one frame.
+constexpr size_t ADMISSION_BYTES = 1600 * 1024;
+
 class CImageResponse : public QQuickImageResponse
 {
 public:
@@ -85,33 +117,82 @@ public:
     pool->start(job);
   }
 
-  QQuickTextureFactory* textureFactory() const override
-  {
-    return QQuickTextureFactory::textureFactoryForImage(m_image);
-  }
-
   ~CImageResponse() override
   {
-    if (!m_done)
+    std::lock_guard lock(g_admissionLock);
+    if (m_state == State::QUEUED)
+      g_admission.erase(std::find(g_admission.begin(), g_admission.end(), this));
+    else if (m_state != State::DONE)
       --g_pendingImages;
+  }
+
+  QQuickTextureFactory* textureFactory() const override
+  {
+    std::lock_guard lock(g_admissionLock);
+    if (m_state == State::ADMITTED)
+    {
+      m_state = State::DONE;
+      --g_pendingImages;
+    }
+    return m_image.isNull() ? nullptr : new CImageTexture(m_image);
   }
 
   QString errorString() const override { return m_error; }
 
+  void cancel() override
+  {
+    std::lock_guard lock(g_admissionLock);
+    m_cancelled = true;
+    if (m_state != State::QUEUED)
+      return;
+    g_admission.erase(std::find(g_admission.begin(), g_admission.end(), this));
+    m_state = State::DONE;
+    m_image = QImage();
+    QMetaObject::invokeMethod(this, [this] { Q_EMIT finished(); }, Qt::QueuedConnection);
+  }
+
+  size_t Bytes() const { return static_cast<size_t>(m_image.sizeInBytes()); }
+
+  //! Called with g_admissionLock held.
+  void Admit()
+  {
+    m_state = State::ADMITTED;
+    ++g_pendingImages;
+    Q_EMIT finished();
+  }
+
 private:
+  enum class State
+  {
+    DECODING,
+    QUEUED,
+    ADMITTED,
+    DONE
+  };
+
   void Finish(const QImage& image)
   {
-    m_image = image;
+    {
+      std::lock_guard lock(g_admissionLock);
+      --g_pendingImages;
+      if (!image.isNull() && !m_cancelled)
+      {
+        m_image = image;
+        m_state = State::QUEUED;
+        g_admission.push_back(this);
+        return;
+      }
+      m_state = State::DONE;
+    }
     if (image.isNull())
       m_error = QStringLiteral("cannot load the image");
     Q_EMIT finished();
-    m_done = true;
-    --g_pendingImages;
   }
 
   QImage m_image;
   QString m_error;
-  bool m_done{false};
+  mutable State m_state{State::DECODING};
+  bool m_cancelled{false};
 };
 
 } // namespace
@@ -137,6 +218,29 @@ int KODI::QTUI::InputWindowId()
 int KODI::QTUI::PendingImages()
 {
   return g_pendingImages;
+}
+
+int KODI::QTUI::QueuedImages()
+{
+  std::lock_guard lock(g_admissionLock);
+  return static_cast<int>(g_admission.size());
+}
+
+SAdmitted KODI::QTUI::AdmitImages()
+{
+  SAdmitted admitted;
+  std::lock_guard lock(g_admissionLock);
+  while (!g_admission.empty())
+  {
+    CImageResponse* response = g_admission.front();
+    if (admitted.images > 0 && admitted.bytes + response->Bytes() > ADMISSION_BYTES)
+      break;
+    g_admission.pop_front();
+    ++admitted.images;
+    admitted.bytes += response->Bytes();
+    response->Admit();
+  }
+  return admitted;
 }
 
 // Kodi

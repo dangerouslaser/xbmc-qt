@@ -245,7 +245,8 @@ Singleton `Kodi`, in addition to `color()`:
   `evaluate(condition)` once, where `InfoBool` would follow it;
 * `image(url)`: the `Image.source` of an image Kodi can load (art URLs,
   `special://`, skin media). Decoding is on worker threads, at
-  `sourceSize`.
+  `sourceSize`. Decoded images are handed to Qt a frame's upload budget at
+  a time, oldest first, each as a texture of its own (no atlas).
 
 `DirectoryModel` is a list model over what `<content>` gives guilib
 containers: `path`, `limit`, `sortBy`, `sortOrder`, `target`, `browse`,

@@ -176,8 +176,8 @@ public:
    */
   bool Frame(int64_t nowMs);
 
-  //! True while the scene has running animations or objects being created over several
-  //! frames, so the next frame will draw again.
+  //! True while the scene has running animations, objects being created over several
+  //! frames or decoded images waiting for a frame, so the next frame will draw again.
   bool IsAnimating() const;
 
   //! True while textures or images are being loaded; each one draws a frame when it arrives.

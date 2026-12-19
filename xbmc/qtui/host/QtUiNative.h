@@ -28,8 +28,21 @@ void RegisterNativeTypes(const char* uri);
 void SetInputWindowId(int windowId);
 int InputWindowId();
 
-//! Images of image://kodi/ requested and not yet handed to Qt.
+//! Images of image://kodi/ being decoded, or admitted and not yet handed to Qt.
 int PendingImages();
+
+//! Decoded images waiting for a frame to admit them.
+int QueuedImages();
+
+struct SAdmitted
+{
+  int images{0};
+  size_t bytes{0};
+};
+
+//! Hands decoded images to Qt, to arrive in the next frame: the oldest first,
+//! as many as fit in a frame's upload budget, and at least one.
+SAdmitted AdmitImages();
 
 //! An action that is not a navigation key, as the singleton Kodi offers it to QML.
 class CActionEvent : public QObject

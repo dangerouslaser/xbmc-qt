@@ -189,6 +189,8 @@ struct CQtUiHost::Impl
   VulkanInfo vulkanInfo;
   bool deviceMissing{false};
   int64_t deviceRetryMs{0};
+  // When images were last admitted: once a frame, however often it is drawn.
+  int64_t admittedMs{-1};
   std::unique_ptr<QQuickRenderControl> renderControl;
   std::unique_ptr<QQuickWindow> window;
   std::unique_ptr<QQmlEngine> engine;
@@ -701,6 +703,13 @@ bool CQtUiHost::Frame(int64_t nowMs)
   if (d.shared.backend)
     d.shared.registry.PollAll(*d.shared.backend, nowMs, d.state ? d.state->Revision() : 0);
   d.incubation.Incubate();
+  // After this frame's events: what is admitted arrives in the next one.
+  SAdmitted admitted;
+  if (nowMs != d.admittedMs)
+  {
+    d.admittedMs = nowMs;
+    admitted = AdmitImages();
+  }
 
   if (d.deviceMissing)
     d.RecoverDevice(nowMs);
@@ -732,12 +741,12 @@ bool CQtUiHost::Frame(int64_t nowMs)
   {
     const auto end = std::chrono::steady_clock::now();
     const auto [uploads, bytes] = d.textures->TakeUploads();
-    if (end - start > std::chrono::milliseconds(8) || uploads > 0)
+    if (end - start > std::chrono::milliseconds(8) || uploads > 0 || admitted.images > 0)
       fprintf(stderr,
               "QtUi frame %.1f ms: events+poll %.1f, polish %.1f, sync %.1f (%d uploads, %zu KiB), "
-              "render %.1f\n",
+              "render %.1f; admitted %d images, %zu KiB\n",
               Ms(end - start), Ms(polled - start), Ms(polished - polled), Ms(synced - polished),
-              uploads, bytes / 1024, Ms(end - synced));
+              uploads, bytes / 1024, Ms(end - synced), admitted.images, admitted.bytes / 1024);
   }
   return true;
 }
@@ -745,7 +754,7 @@ bool CQtUiHost::Frame(int64_t nowMs)
 bool CQtUiHost::IsAnimating() const
 {
   return (m_impl->driver && m_impl->driver->isRunning()) ||
-         m_impl->incubation.incubatingObjectCount() > 0;
+         m_impl->incubation.incubatingObjectCount() > 0 || QueuedImages() > 0;
 }
 
 bool CQtUiHost::IsLoading() const
