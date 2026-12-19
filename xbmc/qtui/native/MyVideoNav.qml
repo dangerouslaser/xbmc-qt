@@ -1373,7 +1373,13 @@ FocusScope {
                         if (!nav.rearranging || !wall.level.live)
                             wall.place(true)
                     }
+                    // rows given to it anew fill it in over the frames before it comes in
+                    function onCountChanged() {
+                        if (wall.level.count === 0)
+                            wall.filled = 0
+                    }
                 }
+                Component.onCompleted: if (level.count === 0) filled = 0
 
                 // How many rows from the top it lays out while it fills in; -1 all.
                 // With none it is placed on its first rows.
@@ -1383,12 +1389,14 @@ FocusScope {
                 displayMarginBeginning: filled === 0 ? -3 * shape.rowHeight : 0
                 displayMarginEnd: filled < 0 ? 0 : filled * shape.rowHeight - height
                 FrameAnimation {
-                    running: wall.filled >= 0 && !nav.rearranging
+                    running: wall.filled >= 0 && !nav.rearranging && wall.level.count > 0
                     onTriggered: {
                         const first = wall.filled === 0
                         wall.filled += 2
                         if (first)
                             wall.place(true)
+                        if (first && drill.waiting && wall.level === nav.frontLevel)
+                            drill.land()
                         if (wall.filled * wall.shape.rowHeight >= wall.height)
                             wall.filled = -1
                     }
@@ -1666,6 +1674,8 @@ FocusScope {
         property var to: null
         property string fromKey
         property real t: 0
+        // to land on a tile of a level still filling in
+        property bool waiting: false
 
         function lerp(a, b) { return a + (b - a) * t }
 
@@ -1696,6 +1706,7 @@ FocusScope {
 
         // From the live level, as it is left.
         function begin(navigation) {
+            waiting = false
             flight.stop()
             vanish.stop()
             opacity = 1
@@ -1741,6 +1752,10 @@ FocusScope {
                 target = panelRect(panel, false)
                 target.key = "season"
             } else if (view.shape.showcase && view.level.currentIndex >= 0) {
+                // its tiles are not made yet: it lands once the first rows are
+                waiting = view.wall.filled === 0
+                if (waiting)
+                    return
                 target = tileRect(view, view.level.currentIndex)
             }
             if (!target) {
@@ -1804,6 +1819,7 @@ FocusScope {
         }
         // Going nowhere after all (a fetch cancelled).
         function cancel() {
+            waiting = false
             landing.stop()
             if (from && !to)
                 vanish.restart()
