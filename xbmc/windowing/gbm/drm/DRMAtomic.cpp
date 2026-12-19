@@ -14,6 +14,7 @@
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
 #include "settings/Settings.h"
+#include "utils/FrameStats.h"
 #include "utils/log.h"
 #include "DVBridgeKernelLogReader.h"
 #include "jobs/JobManager.h"
@@ -31,6 +32,7 @@
 #include <drm_mode.h>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <fcntl.h>
 #include <linux/sync_file.h>
 #include <poll.h>
@@ -147,6 +149,7 @@ bool CDRMAtomic::DVRetryReady()
 
 bool CDRMAtomic::DrmAtomicCommit(int fb_id, int flags, bool rendered, bool videoLayer, bool strict)
 {
+  CFrameStats::CScope stats(CFrameStats::Phase::PRESENT_COMMIT);
   CDRMCrtc* oldCrtc = m_old_crtc;
   const auto reject = [&](const char* stage, int error) {
     if (strict)
@@ -331,6 +334,8 @@ bool CDRMAtomic::DrmAtomicCommit(int fb_id, int flags, bool rendered, bool video
       CollectDVKernelLog();
     return reject("atomic-commit", error);
   }
+  ReportCommit(!(flags & DRM_MODE_ATOMIC_NONBLOCK),
+               m_dvQueue ? m_dvOutFence : (m_inFenceFd != -1 ? m_outFenceFd : -1));
   if (strict)
   {
     if (DVBRIDGE::DiagnosticsEnabled() && m_dvFailures.Recovered(DVNowMs()))
@@ -377,6 +382,7 @@ void CDRMAtomic::FinishRequest(bool accepted)
 
 void CDRMAtomic::WaitVBlank()
 {
+  CFrameStats::CScope stats(CFrameStats::Phase::PRESENT_WAIT);
   // The time of the last vertical blank plus one refresh period, then the count as the
   // check: the timer and the display do not run from the same clock.
   uint64_t sequence = 0, ns = 0;
@@ -457,6 +463,9 @@ bool CDRMAtomic::WaitDVFlip(int timeoutMs)
 {
   if (m_dvFlipFence < 0)
     return true;
+  std::optional<CFrameStats::CScope> stats;
+  if (timeoutMs > 0)
+    stats.emplace(CFrameStats::Phase::PRESENT_WAIT);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
   for (;;)
   {

@@ -11,6 +11,7 @@
 #include "ServiceBroker.h"
 #include "XBDateTime.h"
 #include "utils/FrameClock.h"
+#include "utils/FrameStats.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
@@ -18,6 +19,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <optional>
 
 #if defined(TARGET_DARWIN)
@@ -37,6 +40,24 @@ CFrameClock frameClock;
 int64_t SteadyNs(std::chrono::steady_clock::time_point time)
 {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+}
+
+//! KODI_FRAME_CLOCK=legacy: the clock as it was; =time: the new one without the display's
+//! counter. For comparing them with KODI_FRAME_STATS.
+bool ClockIs(const char* name)
+{
+  const char* value = std::getenv("KODI_FRAME_CLOCK");
+  return value && std::strcmp(value, name) == 0;
+}
+bool LegacyClock()
+{
+  static const bool legacy = ClockIs("legacy");
+  return legacy;
+}
+bool TimedClock()
+{
+  static const bool timed = ClockIs("time");
+  return timed;
 }
 } // namespace
 
@@ -76,12 +97,13 @@ unsigned int CTimeUtils::frameTime = 0;
 
 void CTimeUtils::UpdateFrameTime(bool flip)
 {
+  CFrameStats::Enter(CFrameStats::Phase::CLOCK);
   CWinSystemBase* winSystem = CServiceBroker::GetWinSystem();
   auto now = std::chrono::steady_clock::now();
 
   int64_t targetNs = 0;
   int64_t periodNs = 0;
-  const bool vblank = winSystem->GetNextPresentation(targetNs, periodNs);
+  const bool vblank = winSystem->GetNextPresentation(targetNs, periodNs) && !TimedClock();
   if (!vblank)
   {
     const float fps = winSystem->GetGfxContext().GetFPS();
@@ -97,11 +119,32 @@ void CTimeUtils::UpdateFrameTime(bool flip)
               1e9 / periodNs);
   }
 
-  frameClock.Update(SteadyNs(now), periodNs, flip,
-                    vblank ? std::optional<int64_t>(targetNs) : std::nullopt);
-  // Guilib and Qt animate in whole milliseconds: rounded, the error stays below half of one.
-  frameTime = static_cast<unsigned int>(
-      std::max<int64_t>(0, std::llround((frameClock.GetTimeNs() - SteadyNs(startTime)) / 1e6)));
+  int64_t frameTimeNs;
+  if (LegacyClock())
+  {
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(now - startTime);
+
+    unsigned int currentTime = duration.count();
+    unsigned int last = frameTime;
+    while (frameTime < currentTime)
+    {
+      frameTime += (unsigned int)(1000 / winSystem->GetGfxContext().GetFPS());
+      // observe wrap around
+      if (frameTime < last)
+        break;
+    }
+    frameTimeNs = SteadyNs(startTime) + int64_t{frameTime} * 1'000'000;
+  }
+  else
+  {
+    frameClock.Update(SteadyNs(now), periodNs, flip,
+                      vblank ? std::optional<int64_t>(targetNs) : std::nullopt);
+    frameTimeNs = frameClock.GetTimeNs();
+    // Guilib and Qt animate in whole milliseconds: rounded, the error stays below half of one.
+    frameTime = static_cast<unsigned int>(
+        std::max<int64_t>(0, std::llround((frameTimeNs - SteadyNs(startTime)) / 1e6)));
+  }
+  CFrameStats::FrameEnd(flip, frameTimeNs, periodNs, vblank);
 }
 
 unsigned int CTimeUtils::GetFrameTime()

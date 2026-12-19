@@ -30,6 +30,7 @@ set(SOURCES ActorProtocol.cpp
             FileUtils.cpp
             FontUtils.cpp
             FrameClock.cpp
+            FrameStats.cpp
             GpuInfo.cpp
             GroupUtils.cpp
             HDRUtils.cpp
@@ -119,6 +120,7 @@ set(HEADERS ActorProtocol.h
             FileUtils.h
             FontUtils.h
             FrameClock.h
+            FrameStats.h
             Geometry.h
             GlobalsHandling.h
             GpuInfo.h

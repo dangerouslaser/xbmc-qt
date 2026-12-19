@@ -43,6 +43,7 @@
 #include "settings/windows/GUIWindowSettingsCategory.h"
 #include "settings/windows/GUIWindowSettingsScreenCalibration.h"
 #include "threads/SingleLock.h"
+#include "utils/FrameStats.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
 #include "utils/Variant.h"
@@ -562,6 +563,7 @@ bool CGUIWindowManager::SendMessage(int message, int senderID, int destID, int p
 
 bool CGUIWindowManager::SendMessage(CGUIMessage& message)
 {
+  CFrameStats::Message(message.GetMessage());
   bool handled = false;
   //  CLog::Log(LOGDEBUG,"SendMessage: mess={} send={} control={} param1={}", message.GetMessage(), message.GetSenderId(), message.GetControlId(), message.GetParam1());
   // Send the message to all none window targets
@@ -1332,7 +1334,12 @@ void CGUIWindowManager::Process(unsigned int currentTime)
   }
 
 #ifdef HAVE_QTUI
-  if (m_qtUi->Process(pWindow, activeDialogs, currentTime))
+  bool qtDrew;
+  {
+    CFrameStats::CScope stats(CFrameStats::Phase::FRAMEMOVE_QTUI);
+    qtDrew = m_qtUi->Process(pWindow, activeDialogs, currentTime);
+  }
+  if (qtDrew)
     m_dirtyregions.emplace_back(
         CRect(0, 0, float(CServiceBroker::GetWinSystem()->GetGfxContext().GetWidth()),
               float(CServiceBroker::GetWinSystem()->GetGfxContext().GetHeight())));
@@ -1625,6 +1632,7 @@ bool CGUIWindowManager::ProcessRenderLoop(bool renderOnly)
 
   if (CServiceBroker::GetAppMessenger()->IsProcessThread() && m_pCallback)
   {
+    CFrameStats::CNest stats;
     renderGui = m_pCallback->GetRenderGUI();
     m_iNested++;
     if (!renderOnly)

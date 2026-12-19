@@ -36,6 +36,7 @@ extern "C"
 #include "utils/BufferObjectFactory.h"
 #include "utils/DMAHeapBufferObject.h"
 #include "utils/DumbBufferObject.h"
+#include "utils/FrameStats.h"
 #include "utils/GBMBufferObject.h"
 #include "utils/UDMABufferObject.h"
 #include "utils/XTimeUtils.h"
@@ -212,6 +213,7 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
 {
   if (!m_bRenderCreated)
     return;
+  CFrameStats::Enter(CFrameStats::Phase::PRESENT_SWAP);
 
 #ifdef HAVE_DVBRIDGE
   // The bridge paths below return before the display reset at the end of this function. A
@@ -235,6 +237,7 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
     {
       // Hold the last DV frame until the refresh restore: GUI pixels must never be scanned
       // out under the DV signal.
+      CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
       KODI::TIME::Sleep(10ms);
       sendPendingDisplayReset();
       return;
@@ -264,7 +267,10 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
       CLog::Log(LOGINFO, "DVBridge: normal display restored on a later attempt");
     }
     else
+    {
+      CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
       KODI::TIME::Sleep(10ms);
+    }
     sendPendingDisplayReset();
     return;
   }
@@ -351,6 +357,7 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
     {
       // No commit paced this pass (no picture yet, one the engine does not take, a rejected
       // commit or its retry delay): without a pause the main loop would spin.
+      CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
       KODI::TIME::Sleep(10ms);
     }
     sendPendingDisplayReset();
@@ -363,6 +370,7 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
     {
       // The selected mode waits for the bridge's first commit; a GUI flip would commit it now
       // and make the TV change mode twice.
+      CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
       KODI::TIME::Sleep(10ms);
       sendPendingDisplayReset();
       return;
@@ -404,15 +412,18 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
         int fd = m_eglFence->FlushFence();
         m_DRM->SetInFenceFd(fd);
 
+        CFrameStats::Enter(CFrameStats::Phase::PRESENT_FENCE);
         m_eglFence->WaitSyncCPU();
       }
 #endif
     }
 
+    CFrameStats::Enter(CFrameStats::Phase::PRESENT_COMMIT);
     CWinSystemGbm::FlipPage(rendered, videoLayer, async);
   }
   else
   {
+    CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
     KODI::TIME::Sleep(10ms);
   }
 
@@ -2048,6 +2059,7 @@ bool CWinSystemGbmGLESContext::RenderDVBridge(const CDVBridgeGLES::Layer& layer,
                                             const CDVMetadataBuffer& metadata,
                                             dvbridge_geometry geometry)
 {
+  CFrameStats::CScope stats(CFrameStats::Phase::RENDER_ENGINE);
   if (m_dvStartup)
   {
     m_dvStartup = false;
@@ -2375,6 +2387,7 @@ void CWinSystemGbmGLESContext::PresentDVMenu(bool rendered)
   // Without a new GUI frame the scanout keeps the last one, metadata included.
   if (!rendered && !m_dvMenuModeset)
   {
+    CFrameStats::Enter(CFrameStats::Phase::PRESENT_SLEEP);
     KODI::TIME::Sleep(10ms);
     return;
   }

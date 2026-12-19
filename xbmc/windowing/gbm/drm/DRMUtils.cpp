@@ -15,6 +15,7 @@
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/DRMHelpers.h"
+#include "utils/FrameStats.h"
 #include "utils/StringUtils.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
@@ -23,7 +24,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include <linux/sync_file.h>
 #include <poll.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "PlatformDefs.h"
 
@@ -70,7 +75,76 @@ double VBlankRate(const drmModeModeInfo& mode)
     lines *= mode.vscan;
   return mode.clock * 1000.0 / lines;
 }
+
+// The clock of vertical blank and fence timestamps
+int64_t MonotonicNs()
+{
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return static_cast<int64_t>(now.tv_sec) * 1'000'000'000 + now.tv_nsec;
+}
 } // namespace
+
+bool CDRMUtils::VBlank(uint64_t& sequence, uint64_t& ns) const
+{
+  return m_fd >= 0 && m_crtc && drmCrtcGetSequence(m_fd, m_crtc->GetCrtcId(), &sequence, &ns) == 0 &&
+         ns;
+}
+
+void CDRMUtils::ReportCommit(bool blocking, int outFenceFd)
+{
+  if (!CFrameStats::Enabled())
+    return;
+  ReportFlips();
+  // Without a counter (a virtual GPU) refreshes are counted from the time
+  uint64_t sequence = 0, ns = 0;
+  const double rate = m_mode ? VBlankRate(*m_mode) : 0.0;
+  if (!VBlank(sequence, ns) && rate >= 1.0)
+    sequence = static_cast<uint64_t>(std::llround(MonotonicNs() * rate / 1e9));
+  CFrameStats::Committed(sequence);
+  if (!blocking && outFenceFd >= 0)
+  {
+    const int fd = dup(outFenceFd);
+    if (fd >= 0)
+    {
+      m_reportFences.push_back(fd);
+      return;
+    }
+  }
+  CFrameStats::Flipped(blocking ? sequence : sequence + 1);
+}
+
+void CDRMUtils::ReportFlips()
+{
+  while (!m_reportFences.empty())
+  {
+    const int fd = m_reportFences.front();
+    pollfd fence{fd, POLLIN, 0};
+    if (poll(&fence, 1, 0) == 0)
+      return;
+    // The out-fence signals with the time of the vertical blank its flip was shown at.
+    sync_fence_info info{};
+    sync_file_info file{};
+    file.num_fences = 1;
+    file.sync_fence_info = reinterpret_cast<uint64_t>(&info);
+    const bool timed =
+        ioctl(fd, SYNC_IOC_FILE_INFO, &file) == 0 && file.num_fences == 1 && info.timestamp_ns;
+    close(fd);
+    m_reportFences.pop_front();
+
+    const double rate = m_mode ? VBlankRate(*m_mode) : 0.0;
+    uint64_t sequence = 0, ns = 0;
+    if (rate < 1.0)
+      CFrameStats::Flipped(0);
+    else if (VBlank(sequence, ns))
+      CFrameStats::Flipped(
+          timed ? sequence - std::llround((static_cast<double>(ns) - info.timestamp_ns) * rate / 1e9)
+                : sequence);
+    else
+      CFrameStats::Flipped(static_cast<uint64_t>(
+          std::llround((timed ? static_cast<int64_t>(info.timestamp_ns) : MonotonicNs()) * rate / 1e9)));
+  }
+}
 
 bool CDRMUtils::FlipQueued()
 {
@@ -82,6 +156,8 @@ bool CDRMUtils::FlipQueued()
 
 bool CDRMUtils::GetNextPresentation(int64_t& timeNs, int64_t& periodNs)
 {
+  if (CFrameStats::Enabled())
+    ReportFlips();
   if (m_fd < 0 || !m_crtc || !m_mode || UseVrr())
     return false;
   const double rate = VBlankRate(*m_mode);
@@ -875,6 +951,9 @@ void CDRMUtils::DestroyDrm()
 
   close(m_renderFd);
   close(m_fd);
+  for (int fd : m_reportFences)
+    close(fd);
+  m_reportFences.clear();
 
   m_connector = nullptr;
   m_encoder = nullptr;

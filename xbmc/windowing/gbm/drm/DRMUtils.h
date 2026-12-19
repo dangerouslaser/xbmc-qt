@@ -15,6 +15,7 @@
 #include "windowing/Resolution.h"
 #include "windowing/gbm/GBMUtils.h"
 
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -108,6 +109,8 @@ protected:
   bool OpenDrm(bool needConnector);
   //! A nonblocking commit has not been shown yet
   virtual bool FlipQueued();
+  //! KODI_FRAME_STATS: a commit, which is shown on return or when its out-fence signals
+  void ReportCommit(bool blocking, int outFenceFd);
   drm_fb* DrmFbGetFromBo(struct gbm_bo* bo);
   uint32_t DrmOpaqueFbGetFromBo(struct gbm_bo* bo);
 
@@ -142,7 +145,11 @@ private:
   bool IsReplacedByVrrMode(const drmModeModeInfo& mode) const;
   void PrintDrmDeviceInfo(drmDevicePtr device);
 
+  bool VBlank(uint64_t& sequence, uint64_t& ns) const;
+  void ReportFlips();
+
   int m_renderFd{-1};
+  std::deque<int> m_reportFences;
   const char* m_renderDevicePath{nullptr};
 
   int m_drm_quirks{0};
