@@ -1605,6 +1605,23 @@ Item {
 }
 )";
 
+// A list activated by an animation, which runs on the Qt thread outside the driver's calls.
+const char* LATER_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    property bool go: false
+    property bool due: false
+    DirectoryModel { path: "test://later"; active: root.due }
+    NumberAnimation on opacity {
+        running: root.go; from: 1; to: 0.99; duration: 50
+        onFinished: root.due = true
+    }
+}
+)";
+
 constexpr int64_t PERIOD_NS = 1000000000 / 60;
 
 int64_t SteadyNs()
@@ -1902,6 +1919,22 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
               QtThreadSwitches() - switches);
   Check(drawn == 0 && presenter.Pages().size() == published,
         "idle Frame() calls while presenting publish nothing");
+
+  Check(host.LoadData(LATER_QML, "later.qml"), "the list scene loads", host.GetError());
+  host.Frame(now += 16);
+  const uint64_t unscheduled = host.GetPresentInfo().unscheduled;
+  const int opened = backend.native.opened;
+  host.SetRootProperty("go", true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  const int openedBefore = backend.native.opened - opened;
+  host.Frame(now += 16);
+  const uint64_t waits = host.GetPresentInfo().unscheduled - unscheduled;
+  Check(openedBefore == 0 && backend.native.opened == opened + 1 && waits == 0,
+        "a list an animation activates opens at the driver's next call, the Qt thread not "
+        "waiting for it",
+        std::to_string(openedBefore) + " opened before it, " +
+            std::to_string(backend.native.opened - opened) + " after; " +
+            std::to_string(waits) + " calls waited");
 
   host.StopPresenting();
   const PresentInfo info = host.GetPresentInfo();

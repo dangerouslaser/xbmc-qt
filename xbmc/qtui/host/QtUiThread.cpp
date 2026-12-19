@@ -9,6 +9,7 @@
 #include "QtUiThread.h"
 
 #include <chrono>
+#include <utility>
 
 #include <pthread.h>
 
@@ -83,6 +84,8 @@ void CQtUiThread::Run()
       m_call = nullptr;
       m_pending.store(false, std::memory_order_release);
       lock.unlock();
+      for (auto deferred = std::exchange(m_deferred, {}); auto& work : deferred)
+        work();
       (*call)();
       lock.lock();
       m_callDone = true;
@@ -140,6 +143,12 @@ void CQtUiThread::Serve(const std::function<void()>& work, const char* name)
   m_served = &work;
   Notify();
   Wait(lock, [this] { return m_served == nullptr; });
+}
+
+bool CQtUiThread::InCall() const
+{
+  std::lock_guard lock(m_mutex);
+  return m_inCall;
 }
 
 std::map<std::string, uint64_t> CQtUiThread::UnscheduledByName() const

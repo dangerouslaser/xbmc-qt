@@ -90,6 +90,13 @@ public:
   {
     return Serve(__func__, [&] { return m_backend.OpenList(windowId, spec); });
   }
+  bool Later(std::function<void()> work) override
+  {
+    if (!m_thread.OnThread() || m_thread.InCall())
+      return false;
+    m_thread.Defer(std::move(work));
+    return true;
+  }
   void CloseList(int handle) override
   {
     Serve(__func__, [&] { m_backend.CloseList(handle); });

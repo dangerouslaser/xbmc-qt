@@ -488,6 +488,11 @@ void CDirectoryModel::Open()
     UpdateStatus();
     return;
   }
+  if (backend->Later([model = QPointer<CDirectoryModel>(this)] {
+        if (model)
+          model->Open();
+      }))
+    return;
   const int handle = backend->OpenList(m_windowId, m_spec);
   if (handle < 0)
   {

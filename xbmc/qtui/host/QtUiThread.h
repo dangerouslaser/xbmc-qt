@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace KODI::QTUI
 {
@@ -57,6 +58,10 @@ public:
   void SetIdle(std::function<void()> idle, std::function<void()> wake);
   //! Any thread: have the Qt thread look for work.
   void Wake();
+  //! Qt thread, outside a call: run \p work on the Qt thread before the next call.
+  void Defer(std::function<void()> work) { m_deferred.push_back(std::move(work)); }
+  //! Qt thread: the driver waits in Call(), so Serve() is answered at once.
+  bool InCall() const;
   //! Qt thread, for the idle function: a call is waiting.
   bool CallPending() const { return m_pending.load(std::memory_order_acquire); }
 
@@ -83,6 +88,7 @@ private:
   std::function<void()> m_wake;
   std::atomic<uint64_t> m_unscheduled{0};
   std::map<std::string, uint64_t> m_unscheduledByName;
+  std::vector<std::function<void()>> m_deferred; // touched only on the Qt thread
   std::thread m_thread;
 };
 

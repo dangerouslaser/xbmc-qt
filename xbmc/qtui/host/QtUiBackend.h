@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -661,6 +662,12 @@ public:
 
   //! \return a handle, or -1 if the list cannot be shown
   virtual int OpenList(int windowId, const ListSpec& spec) { return -1; }
+  /*!
+   * \brief If an answer now would wait for the application's next rendezvous, takes \p work to
+   * run at the start of that rendezvous instead.
+   * \return false if calls are answered now
+   */
+  virtual bool Later(std::function<void()> work) { return false; }
   virtual void CloseList(int handle) {}
   //! Fetches the items of the list's state that StateBatch::lists last carried.
   virtual std::vector<ItemRow> GetListItems(int handle) { return {}; }
