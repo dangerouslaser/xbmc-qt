@@ -1,0 +1,27 @@
+pragma Singleton
+import QtQuick
+import Kodi
+
+// The skin's colours and fonts, and the measures and motion every native
+// piece shares. Lengths are in a 1920x1080 canvas.
+QtObject {
+    readonly property color accent: Kodi.color("button_focus")
+    readonly property color text: Kodi.color("white")
+    readonly property color dimText: "#9cf0f0f0"
+    readonly property color grey: Kodi.color("grey")
+    readonly property color background: Kodi.color("primary_background")
+    readonly property color card: "#d0182226"
+    readonly property color glass: "#800b1418"
+
+    readonly property string font: Kodi.fontFamily("NotoSans-Regular.ttf")
+    readonly property string boldFont: Kodi.fontFamily("NotoSans-Regular.bold.ttf")
+    readonly property string thinFont: Kodi.fontFamily("Roboto-Thin.ttf")
+
+    readonly property real radius: 12
+    readonly property real gap: 28
+
+    // Durations in ms.
+    readonly property int quick: 180
+    readonly property int move: 320
+    readonly property int slow: 520
+}

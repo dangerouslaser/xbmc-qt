@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # The host exactly as Kodi links it.
 add_subdirectory(../host host)
+add_subdirectory(../native native)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui)
 find_package(PkgConfig REQUIRED)

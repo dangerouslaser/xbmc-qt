@@ -1,0 +1,79 @@
+import QtQuick
+
+// Scrolls a ListView so that its current item stays between the margins,
+// moved by a spring: when the target moves while the view is still moving,
+// as under key repeat, its velocity carries over and the view glides.
+Item {
+    id: glide
+
+    property ListView view
+    // Room to keep before and after the current item.
+    property real before: 0
+    property real after: 0
+
+    readonly property bool vertical: view !== null && view.orientation === ListView.Vertical
+    readonly property bool moving: spring.running
+
+    // Where the view is headed, and where the spring has it now.
+    property real target
+    property real position
+
+    function follow() {
+        const item = view ? view.currentItem : null
+        if (!item)
+            return
+        const size = vertical ? view.height : view.width
+        const start = vertical ? item.y : item.x
+        const end = start + (vertical ? item.height : item.width)
+        const origin = vertical ? view.originY : view.originX
+        const current = vertical ? view.contentY : view.contentX
+        const from = spring.running ? target : current
+        let to = from
+        if (start - before < to)
+            to = start - before
+        else if (end + after > to + size)
+            to = Math.min(start - before, end + after - size)
+        to = Math.max(origin, to)
+        if (to === from)
+            return
+        if (!spring.running) {
+            behavior.enabled = false
+            position = current
+            behavior.enabled = true
+        }
+        target = to
+        position = to
+    }
+
+    onPositionChanged: {
+        if (vertical)
+            view.contentY = position
+        else
+            view.contentX = position
+    }
+
+    Behavior on position {
+        id: behavior
+        SpringAnimation {
+            id: spring
+            spring: 3.2
+            damping: 0.42
+            epsilon: 0.25
+        }
+    }
+
+    Connections {
+        target: glide.view
+        function onCurrentItemChanged() { glide.follow() }
+        function onWidthChanged() { glide.follow() }
+        function onHeightChanged() { glide.follow() }
+    }
+
+    Connections {
+        target: glide.view ? glide.view.currentItem : null
+        function onXChanged() { if (!glide.vertical) glide.follow() }
+        function onYChanged() { if (glide.vertical) glide.follow() }
+        function onWidthChanged() { if (!glide.vertical) glide.follow() }
+        function onHeightChanged() { if (glide.vertical) glide.follow() }
+    }
+}

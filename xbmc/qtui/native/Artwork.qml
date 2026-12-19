@@ -1,0 +1,68 @@
+import QtQuick
+import Kodi
+
+// An image as a rounded card with its shadow, drawn by one shader. Until the
+// image has loaded, and without one, the card shows its fill colour.
+Item {
+    id: root
+
+    property string source
+    property color fill: "#26ffffff"
+    property real radius: Style.radius
+    property real shadow: 1
+    // Focus, 0..1.
+    property real lit: 0
+    // Resume position, 0..1; < 0 for none.
+    property real progress: -1
+    // Vertical alignment of the cropped image: 0 top, 0.5 centre.
+    property real alignY: 0.5
+
+    readonly property alias image: image
+    readonly property bool loaded: image.status === Image.Ready
+    // The image's texture coordinates that fill the card.
+    readonly property rect crop: {
+        const w = image.implicitWidth, h = image.implicitHeight
+        if (w <= 0 || h <= 0 || width <= 0 || height <= 0)
+            return Qt.rect(0, 0, 1, 1)
+        const card = width / height, art = w / h
+        if (art > card)
+            return Qt.rect((1 - card / art) / 2, 0, card / art, 1)
+        const visible = art / card
+        return Qt.rect(0, (1 - visible) * alignY, 1, visible)
+    }
+
+    Image {
+        id: image
+        visible: false
+        source: Kodi.image(root.source)
+        sourceSize.width: root.width
+        sourceSize.height: root.height
+        // The focused card's glow reads the smallest mipmaps.
+        mipmap: true
+    }
+
+    ShaderEffect {
+        readonly property real reach: 40
+
+        x: -reach
+        y: -reach
+        width: root.width + 2 * reach
+        height: root.height + 2 * reach
+
+        property size size: Qt.size(width, height)
+        property rect box: Qt.rect(reach, reach, root.width, root.height)
+        property rect crop: root.crop
+        property real radius: root.radius
+        property real shadow: root.shadow
+        property real ready: root.loaded ? 1 : 0
+        property real progress: root.progress
+        property real lit: root.lit
+        property color accent: Style.accent
+        property color fill: root.fill
+        property var source: image
+
+        Behavior on ready { NumberAnimation { duration: Style.move } }
+
+        fragmentShader: "shaders/artwork.frag.qsb"
+    }
+}
