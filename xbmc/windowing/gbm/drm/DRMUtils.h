@@ -16,6 +16,7 @@
 #include "windowing/gbm/GBMUtils.h"
 
 #include <deque>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -98,6 +99,13 @@ public:
   //! See CWinSystemBase::GetNextPresentation
   bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs);
 
+  //! The vertical blank count and its time (CLOCK_MONOTONIC)
+  bool VBlank(uint64_t& sequence, uint64_t& ns) const;
+
+  //! KODI_PRESENT_THREAD: called before a change to the display's state; it parks the
+  //! presenter thread when another thread makes the change.
+  void SetClaim(std::function<void()> claim) { m_claim = std::move(claim); }
+
   void SetInFenceFd(int fd) { m_inFenceFd = fd; }
   int TakeOutFenceFd()
   {
@@ -129,6 +137,12 @@ protected:
   int m_width = 0;
   int m_height = 0;
 
+  void Claim() const
+  {
+    if (m_claim)
+      m_claim();
+  }
+
   int m_inFenceFd{-1};
   int m_outFenceFd{-1};
 
@@ -145,9 +159,9 @@ private:
   bool IsReplacedByVrrMode(const drmModeModeInfo& mode) const;
   void PrintDrmDeviceInfo(drmDevicePtr device);
 
-  bool VBlank(uint64_t& sequence, uint64_t& ns) const;
   void ReportFlips();
 
+  std::function<void()> m_claim;
   int m_renderFd{-1};
   std::deque<int> m_reportFences;
   const char* m_renderDevicePath{nullptr};

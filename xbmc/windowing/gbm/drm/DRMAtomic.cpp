@@ -505,6 +505,7 @@ void CDRMAtomic::WaitDVRefresh()
 
 bool CDRMAtomic::FlipPageTransactional(struct gbm_bo* bo, bool restore, bool* queued)
 {
+  Claim();
   if (queued)
     *queued = false;
   // Restoration must always be attempted, including after rejected DV output.
@@ -595,6 +596,7 @@ bool CDRMAtomic::FlipPageTransactional(struct gbm_bo* bo, bool restore, bool* qu
 
 void CDRMAtomic::FlipPage(struct gbm_bo* bo, bool rendered, bool videoLayer, bool async)
 {
+  Claim();
   struct drm_fb* drm_fb = nullptr;
   uint32_t flags = 0;
 
@@ -674,6 +676,7 @@ bool CDRMAtomic::InitDrm()
 
 void CDRMAtomic::DestroyDrm()
 {
+  Claim();
   if (m_dvFlipFence >= 0)
     close(m_dvFlipFence);
   m_dvFlipFence = -1;
@@ -717,6 +720,7 @@ bool CDRMAtomic::SupportsAtomicModesetting()
 
 bool CDRMAtomic::SetVideoMode(const RESOLUTION_INFO& res, struct gbm_bo* bo)
 {
+  Claim();
   m_dvRetry.Reset();
   m_need_modeset = true;
 
@@ -725,6 +729,7 @@ bool CDRMAtomic::SetVideoMode(const RESOLUTION_INFO& res, struct gbm_bo* bo)
 
 bool CDRMAtomic::SetActive(bool active)
 {
+  Claim();
   m_dvRetry.Reset();
   m_need_modeset = true;
   m_active = active;
@@ -734,6 +739,7 @@ bool CDRMAtomic::SetActive(bool active)
 
 bool CDRMAtomic::AddProperty(CDRMObject* object, const char* name, uint64_t value)
 {
+  Claim();
   const bool added = object && m_req && m_req->AddProperty(object, name, value);
   if (added && DVBRIDGE::DiagnosticsEnabled() &&
       (strcmp(name, "MODE_ID") == 0 || strcmp(name, "ACTIVE") == 0 ||
