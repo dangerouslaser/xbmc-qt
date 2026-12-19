@@ -107,6 +107,7 @@ struct SWindow
   std::unique_ptr<QQmlContext> context;
   std::unique_ptr<QQuickItem> root;
   bool native{false};
+  QString name;
   QQuickTransform* scale{nullptr};
 };
 
@@ -201,6 +202,7 @@ struct CQtUiHost::Impl
   QHash<QString, QQmlComponent*> components;
   QHash<QString, WindowKind> windowKinds;
   std::map<int, SWindow> windows;
+  std::map<int, SWindow> kept; //!< closed native windows kept alive, hidden
   std::vector<int> order;
   int inputWindow{0};
   bool focusIn{false};
@@ -237,6 +239,7 @@ CQtUiHost::~CQtUiHost()
 
   auto bound = m_impl->renderer->Bind();
   m_impl->windows.clear();
+  m_impl->kept.clear();
   m_impl->root.reset();
   // Textures go while the scene graph that made them still exists.
   m_impl->shared.textures = nullptr;
@@ -384,6 +387,7 @@ void CQtUiHost::SetSkinDir(const std::string& dir)
 {
   Impl& d = *m_impl;
   d.shared.skinDir = QString::fromStdString(dir);
+  d.kept.clear();
   d.windowKinds.clear();
   qDeleteAll(d.components);
   d.components.clear();
@@ -441,6 +445,7 @@ void CQtUiHost::SetNativeWindowsEnabled(bool enabled)
   if (d.nativeEnabled == enabled)
     return;
   d.nativeEnabled = enabled;
+  d.kept.clear();
   d.windowKinds.clear();
   // a name's component is of the kind it was compiled as
   qDeleteAll(d.components);
@@ -573,6 +578,23 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
       QFileInfo::exists(d.WindowFile(qmlName, WindowKind::Converted)))
     kind = WindowKind::Converted;
 
+  if (auto kept = d.kept.find(windowId); kept != d.kept.end())
+  {
+    if (kind == WindowKind::Native && kept->second.name == qmlName)
+    {
+      SWindow w = std::move(kept->second);
+      d.kept.erase(kept);
+      d.PlaceWindow(w);
+      w.root->setVisible(true);
+      w.root->setProperty("open", true);
+      d.windows.emplace(windowId, std::move(w));
+      d.ApplyOrder();
+      SetInputWindow(windowId);
+      d.sceneChanged = true;
+      return true;
+    }
+  }
+
   QQmlComponent* component = d.Component(qmlName, kind);
   if (!component)
     return false;
@@ -583,6 +605,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
 
   SWindow w;
   w.native = kind == WindowKind::Native;
+  w.name = qmlName;
   w.context = std::make_unique<QQmlContext>(d.engine->rootContext());
   w.context->setContextProperty(QStringLiteral("kodiWindowId"), windowId);
   w.context->setContextProperty(QStringLiteral("kodiNative"), w.native);
@@ -624,13 +647,25 @@ void CQtUiHost::CloseWindow(int windowId)
 
 void CQtUiHost::DestroyWindow(int windowId)
 {
-  if (m_impl->windows.erase(windowId) > 0)
-    m_impl->sceneChanged = true;
+  Impl& d = *m_impl;
+  auto it = d.windows.find(windowId);
+  if (it == d.windows.end())
+    return;
+  if (it->second.native && it->second.root->property("keepAlive").toBool())
+  {
+    // hidden, its tree and delegates stay; what it shows it lets go of while it is not visible
+    it->second.root->setProperty("open", false);
+    it->second.root->setVisible(false);
+    d.kept.insert_or_assign(windowId, std::move(it->second));
+  }
+  d.windows.erase(it);
+  d.sceneChanged = true;
 }
 
 void CQtUiHost::DestroyAllWindows()
 {
   m_impl->windows.clear();
+  m_impl->kept.clear();
   m_impl->sceneChanged = true;
 }
 

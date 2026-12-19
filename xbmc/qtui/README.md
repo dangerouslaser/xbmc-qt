@@ -203,6 +203,11 @@ The root:
 * may have `property bool busy`, true while it plays its open or close
   transition; `IsWindowBusy` reports it so Kodi can keep the window until
   the transition is done.
+* may have `property bool keepAlive: true`: when its window is destroyed
+  the root is set not `open` and hidden instead, and opening the window
+  again (same id and file) shows it again with its objects and models as
+  they were. It should let go of its images while not `visible`. Kept
+  roots go with the skin directory and with `SetNativeWindowsEnabled`.
 * is laid out 1080 high and as wide as the output's aspect gives,
   whatever the output; the host renders it at the output's resolution
   (`SetDevicePixelRatio(height / 1080)`). `Image.sourceSize` is in those

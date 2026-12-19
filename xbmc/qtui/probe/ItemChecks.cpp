@@ -161,6 +161,17 @@ FocusScope {
 }
 )QML";
 
+const char* KEPT_QML = R"QML(
+import QtQuick
+import Kodi
+
+Item {
+    property bool open
+    property bool keepAlive: true
+    onOpenChanged: Kodi.execute("log open=" + open + "|" + visible)
+    Component.onCompleted: Kodi.execute("log created=1")
+}
+)QML";
 
 const char* LIBRARY_CONVERTED_QML = R"QML(
 import QtQuick
@@ -576,6 +587,32 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   probe.settle();
   check(backend.closed == closed + 1, "the media window is let go with the window", "");
 
+  // A root that asks to be kept is hidden when its window closes, and shown again when it
+  // opens.
+  constexpr int KEPT = 711;
+  WriteFile(dir + "/native/Kept.qml", KEPT_QML);
+  backend.builtins.clear();
+  host.OpenWindow(KEPT, "Kept");
+  probe.settle();
+  host.DestroyWindow(KEPT);
+  probe.settle();
+  host.OpenWindow(KEPT, "Kept");
+  probe.settle();
+  check(Logs(backend, "created") == std::vector<std::string>{"1"} &&
+            Logs(backend, "open") ==
+                std::vector<std::string>{"true|true", "false|true", "true|true"},
+        "a root with keepAlive is kept between its window's visits",
+        Join(Logs(backend, "created")) + Join(Logs(backend, "open")));
+  host.DestroyWindow(KEPT);
+  probe.settle();
+  backend.builtins.clear();
+  host.SetSkinDir(dir);
+  host.OpenWindow(KEPT, "Kept");
+  probe.settle();
+  check(Logs(backend, "created") == std::vector<std::string>{"1"},
+        "a new skin directory lets kept roots go", Join(Logs(backend, "created")));
+  host.DestroyWindow(KEPT);
+  probe.settle();
 }
 
 } // namespace

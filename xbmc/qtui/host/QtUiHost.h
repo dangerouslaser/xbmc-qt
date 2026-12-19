@@ -140,7 +140,8 @@ public:
   bool HasWindow(const std::string& name) const;
 
   /*!
-   * \brief Create the window's scene; it starts its open animation.
+   * \brief Create the window's scene; it starts its open animation. A native window kept alive
+   * by DestroyWindow() is shown again instead.
    * \param allowNative false: the converted QML, even if there is a native one
    * \return false, with GetError(), if the QML could not be loaded
    */
@@ -148,7 +149,12 @@ public:
 
   //! Start the window's close animation. The scene stays until DestroyWindow().
   void CloseWindow(int windowId);
+  /*!
+   * \brief Take the window out of the scene. A native root with the property keepAlive true is
+   * kept, hidden, for the window's next OpenWindow().
+   */
   void DestroyWindow(int windowId);
+  //! Also the windows kept alive.
   void DestroyAllWindows();
 
   //! Stacking order of the open windows, bottom first.
