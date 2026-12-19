@@ -30,6 +30,14 @@ FocusScope {
         moving()
     }
 
+    // The ids of the entries shown, in order.
+    function ids() {
+        const result = []
+        for (let i = 0; i < entries.count; ++i)
+            result.push(entries.get(i).id)
+        return result
+    }
+
     function select(id) {
         for (let i = 0; i < entries.count; ++i) {
             if (entries.get(i).id === id) {

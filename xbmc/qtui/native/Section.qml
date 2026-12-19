@@ -31,6 +31,9 @@ FocusScope {
 
     // Whether every row's content is known.
     property bool settled: false
+    // Lists are read while the section is shown or being prepared; rows
+    // stay while they are not.
+    property bool preparing: false
     // Every row that has content has been made.
     readonly property bool built: settled && pendingRows === 0
     property int pendingRows: 0
@@ -73,7 +76,7 @@ FocusScope {
                 sortOrder: modelData.sortOrder
                 limit: modelData.limit
                 browse: modelData.browse
-                active: section.current && condition.value
+                active: (section.current || section.preparing) && condition.value
             }
             readonly property bool shown: condition.value && items.count > 0
             readonly property bool settled: !condition.value || items.status === DirectoryModel.Ready

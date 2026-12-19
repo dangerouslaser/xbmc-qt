@@ -18,6 +18,10 @@ FocusScope {
     property string sectionId
     // Sections kept loaded, most recently shown first.
     property var loaded: []
+    // Sections made ahead of their first visit, artwork and all, so that it
+    // is like any other: after Home has opened and rested, one at a time.
+    property var prepared: []
+    property string preparing
 
     readonly property Item section: {
         for (let i = 0; i < sections.count; ++i) {
@@ -44,7 +48,50 @@ FocusScope {
         id: revealAnimation
         target: home
         property: "reveal"
-        onFinished: home.busy = false
+        onFinished: {
+            home.busy = false
+            if (home.open)
+                prepare.restart()
+            else
+                home.stopPreparing()
+        }
+    }
+
+    Delay {
+        id: prepare
+        interval: 1000
+        onTriggered: home.prepareNext()
+    }
+
+    // Prepares the next section: those next to the one shown first. A
+    // section whose lists never settle is left after a while.
+    function prepareNext() {
+        preparing = ""
+        if (!open)
+            return
+        const ids = menu.ids().filter(id => Data.sections[id])
+        const at = Math.max(0, ids.indexOf(sectionId))
+        ids.sort((x, y) => Math.abs(ids.indexOf(x) - at) - Math.abs(ids.indexOf(y) - at))
+        const next = ids.find(id => loaded.indexOf(id) < 0 && prepared.indexOf(id) < 0)
+        if (!next)
+            return
+        prepared = prepared.concat([next])
+        preparing = next
+        prepare.interval = 5000
+        prepare.restart()
+    }
+
+    function finishPreparing(id) {
+        if (id !== preparing)
+            return
+        preparing = ""
+        prepare.interval = 100
+        prepare.restart()
+    }
+
+    function stopPreparing() {
+        prepare.stop()
+        preparing = ""
     }
 
     // Where the hero's item came from: along the menu, or within the rows.
@@ -141,16 +188,20 @@ FocusScope {
                 readonly property string sectionId: modelData.id
                 readonly property bool current: home.sectionId === sectionId
 
+                readonly property bool built: item !== null && item.built
+                onBuiltChanged: if (built) home.finishPreparing(sectionId)
+
                 anchors.fill: parent
-                active: home.loaded.indexOf(sectionId) >= 0
+                active: home.loaded.indexOf(sectionId) >= 0 || home.prepared.indexOf(sectionId) >= 0
                 // The first section is there with the window; others load
                 // over a few frames.
-                asynchronous: home.loaded.length > 1
+                asynchronous: home.loaded.length > 1 || home.prepared.length > 0
                 focus: current
                 sourceComponent: Section {
                     focus: true
                     sectionId: modelData.id
                     current: home.sectionId === sectionId
+                    preparing: home.preparing === sectionId
                 }
             }
         }
