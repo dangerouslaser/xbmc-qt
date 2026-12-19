@@ -4,10 +4,12 @@ import Kodi
 
 // The video library's movie levels. Films and sets as a showcase: the focused
 // one large at the top over its fanart, the poster wall below, its focused
-// row always the first one under the hero. Other levels (the library's nodes,
-// genres, years, actors) as cards under the focused one's name. Kodi's media
-// window stays the controller: it lists, sorts and filters, opens, plays and
-// goes back; this shows its items and moves its selection.
+// row always the first one under the hero; or as a wall of posters, dense,
+// the focused one named above it. Other levels (the library's nodes, genres,
+// years, actors) as cards under the focused one's name. Kodi's media window
+// stays the controller: it lists, sorts and filters, opens, plays and goes
+// back; this shows its items, moves its selection, and offers its options
+// in a blade from the left.
 FocusScope {
     id: nav
 
@@ -34,7 +36,12 @@ FocusScope {
     // The rows of a previous visit are not shown again: the window gives
     // its list anew when it opens.
     property bool stale: false
-    onVisibleChanged: if (!visible) stale = true
+    onVisibleChanged: {
+        if (!visible) {
+            stale = true
+            options.open = false
+        }
+    }
 
     NumberAnimation {
         id: revealAnimation
@@ -57,22 +64,69 @@ FocusScope {
             }
         }
         onNavigating: navigation => nav.leave(navigation)
+        onRearranging: nav.flipBefore = nav.tilesOnScreen()
+        onRearranged: nav.rearrange()
         onLoadingChanged: {
             if (loading) {
+                dimDelay.restart()
                 progressDelay.restart()
             } else {
+                dimDelay.stop()
                 progressDelay.stop()
+                nav.dimmed = false
                 nav.progressShown = false
             }
         }
     }
 
     readonly property bool showcase: media.content === "movies" || media.content === "sets"
-    readonly property int columns: showcase ? 8 : 5
-    readonly property size tileSize: showcase ? Qt.size(192, 288) : Qt.size(300, 170)
-    readonly property real wallTop: 452
-    readonly property real rowHeight: tileSize.height + 30
-    readonly property int pageRows: Math.max(1, Math.round((height - wallTop) / rowHeight))
+
+    // The native views of films and sets, each for the skin's views of its
+    // kind: Kodi keeps the one chosen for the content, and with native
+    // windows off the skin shows that.
+    readonly property var layouts: [
+        { name: "Showcase", ids: [54, 51, 53, 501, 502, 50, 55, 504] },
+        { name: "Wall", ids: [500, 52] }
+    ]
+    readonly property string layout: {
+        if (!showcase)
+            return "Cards"
+        const id = media.view.id
+        const found = layouts.find(l => l.ids.includes(id))
+        return found ? found.name : "Showcase"
+    }
+    readonly property var viewChoices: {
+        if (!showcase)
+            return []
+        const ids = media.views.map(v => v.id)
+        const choices = []
+        for (const l of layouts) {
+            const id = l.ids.find(i => ids.includes(i))
+            if (id !== undefined)
+                choices.push({ name: l.name, id: id })
+        }
+        return choices
+    }
+    readonly property bool dense: layout === "Wall"
+    // Another view of the same rows rises in.
+    property string shownLayout
+    onLayoutChanged: {
+        if (shownLayout !== "" && shownLayout !== "Cards" && layout !== "Cards") {
+            leaving = MediaWindow.Jump
+            arrive = 0
+            arrival.restart()
+        }
+        shownLayout = layout
+        // once the measures follow the view
+        Qt.callLater(wall.place, true)
+    }
+
+    readonly property int columns: dense ? 9 : showcase ? 8 : 5
+    readonly property size tileSize: dense ? Qt.size(172, 258) : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
+    readonly property real gap: dense ? 20 : Style.gap
+    readonly property real wallTop: dense ? 156 : 452
+    readonly property real rowHeight: tileSize.height + (dense ? 24 : 30)
+    readonly property int pageRows: Math.max(1, (dense ? Math.floor : Math.round)((height - wallTop) / rowHeight))
 
     // Where focus moved to, for the hero: x -1 left, 1 right; y -1 up, 1 down.
     property point direction: Qt.point(1, 0)
@@ -195,8 +249,15 @@ FocusScope {
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
             fanart: nav.heroItem && !nav.stale ? nav.heroItem.art.fanart || nav.heroItem.art.landscape || "" : ""
-            // The heading and the hero's text, from the top left; the clock.
+            // The heading and the hero's text, or the wall's caption, from
+            // the top left; the clock.
             textArea: {
+                if (nav.dense) {
+                    const right = Math.max(heading.x + heading.contentWidth,
+                                           caption.x + captionTitle.contentWidth,
+                                           caption.x + captionLine.contentWidth)
+                    return Qt.rect(0, 0, right / width, (caption.y + caption.height) / height)
+                }
                 const hero = heroLoader.item
                 if (!hero || hero.textHeight <= 0)
                     return Qt.rect(0, 0, 0, 0)
@@ -209,7 +270,7 @@ FocusScope {
 
     Text {
         id: heading
-        x: 96
+        x: nav.dense ? wall.x : 96
         y: 22
         opacity: nav.reveal
         visible: !nav.stale
@@ -231,13 +292,62 @@ FocusScope {
         color: Style.text
     }
 
+    // The wall's caption: the focused film's name and what it is.
+    Column {
+        id: caption
+
+        x: wall.x
+        y: 62
+        width: nav.width - 2 * x
+        visible: nav.dense && !nav.stale && nav.heroItem !== null
+        opacity: nav.reveal
+
+        Text {
+            id: captionTitle
+
+            width: parent.width
+            text: nav.heroItem ? nav.heroItem.title || nav.heroItem.label : ""
+            elide: Text.ElideRight
+            font.family: Style.font
+            font.pixelSize: 38
+            color: Style.text
+        }
+
+        Text {
+            id: captionLine
+
+            width: parent.width
+            text: {
+                const it = nav.heroItem
+                if (!it)
+                    return ""
+                const parts = []
+                if (it.year > 0)
+                    parts.push(it.year)
+                if (it.rating > 0)
+                    parts.push(it.rating.toFixed(1))
+                if (it.duration > 0)
+                    parts.push(Math.floor(it.duration / 3600) > 0
+                               ? Math.floor(it.duration / 3600) + "h " + Math.round(it.duration % 3600 / 60) + "m"
+                               : Math.round(it.duration / 60) + "m")
+                if (it.genre)
+                    parts.push(it.genre)
+                return parts.join("  ·  ")
+            }
+            elide: Text.ElideRight
+            font.family: Style.font
+            font.pixelSize: 22
+            color: "#d8f0f0f0"
+        }
+    }
+
     Loader {
         id: heroLoader
         x: 96
         y: 60
         width: 1040
         height: nav.wallTop - 28 - y
-        active: nav.visible
+        active: nav.visible && !nav.dense
         visible: !nav.stale
         opacity: nav.reveal
         sourceComponent: Hero {
@@ -247,10 +357,17 @@ FocusScope {
         }
     }
 
-    // While Kodi fetches the next level the current one dims; after 300 ms a
-    // line runs under it until the level arrives or Back cancels it.
-    property real dim: media.loading ? 0.45 : 1
+    // While Kodi fetches the next level the current one dims, unless it is
+    // there within 120 ms (a list refreshed); after 300 ms a line runs under
+    // it until the level arrives or Back cancels it.
+    property bool dimmed: false
+    property real dim: dimmed ? 0.45 : 1
     Behavior on dim { NumberAnimation { duration: Style.quick } }
+    Delay {
+        id: dimDelay
+        interval: 120
+        onTriggered: nav.dimmed = true
+    }
     property bool progressShown: false
     Delay {
         id: progressDelay
@@ -294,33 +411,102 @@ FocusScope {
     // level comes in, and fade (going in, receding; going back, sinking).
     property int leaving: MediaWindow.Jump
     property real arrive: 1
+
+    // Each tile on screen, with where it is in the window.
+    function forTilesOnScreen(visit) {
+        if (stale || wall.opacity <= 0)
+            return
+        // from the row beneath the hero
+        const first = Math.max(0, Math.floor(wall.contentY / nav.rowHeight)) * columns
+        const last = Math.min(media.count, first + (Math.ceil(wall.height / nav.rowHeight) + 1) * columns)
+        for (let i = first; i < last; ++i) {
+            const child = wall.itemAtIndex(i)
+            if (!child)
+                continue
+            const top = child.y - wall.contentY
+            if (top + child.height < 0 || top > wall.height || wall.fade(child) <= 0)
+                continue
+            visit(child, wall.x + child.x - wall.contentX, wall.y + top)
+        }
+    }
+
+    function tilesOnScreen() {
+        const tiles = []
+        forTilesOnScreen((child, x, y) => tiles.push({
+            key: child.key, x: x, y: y, width: child.width, height: child.height,
+            opacity: wall.fade(child) * wall.opacity, poster: nav.showcase,
+            label: child.label, art: child.art, lit: child.lit,
+            resumePercent: child.resumePercent || 0, mediaType: child.mediaType || ""
+        }))
+        return tiles
+    }
+
     function leave(navigation) {
         leaving = navigation
-        const tiles = []
-        if (!stale && wall.opacity > 0) {
-            // the rows on screen, from the one beneath the hero
-            const first = Math.max(0, Math.floor(wall.contentY / nav.rowHeight)) * columns
-            const last = Math.min(media.count, first + (Math.ceil(wall.height / nav.rowHeight) + 1) * columns)
-            for (let i = first; i < last; ++i) {
-                const child = wall.itemAtIndex(i)
-                if (!child || !child.visible)
-                    continue
-                const top = child.y - wall.contentY
-                if (top + child.height < 0 || top > wall.height)
-                    continue
-                tiles.push({
-                    x: wall.x + child.x - wall.contentX, y: wall.y + top,
-                    width: child.width, height: child.height,
-                    opacity: child.opacity * wall.opacity, poster: nav.showcase,
-                    label: child.label, art: child.art, lit: child.lit,
-                    resumePercent: child.resumePercent || 0, mediaType: child.mediaType || ""
-                })
-            }
-        }
-        ghost.tiles = tiles
+        ghost.shrink = false
+        ghost.tiles = tilesOnScreen()
+        departure.duration = 220
         departure.restart()
         arrive = 0
         arrival.restart()
+    }
+
+    // The rows rearranged (another sort or order, a filter, an item gone):
+    // the tiles that stay on screen move from where they were to where they
+    // are, those that leave it shrink and fade, those that come fade in. If
+    // fewer than a quarter stay, the rows cross-fade.
+    property var flipBefore: []
+    property int flipGeneration: 0
+    property real flip: 1
+    function rearrange() {
+        const before = flipBefore
+        flipBefore = []
+        if (before.length === 0)
+            return
+        wall.forceLayout()
+        const was = {}
+        for (const tile of before)
+            was[tile.key] = tile
+        const stayed = {}
+        let stay = 0
+        ++flipGeneration
+        forTilesOnScreen((child, x, y) => {
+            const tile = was[child.key]
+            child.flipAt = flipGeneration
+            child.fresh = !tile
+            child.flipX = tile ? tile.x - x : 0
+            child.flipY = tile ? tile.y - y : 0
+            if (tile) {
+                stayed[child.key] = true
+                ++stay
+            }
+        })
+        leaving = MediaWindow.Jump
+        if (stay < before.length / 4) {
+            ++flipGeneration
+            ghost.shrink = false
+            ghost.tiles = before
+            departure.duration = 220
+            departure.restart()
+            arrive = 0
+            arrival.restart()
+            return
+        }
+        ghost.shrink = true
+        ghost.tiles = before.filter(tile => !stayed[tile.key])
+        departure.duration = Style.move
+        departure.restart()
+        flipAnimation.restart()
+    }
+
+    NumberAnimation {
+        id: flipAnimation
+        target: nav
+        property: "flip"
+        from: 0
+        to: 1
+        duration: 380
+        easing.type: Easing.OutCubic
     }
 
     Item {
@@ -328,6 +514,8 @@ FocusScope {
 
         property var tiles: []
         property real gone: 0
+        // each tile shrinks as it fades, where the rows rearrange
+        property bool shrink: false
 
         anchors.fill: parent
         visible: tiles.length > 0
@@ -347,6 +535,7 @@ FocusScope {
                 width: modelData.width
                 height: modelData.height
                 opacity: modelData.opacity
+                scale: ghost.shrink ? 1 - 0.1 * ghost.gone : 1
 
                 Component {
                     id: posterGhost
@@ -431,7 +620,7 @@ FocusScope {
     Connections {
         target: Kodi
         function onActionTriggered(action) {
-            if (!nav.activeFocus || !nav.visible)
+            if (!nav.activeFocus || !nav.visible || options.open)
                 return
             const id = action.id
             // next and previous letter, SMS 2..9, a typed letter
@@ -446,9 +635,10 @@ FocusScope {
     GridView {
         id: wall
 
-        // The row above the focused one scrolls up beneath the hero and fades.
-        x: (nav.width - nav.columns * cellWidth + Style.gap) / 2
-        y: nav.wallTop - nav.rowHeight
+        // The row above the focused one scrolls up beneath the hero and fades;
+        // in the dense wall it scrolls out at the top.
+        x: (nav.width - nav.columns * cellWidth + nav.gap) / 2
+        y: nav.dense ? nav.wallTop : nav.wallTop - nav.rowHeight
         width: nav.columns * cellWidth
         height: nav.height - y
         opacity: nav.stale ? 0 : nav.reveal * nav.dim * nav.arrive * nav.jump
@@ -466,9 +656,9 @@ FocusScope {
             }
         ]
 
-        cellWidth: nav.tileSize.width + Style.gap
+        cellWidth: nav.tileSize.width + nav.gap
         cellHeight: nav.rowHeight
-        topMargin: nav.rowHeight
+        topMargin: nav.dense ? 0 : nav.rowHeight
         bottomMargin: height
         interactive: false
         reuseItems: true
@@ -489,7 +679,10 @@ FocusScope {
 
         function place(instant) {
             const row = Math.floor(Math.max(0, media.currentIndex) / nav.columns)
-            const to = (row - 1) * nav.rowHeight
+            // the dense wall stays full at its end
+            const last = Math.floor((media.count - 1) / nav.columns)
+            const to = (nav.dense ? Math.max(0, Math.min(row - 1, last - nav.pageRows + 1)) : row - 1)
+                       * nav.rowHeight
             scrollBehavior.enabled = !instant
             scroll = to
             scrollBehavior.enabled = true
@@ -501,10 +694,6 @@ FocusScope {
         Connections {
             target: media
             function onModelReset() { wall.place(true) }
-        }
-        Connections {
-            target: nav
-            function onShowcaseChanged() { wall.place(true) }
         }
 
         Behavior on scroll {
@@ -556,8 +745,11 @@ FocusScope {
             }
         }
 
-        // Up to the hero's edge a row shows whole; beneath it, it fades.
+        // Up to the hero's edge a row shows whole; beneath it, it fades. The
+        // dense wall's top row fades as it leaves.
         function fade(item) {
+            if (nav.dense)
+                return Math.max(0, Math.min(1, 1 + (item.y - contentY) / (nav.rowHeight * 0.3)))
             return Math.max(0, Math.min(1, (item.y - contentY - 40) / (nav.rowHeight - 40)))
         }
 
@@ -567,20 +759,49 @@ FocusScope {
             PosterTile {
                 id: tile
 
-                // An image shown when the wall starts moving fast is kept.
+                required property string key
+
+                // Images start a few a frame, the focused row's first, then
+                // the nearest; one shown when the wall starts moving fast is
+                // kept, and none start while it does.
                 property bool taken: false
-                admitted: nav.visible && (taken || !nav.fast)
+                readonly property string image: art.poster || art.thumb || ""
+                readonly property bool wanted: nav.visible && (taken || !nav.fast)
+                readonly property real priority: {
+                    const at = media.currentIndex
+                    const rows = Math.floor(index / nav.columns) - Math.floor(at / nav.columns)
+                    return Math.abs(rows) * 16 + (rows < 0 ? 8 : 0) + Math.abs(index % nav.columns - at % nav.columns)
+                }
+                admitted: false
+                onWantedChanged: wanted ? images.request(tile) : images.release(tile)
+                Component.onCompleted: if (wanted) images.request(tile)
                 Connections {
                     target: nav
                     function onFastChanged() { if (nav.fast) tile.taken = nav.visible }
                 }
-                GridView.onReused: taken = false
+                GridView.onReused: {
+                    taken = false
+                    images.release(tile)
+                    if (wanted)
+                        images.request(tile)
+                }
+                GridView.onPooled: images.release(tile)
+
+                property int flipAt: -1
+                property bool fresh: false
+                property real flipX: 0
+                property real flipY: 0
+                readonly property bool flipping: flipAt === nav.flipGeneration
 
                 width: nav.tileSize.width
                 height: nav.tileSize.height
                 lit: index === media.currentIndex && nav.activeFocus
-                opacity: wall.fade(tile)
+                opacity: wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
                 visible: opacity > 0
+                transform: Translate {
+                    x: tile.flipping ? tile.flipX * (1 - nav.flip) : 0
+                    y: tile.flipping ? tile.flipY * (1 - nav.flip) : 0
+                }
             }
         }
 
@@ -590,11 +811,23 @@ FocusScope {
             CategoryTile {
                 id: card
 
+                required property string key
+
+                property int flipAt: -1
+                property bool fresh: false
+                property real flipX: 0
+                property real flipY: 0
+                readonly property bool flipping: flipAt === nav.flipGeneration
+
                 width: nav.tileSize.width
                 height: nav.tileSize.height
                 lit: index === media.currentIndex && nav.activeFocus
-                opacity: wall.fade(card)
+                opacity: wall.fade(card) * (flipping && fresh ? nav.flip : 1)
                 visible: opacity > 0
+                transform: Translate {
+                    x: card.flipping ? card.flipX * (1 - nav.flip) : 0
+                    y: card.flipping ? card.flipY * (1 - nav.flip) : 0
+                }
             }
         }
     }
@@ -659,6 +892,22 @@ FocusScope {
         }
     }
 
+    ImageAdmission {
+        id: images
+        limit: 4
+    }
+
+    MediaOptions {
+        id: options
+
+        anchors.fill: parent
+        focus: open
+        media: media
+        backdrop: backdrop.item
+        views: nav.viewChoices
+        viewName: nav.layout
+    }
+
     Keys.onPressed: event => {
         // While the next level loads, Back cancels it and moves wait for it.
         if (media.loading) {
@@ -676,9 +925,12 @@ FocusScope {
         const lastRow = Math.floor((media.count - 1) / columns)
         switch (event.key) {
         case Qt.Key_Left:
-            event.accepted = column > 0
-            if (event.accepted)
+            // from the first column, to the options
+            event.accepted = true
+            if (column > 0)
                 move(at - 1, Qt.point(-1, 0), event)
+            else if (!event.isAutoRepeat)
+                options.open = true
             break
         case Qt.Key_Right:
             event.accepted = column < columns - 1 && at < media.count - 1
