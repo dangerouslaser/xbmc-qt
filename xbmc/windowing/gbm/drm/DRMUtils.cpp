@@ -23,6 +23,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <poll.h>
+
 #include "PlatformDefs.h"
 
 using namespace KODI::WINDOWING::GBM;
@@ -50,6 +52,60 @@ void DrmFbDestroyCallback(gbm_bo* bo, void* data)
 CDRMUtils::~CDRMUtils()
 {
   DestroyDrm();
+}
+
+namespace
+{
+// Vertical blanks per second: for an interlaced mode the field rate, as GetResolutionInfo has it
+double VBlankRate(const drmModeModeInfo& mode)
+{
+  if (!mode.htotal || !mode.vtotal)
+    return 0.0;
+  double lines = static_cast<double>(mode.vtotal) * mode.htotal;
+  if (mode.flags & DRM_MODE_FLAG_INTERLACE)
+    lines /= 2;
+  if (mode.flags & DRM_MODE_FLAG_DBLSCAN)
+    lines *= 2;
+  if (mode.vscan > 1)
+    lines *= mode.vscan;
+  return mode.clock * 1000.0 / lines;
+}
+} // namespace
+
+bool CDRMUtils::FlipQueued()
+{
+  if (m_outFenceFd < 0)
+    return false;
+  pollfd fence{m_outFenceFd, POLLIN, 0};
+  return poll(&fence, 1, 0) == 0;
+}
+
+bool CDRMUtils::GetNextPresentation(int64_t& timeNs, int64_t& periodNs)
+{
+  if (m_fd < 0 || !m_crtc || !m_mode || UseVrr())
+    return false;
+  const double rate = VBlankRate(*m_mode);
+  if (rate < 1.0)
+    return false;
+
+  // Called after presentation: in every paced path just after the vertical blank that ended a
+  // wait (a flip's fence, a blocking commit, WaitVBlank), far from the next one. Elsewhere the
+  // count and the state of the queued flip must still be read within one refresh.
+  for (int attempt = 0; attempt < 2; ++attempt)
+  {
+    uint64_t sequence = 0, ns = 0, again = 0, againNs = 0;
+    if (drmCrtcGetSequence(m_fd, m_crtc->GetCrtcId(), &sequence, &ns) != 0 || !ns)
+      return false;
+    const bool queued = FlipQueued();
+    if (drmCrtcGetSequence(m_fd, m_crtc->GetCrtcId(), &again, &againNs) != 0 || !againNs)
+      return false;
+    if (again != sequence)
+      continue;
+    periodNs = std::llround(1e9 / rate);
+    timeNs = static_cast<int64_t>(ns) + (queued ? 2 : 1) * periodNs;
+    return true;
+  }
+  return false;
 }
 
 bool CDRMUtils::SetMode(const RESOLUTION_INFO& res)

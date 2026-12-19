@@ -18,6 +18,7 @@ set(SOURCES TestAlarmClock.cpp
             TestFileExtensionProvider.cpp
             TestFileOperationJob.cpp
             TestFileUtils.cpp
+            TestFrameClock.cpp
             TestGlobalsHandling.cpp
             TestGPUInfo.cpp
             TestHevcSei.cpp

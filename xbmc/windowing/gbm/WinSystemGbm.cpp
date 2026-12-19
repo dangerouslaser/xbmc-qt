@@ -924,6 +924,11 @@ bool CWinSystemGbm::IsVRRDisplay()
   return m_DRM && m_DRM->SupportsVrr();
 }
 
+bool CWinSystemGbm::GetNextPresentation(int64_t& timeNs, int64_t& periodNs)
+{
+  return m_DRM && m_DRM->GetNextPresentation(timeNs, periodNs);
+}
+
 bool CWinSystemGbm::IsHDRDisplay()
 {
   auto drm = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM);

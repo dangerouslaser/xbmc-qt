@@ -94,6 +94,7 @@ public:
   bool SetHDR(const VideoPicture* videoPicture) override;
   bool IsHDRDisplay() override;
   bool IsVRRDisplay() override;
+  bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs) override;
   CHDRCapabilities GetDisplayHDRCapabilities() const override;
 
   // holding the returned reference defers video plane teardown until it is released

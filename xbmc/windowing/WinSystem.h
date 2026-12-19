@@ -127,6 +127,18 @@ public:
   virtual float GetFrameLatencyAdjustment() { return 0.0; }
 
   /*!
+   * \brief When the next frame can be shown, from the display's vertical blank counter
+   *
+   * Called after presentation. The next frame is shown at the next vertical blank, or at the
+   * one after it while a flip is still queued.
+   *
+   * \param[out] timeNs that vertical blank, on std::chrono::steady_clock in nanoseconds
+   * \param[out] periodNs the refresh period
+   * \return false without a counter (or with a variable refresh rate)
+   */
+  virtual bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs) { return false; }
+
+  /*!
    * \brief Prefer the shortest time to the screen over render throughput
    *
    * Set while a game is shown full screen, where the delay between a press and

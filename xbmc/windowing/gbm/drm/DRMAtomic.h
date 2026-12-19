@@ -75,6 +75,9 @@ public:
   // connector required. Used to decide atomic-vs-legacy before falling back.
   static bool SupportsAtomicModesetting();
 
+protected:
+  bool FlipQueued() override { return CDRMUtils::FlipQueued() || DVFlipPending(); }
+
 private:
   bool DrmAtomicCommit(int fb_id, int flags, bool rendered, bool videoLayer,
                        bool strict = false);

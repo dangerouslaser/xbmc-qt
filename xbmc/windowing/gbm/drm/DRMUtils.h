@@ -94,6 +94,9 @@ public:
   virtual std::vector<RESOLUTION_INFO> GetModes();
   virtual bool SetMode(const RESOLUTION_INFO& res);
 
+  //! See CWinSystemBase::GetNextPresentation
+  bool GetNextPresentation(int64_t& timeNs, int64_t& periodNs);
+
   void SetInFenceFd(int fd) { m_inFenceFd = fd; }
   int TakeOutFenceFd()
   {
@@ -103,6 +106,8 @@ public:
 
 protected:
   bool OpenDrm(bool needConnector);
+  //! A nonblocking commit has not been shown yet
+  virtual bool FlipQueued();
   drm_fb* DrmFbGetFromBo(struct gbm_bo* bo);
   uint32_t DrmOpaqueFbGetFromBo(struct gbm_bo* bo);
 

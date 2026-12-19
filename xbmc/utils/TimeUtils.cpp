@@ -10,8 +10,15 @@
 
 #include "ServiceBroker.h"
 #include "XBDateTime.h"
+#include "utils/FrameClock.h"
+#include "utils/log.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <optional>
 
 #if defined(TARGET_DARWIN)
 #include <mach/mach_time.h>
@@ -25,7 +32,13 @@
 namespace
 {
 auto startTime = std::chrono::steady_clock::now();
+CFrameClock frameClock;
+
+int64_t SteadyNs(std::chrono::steady_clock::time_point time)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
 }
+} // namespace
 
 int64_t CurrentHostCounter(void)
 {
@@ -63,18 +76,32 @@ unsigned int CTimeUtils::frameTime = 0;
 
 void CTimeUtils::UpdateFrameTime(bool flip)
 {
+  CWinSystemBase* winSystem = CServiceBroker::GetWinSystem();
   auto now = std::chrono::steady_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(now - startTime);
 
-  unsigned int currentTime = duration.count();
-  unsigned int last = frameTime;
-  while (frameTime < currentTime)
+  int64_t targetNs = 0;
+  int64_t periodNs = 0;
+  const bool vblank = winSystem->GetNextPresentation(targetNs, periodNs);
+  if (!vblank)
   {
-    frameTime += (unsigned int)(1000 / CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS());
-    // observe wrap around
-    if (frameTime < last)
-      break;
+    const float fps = winSystem->GetGfxContext().GetFPS();
+    periodNs = fps > 0.0f ? std::llround(1e9 / static_cast<double>(fps)) : 16'666'667;
   }
+  static std::optional<bool> source;
+  if (source != vblank)
+  {
+    source = vblank;
+    CLog::Log(LOGINFO, "Frame clock: {} ({:.3f} Hz)",
+              vblank ? "following the display's vertical blanks"
+                     : "no vertical blank counter, timing frames itself",
+              1e9 / periodNs);
+  }
+
+  frameClock.Update(SteadyNs(now), periodNs, flip,
+                    vblank ? std::optional<int64_t>(targetNs) : std::nullopt);
+  // Guilib and Qt animate in whole milliseconds: rounded, the error stays below half of one.
+  frameTime = static_cast<unsigned int>(
+      std::max<int64_t>(0, std::llround((frameClock.GetTimeNs() - SteadyNs(startTime)) / 1e6)));
 }
 
 unsigned int CTimeUtils::GetFrameTime()
