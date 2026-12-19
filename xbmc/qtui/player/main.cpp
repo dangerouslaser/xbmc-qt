@@ -542,6 +542,9 @@ bool RunScript(const SOptions& o,
       }
       const bool accepted = host.SendAction(key, id, arg, rest == "hold");
       backend.Log("key " + arg + (accepted ? " accepted" : " unhandled"));
+      // as Kodi's media window does with Back its QML declined
+      if (!accepted && key == KODI::QTUI::NavKey::Back)
+        backend.MediaBack();
       clock.Step();
     }
     else if (command == "action")

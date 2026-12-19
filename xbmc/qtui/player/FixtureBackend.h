@@ -54,6 +54,8 @@ public:
   bool DoListItemAction(int handle, int row, int action) override;
   int TranslateAction(const std::string& name) override;
   int RequestItemDetails(const std::string& mediaType, int dbId) override;
+  int OpenMediaWindow(int windowId) override;
+  void SelectMediaItem(int handle, int row) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -64,6 +66,9 @@ public:
   bool TakeStateChanges(StateBatch& batch) override;
   //! Change the state model, as a fixture's "state" does. \return false for an unknown name
   bool SetState(const std::string& name, const std::string& value);
+
+  //! What the media window does with Back once its QML declined it. \return false: it leaves
+  bool MediaBack();
 
   //! Simulated time in ms, for lists that take time to load.
   void SetClock(double ms) { m_clock = ms; }
@@ -105,7 +110,25 @@ private:
     double emptyUntil{0};
     bool open{false};
     ListState sent;
+    // a media window: path is the directory shown, pending the one it is loading
+    bool media{false};
+    std::string pending;
+    double pendingAt{0};
+    int pendingSelected{0};
+    std::vector<std::pair<std::string, int>> history; //!< parent directories, selected row
+    MediaWindowState mediaState;
+    MediaWindowState mediaSent;
   };
+  struct MediaDirectory
+  {
+    std::string label;
+    std::string content;
+    ItemArt art;
+    std::vector<std::pair<std::string, std::string>> properties;
+    int selected{0};
+  };
+  void LoadDirectory(OpenedList& opened, const std::string& path, int selected);
+  int ListSize(const std::string& path) const;
   ListState StateOf(const OpenedList& opened) const;
   const ItemData* FindListItem(int handle, int row) const;
   bool IsEmptied(const OpenedList& opened) const;
@@ -139,6 +162,11 @@ private:
   std::unordered_map<int, std::vector<ChildInfo>> m_groups;
   std::unordered_map<std::string, std::string> m_images; //!< read by worker threads
   std::unordered_map<std::string, FixtureList> m_lists;
+  // the media window: where it starts, its directories and views
+  std::string m_mediaPath;
+  std::unordered_map<std::string, MediaDirectory> m_mediaDirectories;
+  std::vector<ViewInfo> m_mediaViews;
+  int m_mediaView{0};
   std::vector<OpenedList> m_opened;
   std::unordered_map<std::string, ItemDetails> m_details; //!< by item key
   std::vector<std::pair<int, ItemDetails>> m_detailRequests;

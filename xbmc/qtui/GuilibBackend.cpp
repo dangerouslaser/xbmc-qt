@@ -9,6 +9,7 @@
 #include "GuilibBackend.h"
 
 #include "ItemFields.h"
+#include "MediaWindowSource.h"
 #include "StateHooks.h"
 #include "StateTracker.h"
 #include "FileItem.h"
@@ -59,6 +60,7 @@
 #include "utils/XBMCTinyXML.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
+#include "windows/GUIMediaWindow.h"
 #include "windowing/WinSystem.h"
 
 #include <algorithm>
@@ -515,6 +517,10 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
   CGUIControl* control = FindControl(windowId, controlId);
   if (!control)
     return state;
+  // guilib does not process a native window's controls, so nothing else evaluates their
+  // conditions
+  if (m_windowManager.IsNativeQtUi(*m_window))
+    control->UpdateVisibility(nullptr);
 
   state.exists = true;
   state.visible = control->IsVisibleLogically();
@@ -828,7 +834,7 @@ void CGuilibBackend::UpdateLists(StateBatch& batch, bool dynamic)
 {
   for (auto& [handle, list] : m_lists)
   {
-    if (!list.provider->TakeChanged() && !(dynamic && list.dynamic))
+    if (!list.provider || (!list.provider->TakeChanged() && !(dynamic && list.dynamic)))
       continue;
     // as a container does every frame it is processed: starts and collects the directory jobs
     if (list.provider->Update(false))
@@ -869,6 +875,55 @@ void CGuilibBackend::UpdateRows(StateBatch& batch, bool playing)
       list.rows[i].sent = update.item;
       batch.rows.push_back(std::move(update));
     }
+  }
+}
+
+int CGuilibBackend::OpenMediaWindow(int windowId)
+{
+  if (!dynamic_cast<const CGUIMediaWindow*>(m_windowManager.GetWindow(windowId)))
+    return -1;
+  const int handle = m_nextList++;
+  List& list = m_lists[handle];
+  list.windowId = windowId;
+  list.media = std::make_unique<CMediaWindowSource>(windowId);
+  NotifyStateChanged(STATE_MEDIA_WINDOW);
+  return handle;
+}
+
+void CGuilibBackend::SelectMediaItem(int handle, int row)
+{
+  List* list = FindList(handle);
+  if (list && list->media && row >= 0 && row < static_cast<int>(list->rows.size()))
+    list->media->Select(static_cast<const CFileItem*>(list->rows[row].item.get()), row);
+}
+
+void CGuilibBackend::UpdateMediaWindows(StateBatch& batch)
+{
+  for (auto& [handle, list] : m_lists)
+  {
+    if (!list.media)
+      continue;
+    MediaWindowState state;
+    std::vector<std::shared_ptr<CFileItem>> items;
+    bool bound;
+    if (!list.media->Take(state, items, bound))
+      continue;
+    if (bound)
+    {
+      std::vector<std::shared_ptr<CGUIListItem>> next(items.begin(), items.end());
+      if (next != list.items || list.generation == 0)
+      {
+        list.items = std::move(next);
+        if (++list.generation == 0)
+          list.generation = 1;
+      }
+    }
+    state.list = {list.generation, false};
+    list.sent = state.list;
+    if (state == list.mediaSent)
+      continue;
+    list.mediaSent = state;
+    batch.mediaWindows.emplace_back(handle, std::move(state));
   }
 }
 
@@ -921,6 +976,18 @@ bool CGuilibBackend::DoListItemAction(int handle, int row, int action)
   List* list = FindList(handle);
   if (!list || row < 0 || row >= static_cast<int>(list->rows.size()))
     return false;
+
+  if (list->media)
+  {
+    // as the window's view would, once the scene is done with the action
+    Post(
+        [this, handle, row, action, item = list->rows[row].item]
+        {
+          if (const List* list = FindList(handle); list && list->media)
+            list->media->Act(static_cast<const CFileItem*>(item.get()), row, action);
+        });
+    return true;
+  }
 
   // what a container does with its provider for these actions
   bool (CListProvider::*method)(const std::shared_ptr<CGUIListItem>&);
@@ -1038,6 +1105,8 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
     m_listsDue = now + 1000;
   if ((batch.changed & STATE_LISTS) || dynamic)
     UpdateLists(batch, dynamic);
+  if (batch.changed & STATE_MEDIA_WINDOW)
+    UpdateMediaWindows(batch);
   if (batch.changed & (STATE_ITEMS | STATE_PLAYING_ITEM))
     UpdateRows(batch, batch.changed & STATE_PLAYING_ITEM);
   {
@@ -1045,9 +1114,11 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
     batch.details = std::move(m_details->answers);
     m_details->answers.clear();
   }
-  batch.changed &= ~(STATE_LISTS | STATE_ITEMS);
+  batch.changed &= ~(STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW);
   if (!batch.lists.empty())
     batch.changed |= STATE_LISTS;
+  if (!batch.mediaWindows.empty())
+    batch.changed |= STATE_MEDIA_WINDOW;
   if (!batch.rows.empty() || !batch.details.empty())
     batch.changed |= STATE_ITEMS;
   return batch.changed != 0;

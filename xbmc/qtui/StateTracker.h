@@ -58,7 +58,10 @@ public:
 
   void Subscribe(uint32_t domains);
   StateValue Watch(const StateKey& key);
-  //! \return false if nothing changed; STATE_LISTS is passed on for the backend's lists
+  /*!
+   * \return false if nothing changed; STATE_LISTS, STATE_ITEMS and STATE_MEDIA_WINDOW are
+   * passed on for the backend's lists
+   */
   bool Take(StateBatch& batch);
 
   void Announce(ANNOUNCEMENT::AnnouncementFlag flag,

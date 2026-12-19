@@ -141,9 +141,10 @@ public:
 
   /*!
    * \brief Create the window's scene; it starts its open animation.
+   * \param allowNative false: the converted QML, even if there is a native one
    * \return false, with GetError(), if the QML could not be loaded
    */
-  bool OpenWindow(int windowId, const std::string& name);
+  bool OpenWindow(int windowId, const std::string& name, bool allowNative = true);
 
   //! Start the window's close animation. The scene stays until DestroyWindow().
   void CloseWindow(int windowId);

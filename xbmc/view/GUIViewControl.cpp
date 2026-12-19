@@ -16,6 +16,7 @@
 #include "guilib/GUIWindowManager.h"
 #include "guilib/IGUIContainer.h"
 #include "guilib/WindowIDs.h"
+#include "qtui/ViewHooks.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "utils/StringUtils.h"
@@ -31,7 +32,10 @@ CGUIViewControl::CGUIViewControl(void)
   Reset();
 }
 
-CGUIViewControl::~CGUIViewControl(void) = default;
+CGUIViewControl::~CGUIViewControl(void)
+{
+  QTUI_VIEW_CHANGED(GONE);
+}
 
 void CGUIViewControl::Reset()
 {
@@ -94,7 +98,10 @@ void CGUIViewControl::SetCurrentView(int viewMode, bool bRefresh /* = false */)
   pNewView->SetVisible(true);
 
   if (!bRefresh && pNewView == previousView)
+  {
+    QTUI_VIEW_CHANGED(SHOWN);
     return; // no need to actually update anything (other than visibility above)
+  }
 
   //  CLog::Log(LOGDEBUG,"SetCurrentView: Oldview: {}, Newview :{}", m_currentView, viewMode);
 
@@ -119,6 +126,7 @@ void CGUIViewControl::SetCurrentView(int viewMode, bool bRefresh /* = false */)
   }
 
   UpdateViewAsControl(static_cast<IGUIContainer*>(pNewView)->GetLabel());
+  QTUI_VIEW_CHANGED(SWITCHED);
 }
 
 void CGUIViewControl::SetItems(CFileItemList &items)
@@ -127,6 +135,7 @@ void CGUIViewControl::SetItems(CFileItemList &items)
   m_fileItems = &items;
   // update our current view control...
   UpdateView();
+  QTUI_VIEW_CHANGED(BOUND);
 }
 
 void CGUIViewControl::UpdateContents(const CGUIControl *control, int currentItem) const
@@ -197,6 +206,7 @@ void CGUIViewControl::SetSelectedItem(int item)
 
   CGUIMessage msg(GUI_MSG_ITEM_SELECT, m_parentWindow, m_visibleViews[m_currentView]->GetID(), item);
   CServiceBroker::GetGUI()->GetWindowManager().SendMessage(msg, m_parentWindow);
+  QTUI_VIEW_CHANGED(SELECTED);
 }
 
 void CGUIViewControl::SetSelectedItem(const std::string &itemPath)
@@ -293,6 +303,7 @@ int CGUIViewControl::GetNextViewMode(int direction) const
 
 void CGUIViewControl::Clear()
 {
+  QTUI_VIEW_CHANGED(CLEARED);
   if (m_currentView < 0 || m_currentView >= (int)m_visibleViews.size())
     return; // no valid current view!
 

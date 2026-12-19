@@ -344,12 +344,13 @@ bool CStateTracker::Take(StateBatch& batch)
       dirty |= STATE_PLAYER;
   }
   // read only while used
-  dirty &= ALWAYS_READ | m_subscribed | STATE_LISTS | STATE_ITEMS;
+  constexpr uint32_t BACKEND = STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW;
+  dirty &= ALWAYS_READ | m_subscribed | BACKEND;
   if (!dirty)
     return false;
 
   // the backend reads its lists
-  batch.changed = dirty & (STATE_LISTS | STATE_ITEMS);
+  batch.changed = dirty & BACKEND;
   if (dirty & STATE_WINDOWS)
     ReadWindows(batch);
   if (dirty & STATE_SKIN)

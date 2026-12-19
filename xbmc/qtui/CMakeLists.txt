@@ -5,13 +5,16 @@ if(ENABLE_QTUI)
 
   set(SOURCES GuilibBackend.cpp
               ItemFields.cpp
+              MediaWindowSource.cpp
               QtUi.cpp
               StateTracker.cpp)
   set(HEADERS GuilibBackend.h
               ItemFields.h
+              MediaWindowSource.h
               QtUi.h
               StateHooks.h
-              StateTracker.h)
+              StateTracker.h
+              ViewHooks.h)
 
   core_add_library(qtui)
 endif()

@@ -218,7 +218,7 @@ struct CQtUiHost::Impl
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
   QString WindowFile(const QString& name, WindowKind kind) const;
-  QQmlComponent* Component(const QString& name);
+  QQmlComponent* Component(const QString& name, WindowKind kind);
   QSize Logical() const;
   void ApplySize();
   void PlaceWindow(SWindow& w);
@@ -447,12 +447,13 @@ void CQtUiHost::SetNativeWindowsEnabled(bool enabled)
   d.components.clear();
 }
 
-QQmlComponent* CQtUiHost::Impl::Component(const QString& name)
+QQmlComponent* CQtUiHost::Impl::Component(const QString& name, WindowKind kind)
 {
-  if (QQmlComponent* component = components.value(name))
+  const QString key = kind == WindowKind::Native ? QStringLiteral("native/") + name : name;
+  if (QQmlComponent* component = components.value(key))
     return component;
 
-  const QUrl url = QUrl::fromLocalFile(WindowFile(name, Kind(name)));
+  const QUrl url = QUrl::fromLocalFile(WindowFile(name, kind));
   auto* component = new QQmlComponent(engine.get(), url, QQmlComponent::PreferSynchronous);
   if (component->isError())
   {
@@ -460,7 +461,7 @@ QQmlComponent* CQtUiHost::Impl::Component(const QString& name)
     delete component;
     return nullptr;
   }
-  components.insert(name, component);
+  components.insert(key, component);
   return component;
 }
 
@@ -545,7 +546,7 @@ bool CQtUiHost::Resize(int width, int height)
   return true;
 }
 
-bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
+bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNative)
 {
   Impl& d = *m_impl;
   d.error.clear();
@@ -566,7 +567,12 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
 
   const bool stats = PollStatsEnabled();
   const auto start = std::chrono::steady_clock::now();
-  QQmlComponent* component = d.Component(QString::fromStdString(name));
+  const QString qmlName = QString::fromStdString(name);
+  WindowKind kind = d.Kind(qmlName);
+  if (kind == WindowKind::Native && !allowNative &&
+      QFileInfo::exists(d.WindowFile(qmlName, WindowKind::Converted)))
+    kind = WindowKind::Converted;
+  QQmlComponent* component = d.Component(qmlName, kind);
   if (!component)
     return false;
   const auto compiled = std::chrono::steady_clock::now();
@@ -575,7 +581,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name)
   d.state->Update();
 
   SWindow w;
-  w.native = d.Kind(QString::fromStdString(name)) == WindowKind::Native;
+  w.native = kind == WindowKind::Native;
   w.context = std::make_unique<QQmlContext>(d.engine->rootContext());
   w.context->setContextProperty(QStringLiteral("kodiWindowId"), windowId);
   w.context->setContextProperty(QStringLiteral("kodiNative"), w.native);

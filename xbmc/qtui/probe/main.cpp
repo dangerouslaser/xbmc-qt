@@ -535,6 +535,8 @@ public:
   {
     return native.SetSetting(id, value);
   }
+  int OpenMediaWindow(int windowId) override { return native.OpenMediaWindow(windowId); }
+  void SelectMediaItem(int handle, int row) override { native.SelectMediaItem(handle, row); }
 
 private:
   static int Handle(std::vector<std::string>& names, const std::string& name)

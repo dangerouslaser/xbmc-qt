@@ -13,6 +13,7 @@
 #include <chrono>
 #include <climits>
 #include <cstring>
+#include <utility>
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -469,7 +470,21 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     list.delay = o.value("delay").toDouble();
     list.emptyAt = o.value("emptyAt").toDouble();
     list.emptyFor = o.value("emptyFor").toDouble();
-    const QJsonArray items = o.value("items").toArray();
+    QJsonArray items = o.value("items").toArray();
+    // a longer list for measuring: the items again, as other items
+    const int repeat = std::max(1, o.value("repeat").toInt(1));
+    const qsizetype unique = items.size();
+    for (int r = 1; r < repeat; ++r)
+    {
+      for (qsizetype i = 0; i < unique; ++i)
+      {
+        QJsonObject copy = items[i].toObject();
+        copy["dbId"] = copy.value("dbId").toInt(static_cast<int>(i)) + r * 100000;
+        copy["label"] = copy.value("label").toString() + " " + QString::number(r + 1);
+        copy.remove("path");
+        items.append(copy);
+      }
+    }
     for (qsizetype i = 0; i < items.size(); ++i)
     {
       const QJsonObject v = items[i].toObject();
@@ -489,6 +504,32 @@ bool CFixtureBackend::Load(const std::string& skinDir,
       list.labels.push_back(std::move(itemLabels));
     }
   }
+
+  const QJsonObject mediaWindow = fixture.value("mediaWindow").toObject();
+  m_mediaPath = mediaWindow.value("path").toString().toStdString();
+  const QJsonObject directories = mediaWindow.value("directories").toObject();
+  for (auto it = directories.begin(); it != directories.end(); ++it)
+  {
+    const QJsonObject o = it.value().toObject();
+    MediaDirectory& directory = m_mediaDirectories[it.key().toStdString()];
+    directory.label = o.value("label").toString().toStdString();
+    directory.content = o.value("content").toString().toStdString();
+    directory.selected = o.value("selected").toInt();
+    const QJsonObject art = o.value("art").toObject();
+    for (auto a = art.begin(); a != art.end(); ++a)
+      directory.art.emplace_back(a.key().toStdString(), a.value().toString().toStdString());
+    const QJsonObject properties = o.value("properties").toObject();
+    for (auto p = properties.begin(); p != properties.end(); ++p)
+      directory.properties.emplace_back(p.key().toStdString(),
+                                        p.value().toVariant().toString().toStdString());
+  }
+  for (const QJsonValue v : mediaWindow.value("views").toArray())
+  {
+    const QJsonObject o = v.toObject();
+    m_mediaViews.push_back({o.value("id").toInt(), o.value("type").toString().toStdString(),
+                            o.value("label").toString().toStdString()});
+  }
+  m_mediaView = mediaWindow.value("view").toInt(m_mediaViews.empty() ? 0 : m_mediaViews.front().id);
   return true;
 }
 
@@ -815,6 +856,69 @@ void CFixtureBackend::CloseList(int handle)
     m_opened[handle].open = false;
 }
 
+int CFixtureBackend::OpenMediaWindow(int)
+{
+  if (m_mediaPath.empty())
+    return -1;
+  const int handle = static_cast<int>(m_opened.size());
+  OpenedList& opened = m_opened.emplace_back();
+  opened.open = true;
+  opened.media = true;
+  opened.mediaState.selectSequence = 0;
+  for (const ViewInfo& view : m_mediaViews)
+  {
+    if (view.id == m_mediaView)
+      opened.mediaState.view = view;
+  }
+  opened.mediaState.views = m_mediaViews;
+  // as the window opened before its QML: the first directory is there
+  LoadDirectory(opened, m_mediaPath, -1);
+  opened.pendingAt = m_clock;
+  return handle;
+}
+
+void CFixtureBackend::SelectMediaItem(int handle, int row)
+{
+  if (handle >= 0 && handle < static_cast<int>(m_opened.size()) && m_opened[handle].media)
+    m_opened[handle].mediaState.selected = row;
+}
+
+void CFixtureBackend::LoadDirectory(OpenedList& opened, const std::string& path, int selected)
+{
+  opened.pending = path;
+  const auto list = m_lists.find(path);
+  opened.pendingAt = m_clock + (list != m_lists.end() ? list->second.delay : 0);
+  const auto directory = m_mediaDirectories.find(path);
+  opened.pendingSelected =
+      selected >= 0 ? selected : directory != m_mediaDirectories.end() ? directory->second.selected : 0;
+}
+
+int CFixtureBackend::ListSize(const std::string& path) const
+{
+  const auto it = m_lists.find(path);
+  return it != m_lists.end() ? static_cast<int>(it->second.items.size()) : 0;
+}
+
+bool CFixtureBackend::MediaBack()
+{
+  for (OpenedList& opened : m_opened)
+  {
+    if (!opened.open || !opened.media)
+      continue;
+    if (opened.history.empty())
+    {
+      Log("back leaves the window");
+      return false;
+    }
+    const auto [path, row] = opened.history.back();
+    opened.history.pop_back();
+    Log("back " + path);
+    LoadDirectory(opened, path, row);
+    return true;
+  }
+  return false;
+}
+
 bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
 {
   bool changed = m_state.Take(batch);
@@ -830,6 +934,34 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
     OpenedList& list = m_opened[handle];
     if (!list.open)
       continue;
+    if (list.media)
+    {
+      MediaWindowState& state = list.mediaState;
+      if (!list.pending.empty() && m_clock >= list.pendingAt)
+      {
+        // the window gives its view the new directory and selects in it
+        list.path = std::exchange(list.pending, {});
+        const auto directory = m_mediaDirectories.find(list.path);
+        const MediaDirectory none;
+        const MediaDirectory& d = directory != m_mediaDirectories.end() ? directory->second : none;
+        state.path = list.path;
+        state.label = d.label;
+        state.content = d.content;
+        state.art = d.art;
+        state.properties = d.properties;
+        state.list = {state.list.generation + 1, false};
+        state.selected = std::min(list.pendingSelected, ListSize(list.path) - 1);
+        ++state.selectSequence;
+      }
+      if (state == list.mediaSent)
+        continue;
+      list.mediaSent = state;
+      list.sent = state.list;
+      batch.mediaWindows.emplace_back(static_cast<int>(handle), state);
+      batch.changed |= STATE_MEDIA_WINDOW;
+      changed = true;
+      continue;
+    }
     const ListState state = StateOf(list);
     if (state == list.sent)
       continue;
@@ -953,6 +1085,13 @@ bool CFixtureBackend::DoListItemAction(int handle, int row, int action)
   }
   const ItemData* item = FindListItem(handle, row);
   Log("item " + name + " " + std::to_string(row) + " " + (item ? item->path : std::string()));
+  // a media window opens folders itself
+  if (item && item->isFolder && action == 7 && m_opened[handle].media)
+  {
+    OpenedList& opened = m_opened[handle];
+    opened.history.emplace_back(opened.path, row);
+    LoadDirectory(opened, item->path, -1);
+  }
   return true;
 }
 

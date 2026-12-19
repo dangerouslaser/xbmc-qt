@@ -268,6 +268,32 @@ wherever the row goes. `loadDetails()` reads `cast`, `streams` and
 `versions` from the library on a job; `detailsLoaded` turns true when they
 are there. `Kodi.player.item` is a `MediaItem` too.
 
+`MediaWindow` is the list a media window (Videos, Music, ...) shows, as its
+view control has it: the same roles and methods as `DirectoryModel`, but the
+rows, their order and the selection are the window's, so sorting, filtering,
+history and drilling stay Kodi's. Out: `ready` (the view has been given
+items), `path`, `label`, `content`, `art`, `properties` (the directory's),
+`view` and `views` (`{id, type, label}` of the skin's views; `type` is
+guilib's view type: `list`, `bigwrap`, ...), `current`, the selected row's
+`MediaItem` (one object that follows the selection). `currentIndex` is the
+window's selection both ways: setting it selects the item in Kodi, and Kodi
+selecting one (a window opening on its last item, a re-sort) sets it and
+emits `windowSelected()`, once the rows are there. `act(row, action)` and
+friends select the row and send the click to the window, which plays,
+drills or opens it as guilib would. In Kodi, `CMediaWindowSource` follows
+the window's `CGUIViewControl` through the hooks of `ViewHooks.h`: the
+items are copied when the view is given them, and the selection on every
+change; nothing is read while idle.
+
+A native file whose first lines hold `// qtui-when: <condition>` is native
+only while the condition holds, in that window: it is evaluated when the
+window opens and whenever its view is given items, and the window's
+converted QML is shown otherwise (`native/MyVideoNav.qml`:
+`Container.Content(movies)`).
+
+The stand-in controls of a native window are not processed, but
+`ControlState.visible` still follows their `<visible>` conditions.
+
 Writing native QML for this host:
 
 * Animations run on Kodi's frame clock. `Timer` does not: wait with a
@@ -362,6 +388,10 @@ in place and the answers to `loadDetails()` come in the batch as well.
   batch whenever it changes. Keys are watched for the host's lifetime.
 * `ExpandCondition(condition)`: the condition with the skin's `$EXP[...]`
   put in, as the skin's XML gets them.
+* `OpenMediaWindow(windowId)`: a list handle for a media window's view,
+  or -1; its state (`STATE_MEDIA_WINDOW`) carries the directory, the views
+  and the selection with a sequence number, so that a stale one does not
+  undo `SelectMediaItem(handle, row)` from the QML.
 
 All of them are called on the scene's thread. In Kodi (`StateTracker.*`),
 Kodi's announcements, GUI messages, setting and add-on events and the

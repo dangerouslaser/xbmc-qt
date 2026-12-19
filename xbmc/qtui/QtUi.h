@@ -43,7 +43,10 @@ class CQtUiHost;
  * A native window (native/<name>.qml) is the window's QML alone: guilib keeps
  * the window's lifecycle but neither processes, renders nor navigates its
  * controls. Actions go to its QML first, and its close waits for the QML's
- * close transition.
+ * close transition. A native window whose file starts with a line
+ * "// qtui-when: <condition>" is native only while the condition is true,
+ * evaluated in the window when it opens and whenever its view is given items;
+ * otherwise its converted QML shows it.
  *
  * Without a converted skin directory nothing happens.
  */
@@ -101,6 +104,8 @@ private:
     int id;
     std::string name; //!< empty: guilib draws the window
     bool native{false};
+    std::shared_ptr<INFO::InfoBool> when; //!< the condition for native, if it has one
+    uint32_t bound{0}; //!< ViewBindCount() when it was evaluated
     bool open{false};
     bool closing{false};
     bool closed{false}; //!< a native window's close transition is over
@@ -111,7 +116,9 @@ private:
   bool IsOff();
   bool IsNativeOff();
   Kind KindOf(const CGUIWindow& window);
-  std::string FindQmlName(const CGUIWindow& window, bool& native) const;
+  std::string FindQmlName(const CGUIWindow& window,
+                          bool& native,
+                          std::shared_ptr<INFO::InfoBool>* when = nullptr) const;
   Window* FindEntry(const CGUIWindow& window);
   void Reset();
   void SetInputWindow(int windowId);
@@ -128,6 +135,7 @@ private:
   std::string m_skinDir;
   std::unordered_map<std::string, std::string> m_qmlNames; //!< lower case -> as on disk
   std::unordered_map<std::string, std::string> m_nativeNames; //!< as m_qmlNames, of native/
+  std::unordered_map<std::string, std::string> m_nativeWhen; //!< lower case -> condition
   std::unordered_set<std::string> m_failedNames;
   std::shared_ptr<INFO::InfoBool> m_offCondition;
   std::shared_ptr<INFO::InfoBool> m_nativeOffCondition;

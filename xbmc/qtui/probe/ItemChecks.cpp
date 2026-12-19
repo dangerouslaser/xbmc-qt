@@ -105,6 +105,58 @@ FocusScope {
 }
 )QML";
 
+const char* LIBRARY_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    id: root
+    property bool open
+    property bool busy
+
+    function log(name, value) { Kodi.execute("log " + name + "=" + value) }
+
+    Component.onCompleted: log("kind", kodiNative ? "native" : "converted")
+
+    MediaWindow {
+        id: media
+        onReadyChanged: root.log("ready", ready)
+        onDirectoryChanged: root.log("directory", [path, label, content, art.fanart,
+                                                   properties.showplot].join("|"))
+        onViewChanged: root.log("view", [view.id, view.type, view.label, views.length].join("|"))
+        onCurrentIndexChanged: root.log("current", currentIndex + ":" + current.title)
+        onWindowSelected: root.log("windowSelected", currentIndex)
+    }
+    readonly property string currentTitle: media.current.title
+    onCurrentTitleChanged: log("title", currentTitle)
+
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name === "select4")
+                media.currentIndex = 4
+            else if (action.name === "info")
+                root.log("act", media.act(2, "info"))
+            else if (action.name === "count")
+                root.log("count", media.count + "|" + media.get(0).title)
+            else
+                return
+            action.accepted = true
+        }
+    }
+}
+)QML";
+
+const char* LIBRARY_CONVERTED_QML = R"QML(
+import QtQuick
+import Kodi
+
+Item {
+    property bool open
+    Component.onCompleted: Kodi.execute("log kind=" + (kodiNative ? "native" : "converted"))
+}
+)QML";
+
 std::vector<std::string> Logs(const CNativeBackend& backend, const std::string& name)
 {
   std::vector<std::string> values;
@@ -301,6 +353,145 @@ void RunDiff(SProbe& probe)
   backend.CloseList(handle);
 }
 
+void WriteFile(const std::string& path, const char* text)
+{
+  if (FILE* f = std::fopen(path.c_str(), "w"))
+  {
+    std::fputs(text, f);
+    std::fclose(f);
+  }
+}
+
+ItemData Title(int id)
+{
+  ItemData item;
+  item.label = item.title = "Title" + std::to_string(id);
+  item.mediaType = "movie";
+  item.dbId = id;
+  item.key = "db:movie:" + std::to_string(id);
+  item.path = "videodb://movies/titles/" + std::to_string(id);
+  return item;
+}
+
+// MediaWindow: a media window's directory, its selection both ways, and its item actions.
+void RunMediaWindow(SProbe& probe, const std::string& dir)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  const auto check = probe.check;
+  const auto frame = [&] { probe.countDraws(1); };
+  constexpr int WINDOW = 710;
+
+  WriteFile(dir + "/native/Library.qml", LIBRARY_QML);
+  WriteFile(dir + "/Library.qml", LIBRARY_CONVERTED_QML);
+  host.SetSkinDir(dir);
+
+  backend.builtins.clear();
+  const bool converted = host.OpenWindow(WINDOW, "Library", false);
+  check(converted && Logs(backend, "kind") == std::vector<std::string>{"converted"},
+        "OpenWindow() without native opens the converted QML of a window that has both",
+        host.GetError() + Join(Logs(backend, "kind")));
+  host.DestroyWindow(WINDOW);
+  probe.settle();
+
+  MediaWindowState& state = backend.mediaWindows[WINDOW];
+  auto& rows = backend.lists["media://" + std::to_string(WINDOW)];
+  backend.builtins.clear();
+  const int opened = backend.opened;
+  check(host.OpenWindow(WINDOW, "Library") && backend.opened == opened + 1,
+        "a MediaWindow follows its window's media window", host.GetError());
+  probe.settle();
+  check(Logs(backend, "kind") == std::vector<std::string>{"native"} && Logs(backend, "ready").empty(),
+        "it has no rows until the window gave its view items", Join(Logs(backend, "ready")));
+
+  for (int i = 0; i < 6; ++i)
+    rows.items.push_back(Title(i));
+  rows.generation = 1;
+  state.path = "videodb://movies/titles/";
+  state.label = "Movies";
+  state.content = "movies";
+  state.art = {{"fanart", "fanart.jpg"}};
+  state.properties = {{"showplot", "true"}};
+  state.selected = 2;
+  state.selectSequence = 1;
+  state.view = {54, "info", "InfoWall"};
+  state.views = {{50, "list", "List"}, state.view};
+  backend.builtins.clear();
+  frame();
+  check(Logs(backend, "ready") == std::vector<std::string>{"true"} &&
+            Logs(backend, "directory") ==
+                std::vector<std::string>{"videodb://movies/titles/|Movies|movies|fanart.jpg|true"} &&
+            Logs(backend, "view") == std::vector<std::string>{"54|info|InfoWall|2"} &&
+            Logs(backend, "current") == std::vector<std::string>{"2:Title2"} &&
+            Logs(backend, "windowSelected") == std::vector<std::string>{"2"} &&
+            Logs(backend, "title") == std::vector<std::string>{"Title2"},
+        "the window's directory, views and selection arrive with its rows, in one frame",
+        Join(Logs(backend, "directory")) + Join(Logs(backend, "view")) +
+            Join(Logs(backend, "current")) + Join(Logs(backend, "title")));
+
+  backend.builtins.clear();
+  host.SendAction(NavKey::None, 1, "select4");
+  frame();
+  check(backend.mediaSelects == std::vector<std::pair<int, int>>{{WINDOW, 4}} &&
+            Logs(backend, "current") == std::vector<std::string>{"4:Title4"} &&
+            Logs(backend, "windowSelected").empty(),
+        "setting currentIndex moves the window's selection", Join(Logs(backend, "current")));
+
+  // A batch that carries the selection the window made before QML moved it changes nothing.
+  backend.builtins.clear();
+  state.label = "Films";
+  frame();
+  check(Logs(backend, "current").empty() && Logs(backend, "directory").size() == 1,
+        "a selection the window made earlier does not undo QML's", Join(Logs(backend, "current")));
+
+  backend.builtins.clear();
+  state.selected = 1;
+  state.selectSequence = 2;
+  frame();
+  check(Logs(backend, "current") == std::vector<std::string>{"1:Title1"} &&
+            Logs(backend, "windowSelected") == std::vector<std::string>{"1"},
+        "a selection the window makes moves currentIndex", Join(Logs(backend, "current")));
+
+  // New rows (a re-sort): the selection the window makes with them is of the new rows.
+  backend.builtins.clear();
+  std::rotate(rows.items.begin() + 1, rows.items.begin() + 2, rows.items.end());
+  ++rows.generation;
+  state.selected = 5;
+  ++state.selectSequence;
+  frame();
+  host.SendAction(NavKey::None, 1, "count");
+  check(Logs(backend, "current") == std::vector<std::string>{"5:Title1"} &&
+            Logs(backend, "title").empty() && Logs(backend, "count") ==
+                std::vector<std::string>{"6|Title0"},
+        "rows and selection change together: the current item stays the same",
+        Join(Logs(backend, "current")) + Join(Logs(backend, "title")) +
+            Join(Logs(backend, "count")));
+
+  backend.builtins.clear();
+  RowUpdate update{backend.HandleOf("media://" + std::to_string(WINDOW)), rows.generation, 5,
+                   rows.items[5]};
+  update.item.title = "Title1 (edit)";
+  rows.items[5].title = update.item.title;
+  backend.rowUpdates = {update};
+  frame();
+  check(Logs(backend, "title") == std::vector<std::string>{"Title1 (edit)"},
+        "the current item follows its row changing in place", Join(Logs(backend, "title")));
+
+  backend.actions.clear();
+  backend.builtins.clear();
+  host.SendAction(NavKey::None, 1, "info");
+  check(Logs(backend, "act") == std::vector<std::string>{"true"} && backend.actions.size() == 1 &&
+            std::get<0>(backend.actions[0]) == "media://" + std::to_string(WINDOW) &&
+            std::get<1>(backend.actions[0]) == 2 && std::get<2>(backend.actions[0]) == 11,
+        "act() asks the media window to act on its row", Join(Logs(backend, "act")));
+
+  check(probe.countDraws(100) == 0, "the library window idles without drawing", "");
+  const int closed = backend.closed;
+  host.DestroyWindow(WINDOW);
+  probe.settle();
+  check(backend.closed == closed + 1, "the media window is let go with the window", "");
+}
+
 } // namespace
 
 void RunItems(SProbe& probe)
@@ -428,6 +619,8 @@ void RunItems(SProbe& probe)
   check(probe.countDraws(100) == 0, "the items window idles without drawing", "");
   host.DestroyWindow(700);
   probe.settle();
+
+  RunMediaWindow(probe, dir);
 }
 
 } // namespace NATIVE_PROBE

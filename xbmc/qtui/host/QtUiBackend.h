@@ -239,6 +239,35 @@ struct RowUpdate
   ItemRow item;
 };
 
+//! A view of a media window: one of the skin's containers that can show its items.
+struct ViewInfo
+{
+  int id{0}; //!< the container's id
+  std::string type; //!< "list", "icon", "wide", "info", "biginfo", ...
+  std::string label;
+
+  bool operator==(const ViewInfo&) const = default;
+};
+
+//! A media window (videos, music, programs, ...) as its controller last showed it.
+struct MediaWindowState
+{
+  ListState list; //!< the rows: those of the items the window's view was last given
+  std::string path;
+  std::string label; //!< the folder's name, as Container.FolderName
+  std::string content; //!< as Container.Content: "movies", "tvshows", ... or empty
+  ItemArt art;
+  std::vector<std::pair<std::string, std::string>> properties;
+  //! The selected row; set by the window, or by SelectMediaItem()
+  int selected{-1};
+  //! Changes whenever the window sets the selection itself
+  uint32_t selectSequence{0};
+  ViewInfo view; //!< the view shown; id 0 if none
+  std::vector<ViewInfo> views; //!< the views the content allows, in the window's order
+
+  bool operator==(const MediaWindowState&) const = default;
+};
+
 // State model: application state native windows follow, sent as changes once per frame.
 
 //! Groups of state; bits of StateBatch::changed and of IBackend::SubscribeState().
@@ -260,6 +289,7 @@ enum StateDomain : uint32_t
   STATE_LISTS = 1u << 13, //!< open lists
   STATE_SETTINGS = 1u << 14, //!< watched settings
   STATE_ITEMS = 1u << 15, //!< rows changed in place, item details loaded
+  STATE_MEDIA_WINDOW = 1u << 16, //!< open media windows
 };
 
 //! Keyed state a native window asks for; followed by the backend once watched.
@@ -474,6 +504,8 @@ struct StateBatch
   std::vector<RowUpdate> rows; //!< STATE_ITEMS: rows of open lists that changed in place
   //! STATE_ITEMS: answers to RequestItemDetails(), by request
   std::vector<std::pair<int, ItemDetails>> details;
+  //! STATE_MEDIA_WINDOW: open media windows whose state changed, by list handle
+  std::vector<std::pair<int, MediaWindowState>> mediaWindows;
 
   void Clear()
   {
@@ -482,6 +514,7 @@ struct StateBatch
     lists.clear();
     rows.clear();
     details.clear();
+    mediaWindows.clear();
   }
 };
 
@@ -570,6 +603,15 @@ public:
    * \return a request id for StateBatch::details, or 0 if the item has none
    */
   virtual int RequestItemDetails(const std::string& mediaType, int dbId) { return 0; }
+
+  /*!
+   * \brief Follow a media window: its items are the rows of the returned list handle, which
+   * CloseList() closes. Item actions act through the window, as its view would.
+   * \return a list handle, or -1 if the window is not a media window
+   */
+  virtual int OpenMediaWindow(int windowId) { return -1; }
+  //! Move the media window's selection to the row, as the user moves it.
+  virtual void SelectMediaItem(int handle, int row) {}
 
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) { return false; }

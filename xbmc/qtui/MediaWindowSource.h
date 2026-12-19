@@ -1,0 +1,60 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include "qtui/host/QtUiBackend.h"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+class CFileItem;
+
+namespace KODI::QTUI
+{
+
+//! Counts the times the window's view control was given items, so far.
+uint32_t ViewBindCount(int windowId);
+
+/*!
+ * \brief A media window's directory as its view control shows it, for a native window that
+ * draws it with a view of its own.
+ *
+ * The window stays the controller: it fetches, sorts and filters, and acts on its items when
+ * its view tells it to. What the view control is given is copied at its hooks (ViewHooks.h),
+ * never in between, so the items stay alive and consistent while the window rebuilds its
+ * list. Commands reach the window as its view container's messages would.
+ */
+class CMediaWindowSource
+{
+public:
+  explicit CMediaWindowSource(int windowId);
+  ~CMediaWindowSource();
+
+  int WindowId() const { return m_windowId; }
+
+  /*!
+   * \brief The window's state, if anything changed since the last call; state.list is not set.
+   * \param bound set if the items were given to the view since; \p items then holds them
+   * \return false if nothing changed
+   */
+  bool Take(MediaWindowState& state, std::vector<std::shared_ptr<CFileItem>>& items, bool& bound);
+
+  //! Move the selection of the window's view to \p item, found near row \p hint.
+  bool Select(const CFileItem* item, int hint);
+  //! Do what the view does with \p item for \p action: select it, then click the view.
+  bool Act(const CFileItem* item, int hint, int action);
+
+private:
+  int m_windowId;
+  uint32_t m_changes{0};
+  uint32_t m_binds{0};
+};
+
+} // namespace KODI::QTUI

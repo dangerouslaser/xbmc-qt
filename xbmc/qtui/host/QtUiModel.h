@@ -18,6 +18,7 @@
 
 #include <QtCore/QAbstractListModel>
 #include <QtCore/QPointer>
+#include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
 #include <QtQml/QQmlParserStatus>
 
@@ -187,6 +188,76 @@ private:
   bool m_loaded{false}; //!< the rows are a fetch of the current spec
   int m_windowId{0};
   Status m_status{Null};
+};
+
+/*!
+ * \brief QML type MediaWindow: the media window (videos, music, ...) the native window shows,
+ * with the items of its current directory as rows.
+ *
+ * Kodi's window stays the controller: it fetches, sorts and filters, keeps the history, and
+ * acts on the items. currentIndex is the selection of the window's view, set by the window
+ * (windowSelected() follows) or by QML; act() does what the window's view does for an action.
+ * Back is the window's: a native window declines it.
+ */
+class CMediaWindow : public CItemListModel, public QQmlParserStatus
+{
+  Q_OBJECT
+  Q_INTERFACES(QQmlParserStatus)
+  Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+  Q_PROPERTY(QString path READ path NOTIFY directoryChanged)
+  Q_PROPERTY(QString label READ label NOTIFY directoryChanged)
+  Q_PROPERTY(QString content READ content NOTIFY directoryChanged)
+  Q_PROPERTY(QVariantMap art READ art NOTIFY directoryChanged)
+  Q_PROPERTY(QVariantMap properties READ properties NOTIFY directoryChanged)
+  Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentIndexChanged)
+  Q_PROPERTY(QObject* current READ current CONSTANT)
+  Q_PROPERTY(QVariantMap view READ view NOTIFY viewChanged)
+  Q_PROPERTY(QVariantList views READ views NOTIFY viewChanged)
+
+public:
+  explicit CMediaWindow(QObject* parent = nullptr);
+  ~CMediaWindow() override;
+
+  void classBegin() override {}
+  void componentComplete() override;
+
+  //! The rows were given at least once.
+  bool ready() const { return State().generation != 0; }
+  QString path() const { return QString::fromStdString(m_state.path); }
+  QString label() const { return QString::fromStdString(m_state.label); }
+  QString content() const { return QString::fromStdString(m_state.content); }
+  QVariantMap art() const;
+  QVariantMap properties() const;
+  int currentIndex() const { return m_currentIndex; }
+  //! Moves the window's selection too.
+  void setCurrentIndex(int row);
+  //! The item at currentIndex, a MediaItem that stays the same object.
+  QObject* current() const;
+  //! { id, type, label } of the view shown
+  QVariantMap view() const;
+  QVariantList views() const;
+
+  void Apply(const MediaWindowState& state);
+
+Q_SIGNALS:
+  void readyChanged();
+  void directoryChanged();
+  void currentIndexChanged();
+  //! The window set the selection (a new directory, a restored or a found item).
+  void windowSelected();
+  void viewChanged();
+
+protected:
+  void RowsChanged() override;
+
+private:
+  void UpdateCurrent();
+
+  MediaWindowState m_state;
+  int m_currentIndex{-1};
+  uint32_t m_sequence{0};
+  bool m_applying{false};
+  CMediaItem* m_current{nullptr};
 };
 
 } // namespace KODI::QTUI

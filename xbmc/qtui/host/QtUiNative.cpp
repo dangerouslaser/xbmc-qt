@@ -119,6 +119,7 @@ private:
 void KODI::QTUI::RegisterNativeTypes(const char* uri)
 {
   qmlRegisterType<CDirectoryModel>(uri, 1, 0, "DirectoryModel");
+  qmlRegisterType<CMediaWindow>(uri, 1, 0, "MediaWindow");
   qmlRegisterUncreatableType<CActionEvent>(uri, 1, 0, "ActionEvent",
                                            QStringLiteral("delivered by Kodi.actionTriggered"));
 }

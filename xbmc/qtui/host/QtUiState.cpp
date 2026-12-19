@@ -712,6 +712,12 @@ void CStateHub::Apply(const StateBatch& batch)
     if (it != m_lists.end() && it->second)
       it->second->ApplyState(state);
   }
+  for (const auto& [handle, state] : batch.mediaWindows)
+  {
+    auto it = m_lists.find(handle);
+    if (auto* window = it != m_lists.end() ? qobject_cast<CMediaWindow*>(it->second) : nullptr)
+      window->Apply(state);
+  }
   for (const RowUpdate& update : batch.rows)
   {
     auto it = m_lists.find(update.handle);
@@ -729,7 +735,8 @@ void CStateHub::Apply(const StateBatch& batch)
       item->ApplyDetails(details);
   }
 
-  if (changed & ~(STATE_PLAYBACK_CLOCK | STATE_CLOCK_SECONDS | STATE_LISTS | STATE_ITEMS))
+  if (changed & ~(STATE_PLAYBACK_CLOCK | STATE_CLOCK_SECONDS | STATE_LISTS | STATE_ITEMS |
+                  STATE_MEDIA_WINDOW))
     ++m_revision;
 }
 

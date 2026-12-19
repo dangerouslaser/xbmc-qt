@@ -194,7 +194,30 @@ Native windows' `DirectoryModel`s read `lists`, by path:
   `ListItem.Label`, `Label2`, `Title`, `TVShowTitle`, `Plot`, `Path`,
   `DBType`, `Year`, `PlayCount`, `Season`, `Episode`, `Icon` and
   `Art(type)` from the item.
+* `repeat: n` makes the list its items `n` times over (labels numbered,
+  `dbId`s distinct), for long lists.
 * `Kodi.localize(n)` reads `strings` of skin.json.
+
+A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:
+
+```json
+"mediaWindow": {
+  "path": "videodb://movies/titles/",
+  "directories": {
+    "videodb://movies/titles/": { "label": "Titles", "content": "movies", "selected": 0,
+                                  "art": {}, "properties": {} }
+  },
+  "views": [ { "id": 54, "type": "bigwrap", "label": "Showcase" } ],
+  "view": 54
+}
+```
+
+* A directory is ready after its list's `delay`, with `selected` selected
+  and the label, content, art and properties of `directories` (empty if
+  not listed).
+* Selecting a folder loads its path the same way; `key back` that the QML
+  does not accept goes back to the previous directory with its selection,
+  and is printed as leaving the window from the first one.
 
 ### Textures
 

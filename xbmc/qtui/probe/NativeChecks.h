@@ -50,6 +50,9 @@ public:
   std::vector<std::pair<std::string, std::string>> settings; //!< written: id, value
   int opened{0};
   int closed{0};
+  //! Media windows by window id; their rows are lists["media://<window id>"]
+  std::map<int, KODI::QTUI::MediaWindowState> mediaWindows;
+  std::vector<std::pair<int, int>> mediaSelects; //!< window id, row
 
   KODI::QTUI::CStateStore state;
 
@@ -68,10 +71,14 @@ public:
   std::string Localize(int id);
   std::string ExpandCondition(const std::string& condition);
   bool SetSetting(const std::string& id, const std::string& value);
+  int OpenMediaWindow(int windowId);
+  void SelectMediaItem(int handle, int row);
 
 private:
   std::map<int, std::string> m_handles;
   std::map<int, KODI::QTUI::ListState> m_sent;
+  std::map<int, int> m_media; //!< handle -> window id
+  std::map<int, KODI::QTUI::MediaWindowState> m_mediaSent;
   std::vector<std::pair<int, KODI::QTUI::ItemDetails>> m_answers;
   int m_next{1};
 };
@@ -106,7 +113,7 @@ struct SProbe
 void Run(SProbe& probe);
 //! The state model: Kodi.player and friends, element types, conditions it evaluates.
 void RunState(SProbe& probe);
-//! Items: the list model's diff, rows changed in place, MediaItem, item actions.
+//! Items: the list model's diff, rows changed in place, MediaItem, item actions, MediaWindow.
 void RunItems(SProbe& probe);
 
 } // namespace NATIVE_PROBE

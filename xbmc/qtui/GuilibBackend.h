@@ -35,6 +35,7 @@ namespace KODI::QTUI
 {
 
 class CListProvider;
+class CMediaWindowSource;
 class CStateTracker;
 
 /*!
@@ -86,6 +87,8 @@ public:
   bool DoListItemAction(int handle, int row, int action) override;
   int TranslateAction(const std::string& name) override;
   int RequestItemDetails(const std::string& mediaType, int dbId) override;
+  int OpenMediaWindow(int windowId) override;
+  void SelectMediaItem(int handle, int row) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -140,11 +143,16 @@ private:
     ItemRow sent;
   };
 
-  //! A directory a native window shows, filled as a guilib container's <content> fills it.
+  /*!
+   * \brief A directory a native window shows: filled as a guilib container's <content> fills
+   * it, or a media window's (media).
+   */
   struct List
   {
     int windowId{0};
     std::shared_ptr<CListProvider> provider;
+    std::unique_ptr<CMediaWindowSource> media;
+    MediaWindowState mediaSent;
     bool dynamic{false}; //!< its spec has info labels
     std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
     std::vector<Row> rows; //!< as GetListItems() last returned them
@@ -181,6 +189,7 @@ private:
   void UpdateLists(StateBatch& batch, bool dynamic);
   //! Rows whose items changed since they were read; \param playing all rows, for isPlaying
   void UpdateRows(StateBatch& batch, bool playing);
+  void UpdateMediaWindows(StateBatch& batch);
   void Post(std::function<void()> task);
 
   CGUIWindowManager& m_windowManager;

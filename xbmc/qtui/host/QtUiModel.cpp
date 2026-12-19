@@ -23,6 +23,13 @@ using namespace KODI::QTUI;
 namespace
 {
 
+QVariantMap ViewMap(const ViewInfo& view)
+{
+  return {{QStringLiteral("id"), view.id},
+          {QStringLiteral("type"), QString::fromStdString(view.type)},
+          {QStringLiteral("label"), QString::fromStdString(view.label)}};
+}
+
 IBackend* Backend()
 {
   SHostContext* context = HostContext();
@@ -508,4 +515,129 @@ void CDirectoryModel::UpdateStatus()
     return;
   m_status = status;
   Q_EMIT statusChanged();
+}
+
+CMediaWindow::CMediaWindow(QObject* parent)
+  : CItemListModel(parent), m_current(new CMediaItem(this))
+{
+  m_current->SetInfoSource(
+      [this](const std::string& label)
+      { return info(m_currentIndex, QString::fromStdString(label)).toStdString(); });
+}
+
+CMediaWindow::~CMediaWindow()
+{
+  const int handle = Handle();
+  Attach(-1);
+  if (IBackend* backend = Backend(); backend && handle >= 0)
+    backend->CloseList(handle);
+}
+
+void CMediaWindow::componentComplete()
+{
+  IBackend* backend = Backend();
+  const int handle = backend ? backend->OpenMediaWindow(WindowIdOf(this)) : -1;
+  if (handle >= 0)
+    Attach(handle);
+}
+
+QVariantMap CMediaWindow::art() const
+{
+  return ArtMap(m_state.art);
+}
+
+QVariantMap CMediaWindow::properties() const
+{
+  QVariantMap map;
+  for (const auto& [name, value] : m_state.properties)
+    map.insert(QString::fromStdString(name), QString::fromStdString(value));
+  return map;
+}
+
+QObject* CMediaWindow::current() const
+{
+  return m_current;
+}
+
+QVariantMap CMediaWindow::view() const
+{
+  return ViewMap(m_state.view);
+}
+
+QVariantList CMediaWindow::views() const
+{
+  QVariantList list;
+  for (const ViewInfo& view : m_state.views)
+    list.append(ViewMap(view));
+  return list;
+}
+
+void CMediaWindow::setCurrentIndex(int row)
+{
+  if (row < 0 || row >= count() || row == m_currentIndex)
+    return;
+  m_currentIndex = row;
+  if (IBackend* backend = Backend(); backend && Handle() >= 0)
+    backend->SelectMediaItem(Handle(), row);
+  UpdateCurrent();
+  Q_EMIT currentIndexChanged();
+}
+
+void CMediaWindow::Apply(const MediaWindowState& state)
+{
+  const bool wasReady = ready();
+  const bool directory = state.path != m_state.path || state.label != m_state.label ||
+                         state.content != m_state.content || state.art != m_state.art ||
+                         state.properties != m_state.properties;
+  const bool view = state.view != m_state.view || state.views != m_state.views;
+  const bool selected = state.selectSequence != m_sequence;
+  m_state = state;
+  m_sequence = state.selectSequence;
+
+  // the rows first, as the selection is a row of these; current changes once, after both
+  const int previous = m_currentIndex;
+  m_applying = true;
+  ApplyState(state.list);
+  m_applying = false;
+  if (m_currentIndex >= count())
+    m_currentIndex = count() - 1;
+  if (selected && state.selected >= 0 && state.selected < count())
+    m_currentIndex = state.selected;
+  UpdateCurrent();
+
+  if (ready() != wasReady)
+    Q_EMIT readyChanged();
+  if (directory)
+    Q_EMIT directoryChanged();
+  if (view)
+    Q_EMIT viewChanged();
+  if (m_currentIndex != previous)
+    Q_EMIT currentIndexChanged();
+  if (selected)
+    Q_EMIT windowSelected();
+}
+
+void CMediaWindow::RowsChanged()
+{
+  if (m_applying)
+    return;
+  const int previous = m_currentIndex;
+  if (m_currentIndex >= count())
+    m_currentIndex = count() - 1;
+  UpdateCurrent();
+  if (m_currentIndex != previous)
+    Q_EMIT currentIndexChanged();
+}
+
+void CMediaWindow::UpdateCurrent()
+{
+  ItemData item;
+  IBackend* backend = Backend();
+  if (m_currentIndex < 0 || !backend || Handle() < 0 ||
+      !backend->GetListItem(Handle(), m_currentIndex, item))
+  {
+    if (m_currentIndex >= 0 && m_currentIndex < count())
+      item = ItemData{Rows()[m_currentIndex]};
+  }
+  m_current->Set(item);
 }

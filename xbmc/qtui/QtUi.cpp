@@ -10,6 +10,7 @@
 
 #include "GUIInfoManager.h"
 #include "GuilibBackend.h"
+#include "MediaWindowSource.h"
 #include "ServiceBroker.h"
 #include "addons/Skin.h"
 #include "filesystem/SpecialProtocol.h"
@@ -35,6 +36,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 #include <EGL/egl.h>
 
@@ -106,6 +108,21 @@ double DevicePixelRatio(const RESOLUTION_INFO& res)
 {
   return res.iHeight / NATIVE_HEIGHT;
 }
+
+//! The condition of a "// qtui-when: <condition>" line among the file's first lines.
+std::string NativeCondition(const std::filesystem::path& file)
+{
+  constexpr std::string_view PREFIX = "// qtui-when:";
+  std::ifstream stream(file);
+  std::string line;
+  for (int i = 0; i < 20 && std::getline(stream, line); ++i)
+  {
+    StringUtils::Trim(line);
+    if (StringUtils::StartsWith(line, PREFIX))
+      return StringUtils::Trim(line.erase(0, PREFIX.size()));
+  }
+  return {};
+}
 } // namespace
 
 CQtUi::CQtUi(CGUIWindowManager& windowManager)
@@ -121,6 +138,7 @@ void CQtUi::LoadSkin()
   m_skinDir.clear();
   m_qmlNames.clear();
   m_nativeNames.clear();
+  m_nativeWhen.clear();
 
   const char* env = std::getenv("QTUI_SKIN_DIR");
   const std::string dir =
@@ -140,6 +158,13 @@ void CQtUi::LoadSkin()
   };
   scan(dir, m_qmlNames);
   scan(std::filesystem::path(dir) / "native", m_nativeNames);
+  for (const auto& [lower, name] : m_nativeNames)
+  {
+    std::string condition =
+        NativeCondition(std::filesystem::path(dir) / "native" / (name + ".qml"));
+    if (!condition.empty())
+      m_nativeWhen.emplace(lower, std::move(condition));
+  }
   if (m_qmlNames.empty() && m_nativeNames.empty())
     return;
 
@@ -162,6 +187,7 @@ void CQtUi::UnloadSkin()
   m_skinDir.clear();
   m_qmlNames.clear();
   m_nativeNames.clear();
+  m_nativeWhen.clear();
 }
 
 void CQtUi::Reset()
@@ -206,7 +232,9 @@ bool CQtUi::CreateHost()
   return true;
 }
 
-std::string CQtUi::FindQmlName(const CGUIWindow& window, bool& native) const
+std::string CQtUi::FindQmlName(const CGUIWindow& window,
+                               bool& native,
+                               std::shared_ptr<INFO::InfoBool>* when) const
 {
   native = false;
   // the pointer has to follow the mouse without the scene's latency
@@ -232,6 +260,20 @@ std::string CQtUi::FindQmlName(const CGUIWindow& window, bool& native) const
   {
     found = &it->second;
     native = true;
+    if (const auto condition = m_nativeWhen.find(name); condition != m_nativeWhen.end())
+    {
+      auto info = CServiceBroker::GetGUI()->GetInfoManager().Register(condition->second,
+                                                                      window.GetID());
+      native = info->Get(window.GetID());
+      // switching needs the converted QML to switch to
+      const auto converted = m_qmlNames.find(name);
+      if (converted == m_qmlNames.end())
+        native = true;
+      else if (when)
+        *when = std::move(info);
+      if (!native)
+        found = &converted->second;
+    }
   }
   else if (const auto it2 = m_qmlNames.find(name); it2 != m_qmlNames.end())
     found = &it2->second;
@@ -393,12 +435,36 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     if (it == m_windows.end())
     {
       bool native;
-      std::string name = FindQmlName(*window, native);
-      it = m_windows.insert(it, {window, window->GetID(), std::move(name), native});
+      std::shared_ptr<INFO::InfoBool> when;
+      std::string name = FindQmlName(*window, native, &when);
+      Window entry{};
+      entry.window = window;
+      entry.id = window->GetID();
+      entry.name = std::move(name);
+      entry.native = native;
+      entry.when = std::move(when);
+      entry.bound = ViewBindCount(entry.id);
+      it = m_windows.insert(it, std::move(entry));
     }
     Window& entry = *it;
     if (entry.name.empty())
       continue;
+
+    // the window's content decides again whenever its view is given items
+    if (entry.when && entry.open && !entry.closing)
+    {
+      if (const uint32_t bound = ViewBindCount(entry.id); bound != entry.bound)
+      {
+        entry.bound = bound;
+        if (const bool native = entry.when->Get(entry.id); native != entry.native)
+        {
+          m_host->DestroyWindow(entry.id);
+          entry.open = false;
+          entry.native = native;
+          changed = true;
+        }
+      }
+    }
 
     const bool closing = window->IsAnimating(ANIM_TYPE_WINDOW_CLOSE);
     if (entry.open && entry.closing && !closing)
@@ -428,14 +494,14 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
         entry.name.clear();
         continue;
       }
-      if (!m_host->OpenWindow(entry.id, entry.name))
+      if (!m_host->OpenWindow(entry.id, entry.name, entry.native))
       {
         CLog::Log(LOGERROR, "QtUi: {}: {}", entry.name, m_host->GetError());
         m_failedNames.insert(entry.name);
         entry.name.clear();
         continue;
       }
-      entry.native = m_host->IsNativeWindow(entry.name);
+      entry.native = entry.native && m_host->IsNativeWindow(entry.name);
       entry.open = true;
       entry.closing = false;
       entry.closed = false;

@@ -33,6 +33,24 @@ void CNativeBackend::CloseList(int handle)
 {
   closed += m_handles.erase(handle);
   m_sent.erase(handle);
+  m_media.erase(handle);
+  m_mediaSent.erase(handle);
+}
+
+int CNativeBackend::OpenMediaWindow(int windowId)
+{
+  if (!mediaWindows.contains(windowId))
+    return -1;
+  ++opened;
+  m_handles[m_next] = "media://" + std::to_string(windowId);
+  m_media[m_next] = windowId;
+  return m_next++;
+}
+
+void CNativeBackend::SelectMediaItem(int handle, int row)
+{
+  if (const auto it = m_media.find(handle); it != m_media.end())
+    mediaSelects.emplace_back(it->second, row);
 }
 
 bool CNativeBackend::TakeStateChanges(StateBatch& batch)
@@ -47,8 +65,22 @@ bool CNativeBackend::TakeStateChanges(StateBatch& batch)
     batch.changed |= STATE_ITEMS;
     changed = true;
   }
+  for (const auto& [handle, windowId] : m_media)
+  {
+    MediaWindowState now = mediaWindows[windowId];
+    const List& list = lists[m_handles[handle]];
+    now.list = {list.generation, list.updating};
+    if (now == m_mediaSent[handle])
+      continue;
+    m_mediaSent[handle] = now;
+    batch.mediaWindows.emplace_back(handle, std::move(now));
+    batch.changed |= STATE_MEDIA_WINDOW;
+    changed = true;
+  }
   for (const auto& [handle, path] : m_handles)
   {
+    if (m_media.contains(handle))
+      continue;
     const List& list = lists[path];
     const ListState now{list.generation, list.updating};
     if (now == m_sent[handle])
