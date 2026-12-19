@@ -19,7 +19,7 @@ Item {
     property int front: 0
 
     onKeyChanged: Qt.callLater(hero.update)
-    onItemChanged: if (item && key === shown) (front === 0 ? a : b).item = item
+    onItemChanged: if (item && item.key === shown) (front === 0 ? a : b).item = item
 
     // The key of the item on the front page.
     property string shown
@@ -85,33 +85,51 @@ Item {
                                        : (item.art.icon || item.art.thumb || "")
         readonly property real minutes: item ? Math.round(item.duration / 60) : 0
 
+        // The new page comes in once the old one is mostly gone, so that the
+        // two do not read as one.
         function arrive(towards, quick) {
-            motion.stop()
+            arrival.stop()
+            departure.stop()
             direction = towards
             phase = quick ? 0.2 : 1
-            motion.to = 0
-            motion.duration = quick ? 140 : 420
-            motion.easing.type = Easing.OutCubic
-            motion.start()
+            arrival.wait = quick ? 0 : 90
+            arrival.duration = quick ? 140 : 400
+            arrival.start()
         }
 
         function leave(towards, quick) {
-            motion.stop()
+            arrival.stop()
+            departure.stop()
             direction = towards
-            if (quick) {
+            if (quick)
                 phase = -1
-                return
+            else
+                departure.start()
+        }
+
+        SequentialAnimation {
+            id: arrival
+
+            property int wait
+            property int duration
+
+            PauseAnimation { duration: arrival.wait }
+            NumberAnimation {
+                target: page
+                property: "phase"
+                to: 0
+                duration: arrival.duration
+                easing.type: Easing.OutCubic
             }
-            motion.to = -1
-            motion.duration = 200
-            motion.easing.type = Easing.InQuad
-            motion.start()
         }
 
         NumberAnimation {
-            id: motion
+            id: departure
             target: page
             property: "phase"
+            to: -1
+            duration: 150
+            easing.type: Easing.OutQuad
         }
 
         anchors.fill: parent
