@@ -84,6 +84,7 @@ public:
   // KODI_PRESENT_THREAD: with no video, the presenter shows pages drawn outside the main loop.
   IGuiPageSink* GetGuiPageSink() override { return m_presenter ? this : nullptr; }
   bool PresenterGaveBack() const override { return m_presenterGaveBack; }
+  bool PresenterEngaged() const override { return m_presenter && m_presenter->Engaged(); }
   std::vector<uint64_t> ScanoutModifiers(uint32_t format) override;
   bool NextPageTime(int64_t& timeNs, int64_t& periodNs) override;
   bool OpenPages(uint32_t width, uint32_t height) override;

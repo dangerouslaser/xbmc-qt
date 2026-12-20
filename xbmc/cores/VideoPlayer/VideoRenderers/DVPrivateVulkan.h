@@ -9,6 +9,9 @@
 #include <EGL/eglext.h>
 #include <gbm.h>
 #include <dv-engine-vk/dv_engine_vk.h>
+#ifndef DVVK_FRAME_NO_PICTURE
+#define DVVK_FRAME_NO_PICTURE 8u // an engine header from before it: FrameFlags() asks the library
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -47,6 +50,9 @@ public:
   /* The DVVK_SDR_* flags the library's SDR output takes (dvvk_sdr_flags, an
    * optional symbol; without it GAMMA22, LIMITED, NO_DITHER and HLG). */
   static uint32_t SDRFlags();
+  /* The DVVK_FRAME_* flags the library takes (dvvk_frame_flags, an optional
+   * symbol; without it AUTO_OVERLAY, DESKTOP and LEAN). */
+  static uint32_t FrameFlags();
   /* The SDR display the settings ask for (DV_SDR_TARGET) is one the library
    * takes: without that there is no SDR output, rather than another display's. */
   static bool SDRDisplayUsable();

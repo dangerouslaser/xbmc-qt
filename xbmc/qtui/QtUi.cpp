@@ -1238,6 +1238,7 @@ bool CQtUi::UpdateVideoArea(const CGUIWindow* activeWindow)
   }
   const bool changed = area != m_videoArea;
   m_videoArea = area;
+  m_nativeActive = active && active->native;
   // as CGUIVideoControl::Process(): the GUI pass draws the video, so every frame
   return changed || (!area.IsEmpty() && !appPlayer->IsRenderingVideoLayer() &&
                      !CServiceBroker::GetWinSystem()->CanReuseGuiComposite());
@@ -1247,7 +1248,12 @@ void CQtUi::RenderVideo(bool gui) const
 {
   auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-  if (m_videoArea.IsEmpty() || !appPlayer->IsRenderingVideo())
+  if (!appPlayer->IsRenderingVideo())
+    return;
+  // A native window without the video: the engaged presenter is told it is placed nowhere, or
+  // it would keep showing it where full-screen video last placed it.
+  if (m_videoArea.IsEmpty() &&
+      (gui || !m_nativeActive || !CServiceBroker::GetWinSystem()->PresenterEngaged()))
     return;
 
   CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();

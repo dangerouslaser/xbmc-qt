@@ -317,6 +317,8 @@ public:
   virtual bool CanReuseGuiComposite() const { return false; }
   //! The video presenter has given the output back to the main loop and is not engaged again.
   virtual bool PresenterGaveBack() const { return false; }
+  //! The video presenter is engaged: an empty view window shows none of the picture.
+  virtual bool PresenterEngaged() const { return false; }
 
   /*!
    * \brief Gets debug info from video renderer for use in "Debug Info OSD" (Alt + O)

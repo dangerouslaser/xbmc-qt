@@ -13,6 +13,8 @@ struct DVPictureView
   float brightness{0.0f};
   float contrast{1.0f};
   int scaler{-1};
+  // None of the picture is shown (DVVK_FRAME_NO_PICTURE): the geometry stays its last place.
+  bool noPicture{false};
 
   bool Cropped() const { return crop[2] > 0.0f && crop[3] > 0.0f; }
   bool operator==(const DVPictureView&) const = default;

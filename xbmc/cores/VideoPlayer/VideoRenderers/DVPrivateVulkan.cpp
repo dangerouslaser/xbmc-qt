@@ -279,6 +279,25 @@ uint32_t CDVPrivateVulkan::SDRFlags()
   return flags;
 }
 
+uint32_t CDVPrivateVulkan::FrameFlags()
+{
+  static std::once_flag probed;
+  static uint32_t flags = DVVK_FRAME_AUTO_OVERLAY | DVVK_FRAME_DESKTOP | DVVK_FRAME_LEAN;
+  std::call_once(probed, [] {
+    const char* library = std::getenv("DV_VULKAN_ENGINE_LIBRARY");
+    if (!library || !library[0]) library = DVVK_LIBRARY;
+    void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    if (!handle)
+      return;
+    auto frameFlags = reinterpret_cast<uint32_t (*)()>(dlsym(handle, "dvvk_frame_flags"));
+    if (frameFlags)
+      flags = frameFlags();
+    dlclose(handle);
+    CLog::Log(LOGINFO, "Vulkan engine {}: frame flags {:#x}", library, flags);
+  });
+  return flags;
+}
+
 namespace
 {
 // SDR output's display (DVVK_OUTPUT_SDR's dvvk_output_mode), from the environment that
@@ -1235,6 +1254,9 @@ dvvk_frame CDVPrivateVulkan::Frame(unsigned blSurface, unsigned elSurface, const
   frame.metadata = metadata;
   frame.metadata_size = size;
   frame.flags = DVVK_FRAME_AUTO_OVERLAY;
+  // The GUI over none of the picture: static display management, as for a desktop.
+  if (m_view.noPicture)
+    frame.flags |= DVVK_FRAME_DESKTOP | DVVK_FRAME_NO_PICTURE;
   return frame;
 }
 

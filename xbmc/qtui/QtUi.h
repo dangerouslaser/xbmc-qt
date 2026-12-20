@@ -210,6 +210,9 @@ private:
   bool m_subtitlesTaken{false};
   bool m_subtitlesInScene{false}; //!< as last logged
   CRect m_videoArea; //!< in screen pixels; empty for none
+  //! The active window is a native one. Full-screen video never is (no native VideoFullScreen):
+  //! if one is added, RenderVideo needs a full-screen test, or its picture goes out empty.
+  bool m_nativeActive{false};
   //! The looks made for the subtitles of the last frame, by what Kodi made them from
   std::unordered_map<const OVERLAY::SSubtitleContent*, std::shared_ptr<const SubtitleLook>>
       m_subtitleLooks;

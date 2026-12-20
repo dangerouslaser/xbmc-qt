@@ -818,6 +818,13 @@ bool CWinSystemGbmGLESContext::PresenterRefresh()
       page->decided(shown, static_cast<int64_t>(ns));
     m_guiPages.Decided({0, shown, sequence});
   };
+  // An unplaced picture is prepared at its last place with none of it shown, where the engine can.
+  if (!placed && geometry.width > 0 && geometry.height > 0 &&
+      (CDVPrivateVulkan::FrameFlags() & DVVK_FRAME_NO_PICTURE))
+  {
+    view.noPicture = true;
+    placed = true;
+  }
   if (refreshed.picture && placed && drm->DVRetryReady())
   {
     std::vector<CGuiPageMailbox::External> late;
