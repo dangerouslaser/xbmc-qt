@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <sys/stat.h>
 
 using namespace KODI::QTUI;
@@ -698,6 +699,38 @@ void Run(SProbe& probe)
   check(host.IsWindowBusy(10000), "Home is busy while it closes", "");
   probe.advance(600);
   check(!host.IsWindowBusy(10000), "and done after its transition", "");
+
+  // Kept hidden, Home lets go of its rows a while later, a step at a time, a page at most for
+  // each step (steps are 100 ms apart, 6 frames are 96 ms). Its Timer runs on the wall clock, so
+  // frames come 16 ms apart, as from Kodi's main loop.
+  const auto paced = [&probe](int frames)
+  {
+    int draws = 0;
+    for (int i = 0; i < frames; ++i)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+      draws += probe.countDraws(1);
+    }
+    return draws;
+  };
+  host.DestroyWindow(10000);
+  paced(3800 / 16);
+  const bool kept = backend.HandleOf(inProgress) >= 0 && backend.HandleOf(recent) >= 0;
+  int steps = 0;
+  int most = 0;
+  for (; steps < 100 && (backend.HandleOf(inProgress) >= 0 || backend.HandleOf(recent) >= 0);
+       ++steps)
+    most = std::max(most, paced(6));
+  check(kept && steps < 100 && most <= 1,
+        "a hidden Home lets go of its lists after a while, a step at a time, drawing little",
+        std::string(kept ? "" : "let go too soon; ") + std::to_string(steps * 96) +
+            " ms, at most " + std::to_string(most) + " pages in 96 ms");
+  host.OpenWindow(10000, "Home");
+  probe.settle();
+  check(backend.HandleOf(inProgress) >= 0 && backend.HandleOf(recent) >= 0,
+        "and opens them again when shown", "");
+  host.CloseWindow(10000);
+  probe.advance(600);
   host.DestroyWindow(10000);
   backend.lists.erase(inProgress);
   backend.lists.erase(recent);
