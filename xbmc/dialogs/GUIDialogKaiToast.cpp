@@ -9,8 +9,10 @@
 #include "GUIDialogKaiToast.h"
 
 #include "ServiceBroker.h"
+#include "guilib/GUIComponent.h"
 #include "guilib/GUIFadeLabelControl.h"
 #include "guilib/GUIMessage.h"
+#include "guilib/GUIWindowManager.h"
 #include "peripherals/Peripherals.h"
 #include "utils/TimeUtils.h"
 #include "windowing/WinSystem.h"
@@ -20,6 +22,20 @@
 #define POPUP_ICON                400
 #define POPUP_CAPTION_TEXT        401
 #define POPUP_NOTIFICATION_BUTTON 402
+
+namespace
+{
+//! The fade label that has to have shown all of the message before the next message or the close
+const CGUIFadeLabelControl* MessageLabel(CGUIDialogKaiToast& toast)
+{
+#ifdef HAVE_QTUI
+  // a native window's controls are not processed, and its QML shows the message whole
+  if (CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(toast))
+    return nullptr;
+#endif
+  return dynamic_cast<const CGUIFadeLabelControl*>(toast.GetControl(POPUP_NOTIFICATION_BUTTON));
+}
+} // namespace
 
 CGUIDialogKaiToast::TOASTQUEUE CGUIDialogKaiToast::m_notifications;
 CCriticalSection CGUIDialogKaiToast::m_critical;
@@ -103,8 +119,7 @@ bool CGUIDialogKaiToast::DoWork()
   {
     // if we have a fade label control for the text to display, ensure the whole text was shown
     // (scrolled to the end) before we move on to the next message
-    const CGUIFadeLabelControl* notificationText =
-        dynamic_cast<const CGUIFadeLabelControl*>(GetControl(POPUP_NOTIFICATION_BUTTON));
+    const CGUIFadeLabelControl* notificationText = MessageLabel(*this);
     if (notificationText && !notificationText->AllLabelsShown())
       return false;
 
@@ -171,8 +186,7 @@ void CGUIDialogKaiToast::FrameMove()
 
     // if we have a fade label control for the text to display, ensure the whole text was shown
     // (scrolled to the end) before we're closing the toast dialog
-    const CGUIFadeLabelControl* notificationText =
-        dynamic_cast<const CGUIFadeLabelControl*>(GetControl(POPUP_NOTIFICATION_BUTTON));
+    const CGUIFadeLabelControl* notificationText = MessageLabel(*this);
     if (notificationText)
     {
       std::unique_lock lock(m_critical);

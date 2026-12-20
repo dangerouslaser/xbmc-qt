@@ -951,6 +951,11 @@ bool CGUIWindow::IsAnimating(ANIMATION_TYPE animType)
     return false;
   if (animType == ANIM_TYPE_WINDOW_CLOSE)
     return m_closing;
+#ifdef HAVE_QTUI
+  // its controls' animations are queued but never run
+  if (CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+    return false;
+#endif
   return CGUIControlGroup::IsAnimating(animType);
 }
 

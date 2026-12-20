@@ -9,8 +9,10 @@
 #include "GUIDialogExtendedProgressBar.h"
 
 #include "ServiceBroker.h"
+#include "guilib/GUIComponent.h"
 #include "guilib/GUIMessage.h"
 #include "guilib/GUIProgressControl.h"
+#include "guilib/GUIWindowManager.h"
 #include "messaging/ApplicationMessenger.h"
 #include "utils/TimeUtils.h"
 
@@ -99,6 +101,17 @@ void CGUIDialogExtendedProgressBar::Process(unsigned int currentTime, CDirtyRegi
 
   CGUIDialog::Process(currentTime, dirtyregions);
 }
+
+#ifdef HAVE_QTUI
+void CGUIDialogExtendedProgressBar::DoProcess(unsigned int currentTime,
+                                              CDirtyRegionList& dirtyregions)
+{
+  // a native window's controls are not processed, but its QML shows their labels and progress
+  if (m_active && CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+    UpdateState(currentTime);
+  CGUIDialog::DoProcess(currentTime, dirtyregions);
+}
+#endif
 
 void CGUIDialogExtendedProgressBar::UpdateState(unsigned int currentTime)
 {
