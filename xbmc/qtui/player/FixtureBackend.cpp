@@ -441,6 +441,10 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     details.live.startEpochMs = static_cast<int64_t>(live.value("start").toDouble());
     details.live.endEpochMs = static_cast<int64_t>(live.value("end").toDouble());
     details.live.nextTitle = live.value("nextTitle").toString().toStdString();
+    details.live.nextStartEpochMs = static_cast<int64_t>(live.value("nextStart").toDouble());
+    details.live.nextEndEpochMs = static_cast<int64_t>(live.value("nextEnd").toDouble());
+    details.live.channelPath = live.value("channelPath").toString().toStdString();
+    details.live.hasTeletext = live.value("hasTeletext").toBool();
     details.live.recording = live.value("recording").toBool();
     details.live.canRecord = live.value("canRecord").toBool();
     details.live.timeshift = live.value("timeshift").toBool();

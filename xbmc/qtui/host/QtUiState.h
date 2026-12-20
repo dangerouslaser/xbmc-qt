@@ -429,6 +429,10 @@ class CKodiPlayer : public CStateObject
   Q_PROPERTY(int position READ position NOTIFY positionChanged)
   Q_PROPERTY(int seconds READ seconds NOTIFY secondsChanged)
   Q_PROPERTY(int duration READ duration NOTIFY durationChanged)
+  //! Live TV: position 0 on the wall clock (epoch ms; 0 if the stream has none), and where
+  //! the timeshift buffer begins (a position); duration is the live edge
+  Q_PROPERTY(qreal liveOrigin READ liveOrigin NOTIFY liveWindowChanged)
+  Q_PROPERTY(int bufferStart READ bufferStart NOTIFY liveWindowChanged)
   Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)
   Q_PROPERTY(int remaining READ remaining NOTIFY remainingChanged)
   Q_PROPERTY(int seekTarget READ seekTarget NOTIFY seekTargetChanged)
@@ -471,6 +475,8 @@ public:
   int position() const { return static_cast<int>(m_position); }
   int seconds() const { return static_cast<int>(m_position / 1000); }
   int duration() const { return static_cast<int>(m_sample.totalMs); }
+  qreal liveOrigin() const { return static_cast<qreal>(m_sample.originEpochMs); }
+  int bufferStart() const { return static_cast<int>(m_sample.minMs); }
   qreal progress() const;
   int remaining() const { return static_cast<int>(std::max<int64_t>(0, m_sample.totalMs - m_position)); }
   int seekTarget() const { return static_cast<int>(m_seekTarget); }
@@ -537,6 +543,7 @@ Q_SIGNALS:
   void positionChanged();
   void secondsChanged();
   void durationChanged();
+  void liveWindowChanged();
   void progressChanged();
   void remainingChanged();
   void seekTargetChanged();
@@ -575,6 +582,8 @@ private:
   int64_t m_slewAt{0};
   int64_t m_now{0};
   int64_t m_oldTotal{0};
+  int64_t m_oldOrigin{0};
+  int64_t m_oldBufferStart{0};
   int64_t m_position{0};
   int64_t m_seekTarget{-1};
   int64_t m_cached{0};

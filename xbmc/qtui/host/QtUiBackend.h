@@ -599,6 +599,11 @@ struct LiveState
   int64_t startEpochMs{0}; //!< its start and end on the wall clock; 0 if unknown
   int64_t endEpochMs{0};
   std::string nextTitle;
+  int64_t nextStartEpochMs{0};
+  int64_t nextEndEpochMs{0};
+  //! The channel in the group it plays from, as that group's directory lists it
+  std::string channelPath;
+  bool hasTeletext{false};
   bool recording{false}; //!< PVR.IsRecordingPlayingChannel
   bool canRecord{false}; //!< PVR.CanRecordPlayingChannel
   bool timeshift{false}; //!< PVR.IsTimeShift
@@ -667,8 +672,10 @@ struct PlaybackSample
 {
   int64_t timeMs{0};
   int64_t totalMs{0};
-  int64_t minMs{0};
+  int64_t minMs{0}; //!< where a live stream's timeshift buffer begins
   int64_t maxMs{0};
+  //! Time 0 on the wall clock, for a stream that has one (live TV); 0 otherwise
+  int64_t originEpochMs{0};
   int64_t sampledAt{0}; //!< in the clock of CQtUiHost::Frame()'s nowMs
   double rate{0.0}; //!< playback ms per ms: speed times tempo, 0 while paused or caching
   //! Changes where playback jumped (a seek, a new item): the host does not ease into it

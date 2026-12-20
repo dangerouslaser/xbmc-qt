@@ -23,6 +23,7 @@
 #include "application/ApplicationComponents.h"
 #include "application/ApplicationPlayer.h"
 #include "application/ApplicationVolumeHandling.h"
+#include "cores/DataCacheCore.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIMessage.h"
 #include "guilib/GUIWindow.h"
@@ -34,7 +35,10 @@
 #include "jobs/JobManager.h"
 #include "music/MusicDatabase.h"
 #include "music/tags/MusicInfoTag.h"
+#include "pvr/PVRManager.h"
+#include "pvr/PVRPlaybackState.h"
 #include "pvr/channels/PVRChannel.h"
+#include "pvr/channels/PVRChannelGroupMember.h"
 #include "pvr/epg/EpgInfoTag.h"
 #include "qtui/StateHooks.h"
 #include "settings/Settings.h"
@@ -71,6 +75,8 @@ constexpr unsigned int WEATHER_SETTLE_INTERVAL = 1000;
 constexpr unsigned int PLAYER_INTERVAL = 1000;
 constexpr unsigned int CACHE_INTERVAL = 500;
 constexpr unsigned int LIVE_INTERVAL = 30000;
+//! After a programme's end, for the EPG's next to have become its now
+constexpr int64_t LIVE_SETTLE = 250;
 // a playback sample is sent again when the host's extrapolation is off by more
 constexpr int64_t PLAYBACK_TOLERANCE = 250;
 
@@ -660,6 +666,17 @@ void CStateTracker::ReadPlayback(StateBatch& batch)
     sample.timeMs = std::llround(g_application.GetTime() * 1000.0);
     sample.totalMs = std::llround(g_application.GetTotalTime() * 1000.0);
     sample.maxMs = sample.totalMs > 0 ? sample.totalMs : std::numeric_limits<int64_t>::max();
+    // a live stream's times on the wall clock, and where its timeshift buffer begins
+    time_t start = 0;
+    int64_t time = 0;
+    int64_t min = 0;
+    int64_t max = 0;
+    CServiceBroker::GetDataCacheCore().GetPlayTimes(start, time, min, max);
+    if (start > 0)
+    {
+      sample.originEpochMs = static_cast<int64_t>(start) * 1000;
+      sample.minMs = min;
+    }
     sample.rate = player.paused || player.caching ? 0.0 : double(player.speed) * double(player.tempo);
     // the cache moves slowly, and is read less often
     if (Due(m_frameTime, m_cacheDue))
@@ -680,7 +697,8 @@ void CStateTracker::ReadPlayback(StateBatch& batch)
   const int64_t expected = std::clamp<int64_t>(
       sent.timeMs + std::llround(static_cast<double>(elapsed) * sent.rate), sent.minMs, sent.maxMs);
   if (!m_all && sample.totalMs == sent.totalMs && sample.rate == sent.rate &&
-      sample.jump == sent.jump &&
+      sample.jump == sent.jump && sample.minMs == sent.minMs &&
+      sample.originEpochMs == sent.originEpochMs &&
       std::abs(sample.cachedMs - sent.cachedMs) <= std::max<int64_t>(1000, sample.totalMs / 2000) &&
       std::abs(sample.timeMs - expected) <= PLAYBACK_TOLERANCE)
     return;
@@ -785,11 +803,29 @@ void CStateTracker::ReadPlayerDetails(StateBatch& batch)
         live.endEpochMs = epochMs(now->EndAsUTC());
       }
       if (const auto next = channel->GetEPGNext())
+      {
         live.nextTitle = next->Title();
+        live.nextStartEpochMs = epochMs(next->StartAsUTC());
+        live.nextEndEpochMs = epochMs(next->EndAsUTC());
+      }
+      if (const auto member =
+              CServiceBroker::GetPVRManager().PlaybackState()->GetPlayingChannelGroupMember())
+        live.channelPath = member->Path();
+      live.hasTeletext = Bool("VideoPlayer.HasTeletext");
       live.recording = Bool("PVR.IsRecordingPlayingChannel");
       live.canRecord = Bool("PVR.CanRecordPlayingChannel");
       live.timeshift = Bool("PVR.IsTimeShift");
-      m_liveDue = m_frameTime + LIVE_INTERVAL;
+      // read again as the programme ends, or in LIVE_INTERVAL
+      unsigned int due = LIVE_INTERVAL;
+      if (live.endEpochMs > 0)
+      {
+        const int64_t left = live.endEpochMs - epochMs(CDateTime::GetUTCDateTime());
+        // past it, while the EPG still has it as now: again in a second
+        due = left + LIVE_SETTLE > 0
+                  ? static_cast<unsigned int>(std::min<int64_t>(left + LIVE_SETTLE, due))
+                  : 1000;
+      }
+      m_liveDue = m_frameTime + due;
     }
   }
   if (m_all || details != m_sent.playerDetails)

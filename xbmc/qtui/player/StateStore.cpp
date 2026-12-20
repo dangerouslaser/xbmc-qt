@@ -328,6 +328,10 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
       s.rate = std::atof(value.c_str());
     else if (field == "cached")
       s.cachedMs = ms;
+    else if (field == "bufferstart")
+      s.minMs = ms;
+    else if (field == "origin")
+      s.originEpochMs = ms;
     else if (field == "jump")
       ++s.jump;
     else

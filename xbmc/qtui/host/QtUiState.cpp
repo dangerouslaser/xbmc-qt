@@ -436,6 +436,10 @@ QVariantMap CKodiPlayer::live() const
           {"start", static_cast<qint64>(l.startEpochMs)},
           {"end", static_cast<qint64>(l.endEpochMs)},
           {"nextTitle", QString::fromStdString(l.nextTitle)},
+          {"nextStart", static_cast<qint64>(l.nextStartEpochMs)},
+          {"nextEnd", static_cast<qint64>(l.nextEndEpochMs)},
+          {"channelPath", QString::fromStdString(l.channelPath)},
+          {"hasTeletext", l.hasTeletext},
           {"recording", l.recording},
           {"canRecord", l.canRecord},
           {"timeshift", l.timeshift}};
@@ -618,6 +622,13 @@ void CKodiPlayer::Advance(int64_t nowMs)
     Q_EMIT seekPendingChanged();
   }
 
+  if (m_sample.originEpochMs != m_oldOrigin || m_sample.minMs != m_oldBufferStart)
+  {
+    m_oldOrigin = m_sample.originEpochMs;
+    m_oldBufferStart = m_sample.minMs;
+    Q_EMIT liveWindowChanged();
+  }
+
   const bool totalChanged = total != m_oldTotal;
   if (position == m_position && !totalChanged)
     return;
@@ -669,6 +680,7 @@ bool IsTimeSignal(const QMetaMethod& signal)
   return signal == QMetaMethod::fromSignal(&CKodiPlayer::positionChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::secondsChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::durationChanged) ||
+         signal == QMetaMethod::fromSignal(&CKodiPlayer::liveWindowChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::progressChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::remainingChanged) ||
          signal == QMetaMethod::fromSignal(&CKodiPlayer::seekTargetChanged) ||

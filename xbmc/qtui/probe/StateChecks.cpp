@@ -44,6 +44,10 @@ FocusScope {
         function onPlayingChanged() { root.log("playing", Kodi.player.playing) }
         function onHasVideoChanged() { root.log("hasVideo", Kodi.player.hasVideo) }
         function onDetailsChanged() {
+            const l = Kodi.player.live
+            if (l.channelName)
+                root.log("live", [l.channelName, l.title, l.start, l.nextTitle, l.nextStart, l.nextEnd,
+                                  l.channelPath, l.hasTeletext].join("|"))
             const p = Kodi.player, c = p.chapters
             root.log("details", [c.length, c.length > 1 ? c[1].name + "@" + c[1].start + "-" + c[1].end : "",
                                  p.audioStreams.length, p.audioStream, p.subtitleStreams.length,
@@ -81,6 +85,8 @@ FocusScope {
     onPositionChanged: log("position", position)
     readonly property int chapter: follow ? Kodi.player.chapter : -2
     onChapterChanged: log("chapter", chapter)
+    readonly property string liveWindow: follow ? Kodi.player.liveOrigin + "|" + Kodi.player.bufferStart : ""
+    onLiveWindowChanged: if (follow && liveWindow !== "0|0") log("window", liveWindow)
     readonly property int seconds: follow ? Kodi.clock.seconds : -1
     readonly property string temperature: follow ? Kodi.weather.temperature : ""
 
@@ -446,6 +452,31 @@ void RunState(SProbe& probe)
             commands[2].id < commands[3].id,
         "chapter, audio and subtitle commands reach the backend in order",
         std::to_string(commands.size()) + " commands");
+  // Live TV: next's times, the channel's path in its group, the timeshift window.
+  backend.builtins.clear();
+  LiveState& live = details.live;
+  live.channelName = "Kestrel";
+  live.title = "Now";
+  live.startEpochMs = 1797076800000;
+  live.nextTitle = "Next";
+  live.nextStartEpochMs = 1797078600000;
+  live.nextEndEpochMs = 1797080400000;
+  live.channelPath = "pvr://channels/tv/Test A/pvr.iptvsimple_105.pvr";
+  live.hasTeletext = true;
+  store.Touch(STATE_PLAYER_DETAILS);
+  set("playback.origin", "1797076000000");
+  set("playback.bufferstart", "12000");
+  frame();
+  check(expect("live", {"Kestrel|Now|1797076800000|Next|1797078600000|1797080400000|"
+                        "pvr://channels/tv/Test A/pvr.iptvsimple_105.pvr|true"}) &&
+            expect("window", {"1797076000000|12000"}),
+        "live TV's next times, channel path and timeshift window reach QML",
+        Join(Logs(backend, "live")) + Join(Logs(backend, "window")));
+  details.live = {};
+  store.Touch(STATE_PLAYER_DETAILS);
+  set("playback.origin", "0");
+  set("playback.bufferstart", "0");
+  frame();
   set("playback.rate", "0");
   frame();
 
