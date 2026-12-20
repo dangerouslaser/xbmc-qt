@@ -208,12 +208,12 @@ void CTvModel::Apply(const TvState& state)
   const bool groups = state.groups != m_state.groups;
   const bool group = state.group != m_state.group;
   const bool countChanged = state.channels.size() != m_state.channels.size();
-  if (group || !SameChannels(state.channels, m_state.channels))
+  const bool reset = group || !SameChannels(state.channels, m_state.channels);
+  if (reset)
   {
     beginResetModel();
     m_state = state;
     endResetModel();
-    Q_EMIT channelsReset();
   }
   else
   {
@@ -244,6 +244,8 @@ void CTvModel::Apply(const TvState& state)
     Q_EMIT this->playingChanged();
   if (readyChanged)
     Q_EMIT this->readyChanged();
+  if (reset)
+    Q_EMIT channelsReset();
 }
 
 void CTvModel::ApplyGuide(const TvGuide& guide)

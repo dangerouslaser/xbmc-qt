@@ -96,6 +96,7 @@ Q_SIGNALS:
   void playingChanged();
   void countChanged();
   //! The rows are another group's, or the group's channels changed: rows are not where they were.
+  //! Emitted after the other properties have changed.
   void channelsReset();
 
 private:
