@@ -37,8 +37,9 @@ FocusScope {
     // Its first rows, of spec.rows, that have let go of their lists and
     // images while Home is hidden.
     property int released: 0
-    // Tiles of row `released` that have let go of their images.
+    // Tiles of row `tilesRow` that have let go of their images.
     property int releasedTiles: 0
+    property int tilesRow: 0
     // Every row that has content has been made.
     readonly property bool built: settled && pendingRows === 0
     property int pendingRows: 0
@@ -271,7 +272,7 @@ FocusScope {
                     items: sources.objectAt(slot.source).items
                     stateKey: section.sectionId + "/" + slot.spec.path
                     live: slot.source >= section.released
-                    dropped: slot.source === section.released ? section.releasedTiles : 0
+                    dropped: slot.source === section.tilesRow ? section.releasedTiles : 0
                     enter: Math.max(0, Math.min(1, section.enter * 1.6 - Math.max(0, slot.index - rowsView.currentIndex) * 0.22))
                     onStepped: step => section.heroDirection = Qt.point(step > 0 ? 1 : -1, 0)
                 }

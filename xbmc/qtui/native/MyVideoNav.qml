@@ -82,8 +82,8 @@ FocusScope {
             stale = true
             options.open = false
         } else {
-            released = 0
             releasedTiles = 0
+            released = 0
         }
     }
     // What the window holds for showing goes a while after it is hidden,
@@ -107,8 +107,9 @@ FocusScope {
                 return
             }
         }
-        releasedTiles = 0
+        // in this order, so that no tile takes its image back for a moment
         ++released
+        releasedTiles = 0
     }
 
     NumberAnimation {

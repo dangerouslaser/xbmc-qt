@@ -21,14 +21,17 @@ FocusScope {
     // a few tiles at a time, then the row's list; back before then, nothing
     // was let go. Nothing is taken before Home is first shown.
     property int released: rowsMost
-    // Tiles of row `released`, from the left, that have let go.
+    // Tiles of row `tilesRow` (row `released` but within a step), from the
+    // left, that have let go.
     property int releasedTiles: 0
+    property int tilesRow: 0
     readonly property int rowsMost: Math.max(...Object.values(Data.sections).map(s => s.rows ? s.rows.length : 0))
     Component.onCompleted: if (visible) released = 0
     onVisibleChanged: {
         if (visible) {
-            released = 0
             releasedTiles = 0
+            tilesRow = 0
+            released = 0
         }
     }
     Release {
@@ -44,8 +47,10 @@ FocusScope {
                 return
             }
         }
-        releasedTiles = 0
+        // in this order, so that no row takes its images back for a moment
         ++released
+        releasedTiles = 0
+        tilesRow = released
     }
 
     // The section shown; follows the menu once it rests.
@@ -273,6 +278,7 @@ FocusScope {
                     preparing: home.preparing === sectionId
                     released: home.released
                     releasedTiles: home.releasedTiles
+                    tilesRow: home.tilesRow
                 }
             }
         }
