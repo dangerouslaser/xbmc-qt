@@ -220,8 +220,9 @@ public:
   /*!
    * \brief Name the directory of a converted skin: one QML file per window,
    * named after the window's XML file, and the QML modules they import.
+   * \param nativeDir the directory of the native windows; <dir>/native if empty
    */
-  void SetSkinDir(const std::string& dir);
+  void SetSkinDir(const std::string& dir, const std::string& nativeDir = {});
 
   /*!
    * \brief Render at a new output size. Windows opened before keep their old placement; destroy
@@ -305,7 +306,7 @@ public:
   bool SendKey(int qtKey, const std::string& text);
 
   /*!
-   * \brief A window drawn entirely by its QML: <skin dir>/native/<name>.qml, which wins
+   * \brief A window drawn entirely by its QML: <native dir>/<name>.qml, which wins
    * over <skin dir>/<name>.qml. HasWindow() is true for both kinds.
    */
   bool IsNativeWindow(const std::string& name) const;

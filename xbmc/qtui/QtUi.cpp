@@ -391,6 +391,7 @@ CEarlyKeys& EarlyKeys()
 void CQtUi::LoadSkin()
 {
   m_skinDir.clear();
+  m_nativeDir.clear();
   m_qmlNames.clear();
   m_nativeNames.clear();
   m_nativeWhen.clear();
@@ -412,23 +413,32 @@ void CQtUi::LoadSkin()
     }
   };
   scan(dir, m_qmlNames);
-  scan(std::filesystem::path(dir) / "native", m_nativeNames);
+  // A skin's own native/ is its set of native windows, whole; without one, Kodi's for the skin.
+  std::filesystem::path native = std::filesystem::path(dir) / "native";
+  scan(native, m_nativeNames);
+  const auto gui = CServiceBroker::GetGUI();
+  const auto skin = gui ? gui->GetSkinInfo() : nullptr;
+  if (m_nativeNames.empty() && skin)
+  {
+    native = CSpecialProtocol::TranslatePath("special://xbmc/qtui/native/" + skin->ID());
+    scan(native, m_nativeNames);
+  }
   for (const auto& [lower, name] : m_nativeNames)
   {
-    std::string condition =
-        NativeCondition(std::filesystem::path(dir) / "native" / (name + ".qml"));
+    std::string condition = NativeCondition(native / (name + ".qml"));
     if (!condition.empty())
       m_nativeWhen.emplace(lower, std::move(condition));
   }
   if (m_qmlNames.empty() && m_nativeNames.empty())
     return;
 
-  CLog::Log(LOGINFO, "QtUi: {} windows, {} native, in {}", m_qmlNames.size(), m_nativeNames.size(),
-            dir);
+  CLog::Log(LOGINFO, "QtUi: {} windows in {}, {} native in {}", m_qmlNames.size(), dir,
+            m_nativeNames.size(), native.string());
   m_skinDir = dir;
+  m_nativeDir = native.string();
   m_backend->LoadSkin();
   if (m_host && !m_hostFailed)
-    m_host->SetSkinDir(m_skinDir);
+    m_host->SetSkinDir(m_skinDir, m_nativeDir);
 }
 
 void CQtUi::UnloadSkin()
@@ -440,6 +450,7 @@ void CQtUi::UnloadSkin()
   m_nativeOffCondition.reset();
   m_backend->UnloadSkin();
   m_skinDir.clear();
+  m_nativeDir.clear();
   m_qmlNames.clear();
   m_nativeNames.clear();
   m_nativeWhen.clear();
@@ -514,7 +525,7 @@ bool CQtUi::CreateHost()
   }
 
   CLog::Log(LOGINFO, "QtUi: scene at {}x{}, {}", res.iWidth, res.iHeight, name(m_threading));
-  m_host->SetSkinDir(m_skinDir);
+  m_host->SetSkinDir(m_skinDir, m_nativeDir);
   return true;
 }
 

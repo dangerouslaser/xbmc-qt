@@ -359,6 +359,7 @@ struct CQtUiHost::Impl
   int inputWindow{0};
   bool focusIn{false};
   bool nativeEnabled{true};
+  QString nativeDir;
 
   int width{0};
   int height{0};
@@ -746,12 +747,14 @@ bool CQtUiHost::LoadFile(const std::string& path)
   return m_impl->Load(component);
 }
 
-void CQtUiHost::SetSkinDir(const std::string& dir)
+void CQtUiHost::SetSkinDir(const std::string& dir, const std::string& nativeDir)
 {
   if (m_impl->Away())
-    return m_impl->OnQt([&] { return SetSkinDir(dir); });
+    return m_impl->OnQt([&] { return SetSkinDir(dir, nativeDir); });
   Impl& d = *m_impl;
   d.shared.skinDir = QString::fromStdString(dir);
+  d.nativeDir = nativeDir.empty() ? QDir(d.shared.skinDir).filePath(QStringLiteral("native"))
+                                  : QString::fromStdString(nativeDir);
   d.preparing.reset();
   d.kept.clear();
   d.windowKinds.clear();
@@ -790,9 +793,8 @@ WindowKind CQtUiHost::Impl::Kind(const QString& name)
 
 QString CQtUiHost::Impl::WindowFile(const QString& name, WindowKind kind) const
 {
-  const QString file = name + QStringLiteral(".qml");
-  const QDir dir(shared.skinDir);
-  return dir.filePath(kind == WindowKind::Native ? QStringLiteral("native/") + file : file);
+  const QDir dir(kind == WindowKind::Native ? nativeDir : shared.skinDir);
+  return dir.filePath(name + QStringLiteral(".qml"));
 }
 
 bool CQtUiHost::HasWindow(const std::string& name) const

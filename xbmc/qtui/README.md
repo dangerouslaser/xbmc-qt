@@ -191,12 +191,16 @@ A window's QML root has:
 ## Native windows
 
 A window can instead be written by hand for Qt Quick:
-`<skin dir>/native/<Name>.qml` wins over `<skin dir>/<Name>.qml`, and
+`<native dir>/<Name>.qml` wins over `<skin dir>/<Name>.qml`, and
 guilib then neither processes nor draws its controls; the QML does all of
 it, with the Kodi types above and these. Both kinds share the one scene,
-`SetWindowOrder` and the open/close/destroy cycle. The Native Home in
-`native/` is deployed to `<skin dir>/native/` with its shaders, which the
-build bakes to `.qsb` (SPIR-V for Vulkan, GLSL for OpenGL).
+`SetWindowOrder` and the open/close/destroy cycle.
+
+The native dir is the skin's own `native/` if it holds any `.qml`; it
+replaces Kodi's set whole. Otherwise it is the set Kodi installs for the
+active skin, `special://xbmc/qtui/native/<skin id>/`: `native/` here, for
+Estuary YBLOD, with its shaders baked to `.qsb` (SPIR-V for Vulkan, GLSL
+for OpenGL). For development, `QTUI_SKIN_DIR` names another skin dir.
 
 The root:
 

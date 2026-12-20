@@ -218,6 +218,7 @@ private:
       m_subtitleLooks;
 
   std::string m_skinDir;
+  std::string m_nativeDir; //!< the skin's native/, else Kodi's for the skin
   std::unordered_map<std::string, std::string> m_qmlNames; //!< lower case -> as on disk
   std::unordered_map<std::string, std::string> m_nativeNames; //!< as m_qmlNames, of native/
   std::unordered_map<std::string, std::string> m_nativeWhen; //!< lower case -> condition
