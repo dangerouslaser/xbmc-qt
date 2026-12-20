@@ -265,13 +265,11 @@ FocusScope {
         if (headerFocus >= 0) {
             switch (event.key) {
             case Qt.Key_Left: headerFocus = Math.max(headerFocus - 1, 0); break
-            case Qt.Key_Right: headerFocus = Math.min(headerFocus + 1, 2); break
+            case Qt.Key_Right: headerFocus = Math.min(headerFocus + 1, header.count - 1); break
             case Qt.Key_Down: case Qt.Key_Back: headerFocus = -1; break
             case Qt.Key_Return: case Qt.Key_Enter:
-                if (headerFocus === 2)
+                if (header.activate(headerFocus))
                     groups.show()
-                else if (headerFocus === 0)
-                    Kodi.execute(win.radio ? "ActivateWindow(RadioChannels)" : "ActivateWindow(TVChannels)")
                 break
             default: event.accepted = false
             }
@@ -280,7 +278,7 @@ FocusScope {
         switch (event.key) {
         case Qt.Key_Up:
             if (list.currentIndex <= 0 && !event.isAutoRepeat) {
-                headerFocus = 2
+                headerFocus = header.groupIndex
                 break
             }
             // fall through
@@ -334,10 +332,14 @@ FocusScope {
     }
 
     TvHeader {
+        id: header
         x: 80
         y: 14
         visible: !groups.open
-        guide: true
+        current: "guide"
+        radio: win.radio
+        recordings: tv.recordings
+        timers: tv.timers
         groupName: tv.groupName
         groupCount: tv.count
         position: tv.count > 0 ? (list.currentIndex + 1) + " of " + tv.count : ""
