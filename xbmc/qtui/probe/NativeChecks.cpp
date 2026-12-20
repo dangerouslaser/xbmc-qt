@@ -112,8 +112,11 @@ bool CNativeBackend::TakeStateChanges(StateBatch& batch)
   {
     if (m_media.contains(handle))
       continue;
-    const List& list = lists[path];
-    const ListState now{list.generation, list.updating};
+    // A list erased while still open stays gone.
+    const auto list = lists.find(path);
+    if (list == lists.end())
+      continue;
+    const ListState now{list->second.generation, list->second.updating};
     if (now == m_sent[handle])
       continue;
     m_sent[handle] = now;
