@@ -12,6 +12,7 @@
 #include "QtUiItem.h"
 #include "QtUiModel.h"
 #include "QtUiNative.h"
+#include "QtUiTv.h"
 
 #include <bit>
 #include <cmath>
@@ -977,6 +978,18 @@ void CStateHub::Apply(const StateBatch& batch)
     if (it != m_mediaWindows.end() && it->second)
       it->second->Apply(state);
   }
+  for (const auto& [handle, state] : batch.tv)
+  {
+    auto it = m_tvs.find(handle);
+    if (it != m_tvs.end() && it->second)
+      it->second->Apply(state);
+  }
+  for (const auto& [handle, guide] : batch.guides)
+  {
+    auto it = m_tvs.find(handle);
+    if (it != m_tvs.end() && it->second)
+      it->second->ApplyGuide(guide);
+  }
   for (const RowUpdate& update : batch.rows)
   {
     auto it = m_lists.find(update.handle);
@@ -1091,6 +1104,16 @@ void CStateHub::AddMediaWindow(int handle, CMediaWindow* window)
 void CStateHub::RemoveMediaWindow(int handle)
 {
   m_mediaWindows.erase(handle);
+}
+
+void CStateHub::AddTv(int handle, CTvModel* model)
+{
+  m_tvs[handle] = model;
+}
+
+void CStateHub::RemoveTv(int handle)
+{
+  m_tvs.erase(handle);
 }
 
 bool CStateHub::RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId)

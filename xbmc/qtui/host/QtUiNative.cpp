@@ -12,6 +12,7 @@
 #include "QtUiContext.h"
 #include "QtUiModel.h"
 #include "QtUiState.h"
+#include "QtUiTv.h"
 
 #include <algorithm>
 #include <array>
@@ -350,6 +351,7 @@ void KODI::QTUI::RegisterNativeTypes(const char* uri)
   qmlRegisterUncreatableType<CMediaLevel>(uri, 1, 0, "MediaLevel",
                                           QStringLiteral("a level of MediaWindow.levels"));
   qmlRegisterType<CWindowItems>(uri, 1, 0, "WindowItems");
+  qmlRegisterType<CTvModel>(uri, 1, 0, "TvModel");
   qmlRegisterType<CImageAdmission>(uri, 1, 0, "ImageAdmission");
   qmlRegisterUncreatableType<CActionEvent>(uri, 1, 0, "ActionEvent",
                                            QStringLiteral("delivered by Kodi.actionTriggered"));

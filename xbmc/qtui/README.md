@@ -350,6 +350,21 @@ of the same directory change (a sort, a filter, items gone),
 `rearranging()` is emitted with the old rows and `rearranged()` with the
 new, so that a view can move its items from where they were.
 
+`TvModel` is a list model of the channels of a TV (`radio: true`: radio)
+channel group, as Kodi's channel windows show it: roles `number`, `name`,
+`icon`, `archive` (catchup), `recording` and `programmes`. Out: `ready`,
+`groups` (`{id, name, count}`), `group` (writable: shows that group's
+channels, and Kodi's windows show it from then on), `groupName`, `playing`
+(the row that plays, or -1), `count`; `channelsReset()` when the rows are
+another group's. `want(first, last, from, to)` asks for the programmes of
+rows `first..last` between two times (ms since the epoch): each arrives in
+its row's `programmes` (`{id, start, end, title, episode, plot, genre,
+playable, timer}`; `playable`: it has ended and catchup can play it), is
+kept when other rows are asked for, and changes in place when Kodi's guide
+does. `act(row, programme, action)` with `select` (as Kodi's guide does,
+`epg.selectaction`), `switch`, `info` or `menu` (Kodi's context menu); the
+programme 0 is the channel.
+
 `ImageAdmission` lets items start their images while few are in flight
 (`limit`, 4: decoding or waiting for their upload), the most wanted first:
 an item calls `request(item)`, and on a coming frame its `admitted`

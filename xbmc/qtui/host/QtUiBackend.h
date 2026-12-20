@@ -375,6 +375,7 @@ enum StateDomain : uint32_t
   STATE_ITEMS = 1u << 15, //!< rows changed in place, item details loaded
   STATE_MEDIA_WINDOW = 1u << 16, //!< open media windows
   STATE_PLAYER_DETAILS = 1u << 17, //!< chapters, streams, the playing streams' facts, live TV
+  STATE_TV = 1u << 18, //!< open TV channel lists and their guides
 };
 
 //! Keyed state a native window asks for; followed by the backend once watched.
@@ -665,6 +666,70 @@ enum class PlayerCommandKind
   SubtitleLimit,
 };
 
+//! A channel of a TV or radio channel group.
+struct TvChannel
+{
+  int64_t key{0}; //!< the channel's client and its unique id there; stable across reads
+  std::string number; //!< as Kodi shows it: "105", "4.1"
+  std::string name;
+  std::string icon; //!< a texture source; empty if none
+  bool archive{false}; //!< catchup: programmes that have ended may be played
+  bool recording{false};
+
+  bool operator==(const TvChannel&) const = default;
+};
+
+struct TvGroup
+{
+  int id{0};
+  std::string name;
+  int count{0}; //!< its channels
+
+  bool operator==(const TvGroup&) const = default;
+};
+
+//! The channel groups of TV or radio, and the channels of the one shown.
+struct TvState
+{
+  std::vector<TvGroup> groups; //!< those not hidden, in Kodi's order
+  int group{-1}; //!< the id of the group channels are of
+  std::vector<TvChannel> channels;
+  int64_t playing{0}; //!< the key of the channel that plays; 0 if none
+
+  bool operator==(const TvState&) const = default;
+};
+
+struct TvProgramme
+{
+  unsigned int id{0}; //!< unique among the channel's programmes
+  int64_t start{0}; //!< ms since the epoch
+  int64_t end{0};
+  std::string title;
+  std::string episode; //!< the episode's name
+  std::string plot;
+  std::string genre;
+  bool playable{false}; //!< it has ended and Kodi can play it (catchup)
+  bool timer{false}; //!< a recording or reminder is set for it
+
+  bool operator==(const TvProgramme&) const = default;
+};
+
+//! A channel's programmes in the time a guide asked for.
+struct TvGuide
+{
+  int64_t channel{0}; //!< its key
+  std::vector<TvProgramme> programmes; //!< those overlapping the time asked for, by start
+};
+
+//! What Kodi does with a channel, or with one of its programmes.
+enum class TvAction
+{
+  Select, //!< as Kodi's guide or channels window does on select (epg.selectaction)
+  Switch, //!< switch to the channel
+  Info, //!< the programme's information, or the channel's guide
+  ContextMenu,
+};
+
 struct PlayerCommand
 {
   uint32_t id{0}; //!< given by the scene, increasing; PlayerState::command reports it applied
@@ -717,6 +782,10 @@ struct StateBatch
   std::vector<std::pair<int, ItemDetails>> details;
   //! STATE_MEDIA_WINDOW: open media windows whose state changed, by list handle
   std::vector<std::pair<int, MediaWindowState>> mediaWindows;
+  //! STATE_TV: open channel lists whose state changed, by handle
+  std::vector<std::pair<int, TvState>> tv;
+  //! STATE_TV: programmes of channels a guide asks for, read or changed since, by handle
+  std::vector<std::pair<int, TvGuide>> guides;
 
   void Clear()
   {
@@ -726,6 +795,8 @@ struct StateBatch
     rows.clear();
     details.clear();
     mediaWindows.clear();
+    tv.clear();
+    guides.clear();
   }
 };
 
@@ -848,6 +919,27 @@ public:
   //! Send the window a click from its control, as the control would; posted, as clicks are.
   virtual void ClickControl(int windowId, int controlId) = 0;
 
+  /*!
+   * \brief Follow the channel groups of TV (or radio) and the channels of the group shown
+   * (STATE_TV). It starts on the group Kodi's channel windows show.
+   * \return a handle for the calls below, or -1 if there is no PVR
+   */
+  virtual int OpenTv(bool radio) = 0;
+  virtual void CloseTv(int handle) = 0;
+  //! Show the group's channels; Kodi's channel windows show it from then on too.
+  virtual void SetTvGroup(int handle, int groupId) = 0;
+  /*!
+   * \brief The programmes of these channels between \p from and \p to (ms since the epoch),
+   * in later batches (StateBatch::guides), and again whenever they change. Replaces what the
+   * handle asked for before. Never waits: the guide is read off the frame path.
+   */
+  virtual void WantTvGuide(int handle,
+                           const std::vector<int64_t>& channels,
+                           int64_t from,
+                           int64_t to) = 0;
+  //! Act on a channel, or on its programme \p programme (0: the channel); posted, as clicks are.
+  virtual void ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action) = 0;
+
   //! Run a built-in such as "ActivateWindow(Videos,videodb://movies/titles/,return)".
   virtual bool ExecuteBuiltin(int windowId, const std::string& builtin) = 0;
   //! A condition with the skin's expressions ($EXP[name]) put in, as the skin's XML gets them.
@@ -927,6 +1019,16 @@ public:
   }
   int OpenWindowItems(int windowId, int controlId) override { return -1; }
   void ClickControl(int windowId, int controlId) override {}
+  int OpenTv(bool radio) override { return -1; }
+  void CloseTv(int handle) override {}
+  void SetTvGroup(int handle, int groupId) override {}
+  void WantTvGuide(int handle,
+                   const std::vector<int64_t>& channels,
+                   int64_t from,
+                   int64_t to) override
+  {
+  }
+  void ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action) override {}
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override { return false; }
   std::string ExpandCondition(const std::string& condition) override { return condition; }
   bool SetSetting(const std::string& id, const std::string& value) override { return false; }

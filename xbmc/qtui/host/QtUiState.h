@@ -33,6 +33,7 @@ class CStateHub;
 class CItemListModel;
 class CMediaWindow;
 class CMediaItem;
+class CTvModel;
 
 /*!
  * \brief Base of the objects of Kodi's state singletons (Kodi.player, Kodi.clock, ...).
@@ -794,6 +795,8 @@ public:
   void RemoveList(int handle);
   void AddMediaWindow(int handle, CMediaWindow* window);
   void RemoveMediaWindow(int handle);
+  void AddTv(int handle, CTvModel* model);
+  void RemoveTv(int handle);
   //! Ask for an item's details, given to the item when they arrive. \return false if there are none
   //! (known at once only inside a rendezvous: between them the request waits for the next)
   bool RequestDetails(CMediaItem* item, const std::string& mediaType, int dbId);
@@ -847,6 +850,7 @@ private:
   std::vector<CWindowEntry*> m_changedWindows;
   std::vector<CAddonEntry*> m_changedAddons;
 
+  std::map<int, QPointer<CTvModel>> m_tvs;
   std::map<int, QPointer<CItemListModel>> m_lists;
   std::map<int, QPointer<CMediaWindow>> m_mediaWindows;
   std::map<int, QPointer<CMediaItem>> m_detailRequests;

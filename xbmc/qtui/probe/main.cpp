@@ -612,6 +612,30 @@ public:
     OnDriver();
     return native.SetSetting(id, value);
   }
+  int OpenTv(bool radio) override
+  {
+    OnDriver();
+    return native.OpenTv(radio);
+  }
+  void CloseTv(int handle) override { OnDriver(); native.CloseTv(handle); }
+  void SetTvGroup(int handle, int groupId) override
+  {
+    OnDriver();
+    native.SetTvGroup(handle, groupId);
+  }
+  void WantTvGuide(int handle,
+                   const std::vector<int64_t>& channels,
+                   int64_t from,
+                   int64_t to) override
+  {
+    OnDriver();
+    native.WantTvGuide(handle, channels, from, to);
+  }
+  void ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action) override
+  {
+    OnDriver();
+    native.ActOnTv(handle, channel, programme, action);
+  }
   int OpenMediaWindow(int windowId) override
   {
     OnDriver();
@@ -1661,6 +1685,13 @@ Item {
         running: root.label; interval: 50
         onTriggered: { root.asking = true; root.askedPlot = root.plot }
     }
+    // TV calls between rendezvous
+    TvModel { id: tv }
+    property bool tvAsk: false
+    Timer {
+        running: root.tvAsk; interval: 50
+        onTriggered: { tv.want(0, 0, 0, 1000); tv.act(0, 0, "switch"); tv.group = 9 }
+    }
     property bool report: false
     onReportChanged: Kodi.execute("report " + root.madeValue + " " + (made.object ? made.object.value : null)
                                   + " [" + root.askedPlot + "] [" + root.plot + "]")
@@ -2089,6 +2120,7 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   laterList.items = {laterMovie};
   laterList.generation = 1;
   backend.native.details["db:movie:5"] = ItemDetails{};
+  backend.native.tv.channels = {TvChannel{1, "1", "One"}};
   Check(host.LoadData(LATER_QML, "later.qml"), "the list scene loads", host.GetError());
   host.Frame(now += 16);
   const uint64_t unscheduled = host.GetPresentInfo().unscheduled;
@@ -2146,6 +2178,18 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "a label asked for later between calls is empty at once and Kodi's after the driver's "
         "next call, the Qt thread not waiting for it",
         std::to_string(labelWaits) + " calls waited; " + report);
+
+  const auto tvCalls = [&]
+  {
+    return static_cast<int>(backend.native.tvWants.size() + backend.native.tvActions.size() +
+                            backend.native.tvGroups.size());
+  };
+  const auto [tvEarly, tvAsked, tvWaits] = between("tvAsk", tvCalls);
+  Check(tvEarly == 0 && tvAsked == 3 && tvWaits == 0,
+        "the guide, a channel action and a group a timer asks for reach Kodi at the driver's "
+        "next call, the Qt thread not waiting for it",
+        std::to_string(tvEarly) + " before it, " + std::to_string(tvAsked) + " after; " +
+            std::to_string(tvWaits) + " calls waited");
 
   const auto [closedEarly, closed, closeWaits] =
       between("leave", [&] { return backend.native.closed; });
@@ -2558,6 +2602,7 @@ int main(int argc, char** argv)
   NATIVE_PROBE::RunState(probe);
   NATIVE_PROBE::RunItems(probe);
   NATIVE_PROBE::RunDialogs(probe);
+  NATIVE_PROBE::RunTv(probe);
 
   if (Snapshots())
   {

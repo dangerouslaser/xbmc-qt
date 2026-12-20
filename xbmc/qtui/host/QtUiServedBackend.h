@@ -161,6 +161,29 @@ public:
   {
     Serve(__func__, [&] { m_backend.SendMediaCommand(handle, command, value, text); });
   }
+  int OpenTv(bool radio) override
+  {
+    return Serve(__func__, [&] { return m_backend.OpenTv(radio); });
+  }
+  void CloseTv(int handle) override
+  {
+    Serve(__func__, [&] { m_backend.CloseTv(handle); });
+  }
+  void SetTvGroup(int handle, int groupId) override
+  {
+    Serve(__func__, [&] { m_backend.SetTvGroup(handle, groupId); });
+  }
+  void WantTvGuide(int handle,
+                   const std::vector<int64_t>& channels,
+                   int64_t from,
+                   int64_t to) override
+  {
+    Serve(__func__, [&] { m_backend.WantTvGuide(handle, channels, from, to); });
+  }
+  void ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action) override
+  {
+    Serve(__func__, [&] { m_backend.ActOnTv(handle, channel, programme, action); });
+  }
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override
   {
     return Serve(__func__, [&] { return m_backend.ExecuteBuiltin(windowId, builtin); });

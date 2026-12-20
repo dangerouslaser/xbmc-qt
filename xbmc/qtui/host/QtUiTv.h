@@ -1,0 +1,112 @@
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
+#pragma once
+
+#include "QtUiBackend.h"
+
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+#include <QtCore/QAbstractListModel>
+#include <QtCore/QVariantList>
+#include <QtQml/QQmlParserStatus>
+
+namespace KODI::QTUI
+{
+
+/*!
+ * \brief QML type TvModel: the channels of a TV (or radio) channel group, one row each, and the
+ * groups there are.
+ *
+ * A row's programmes are there once want() has asked for its channel, for the time asked;
+ * they are kept when it asks for others, and change in place when Kodi's guide changes.
+ */
+class CTvModel : public QAbstractListModel, public QQmlParserStatus
+{
+  Q_OBJECT
+  Q_INTERFACES(QQmlParserStatus)
+  Q_PROPERTY(bool radio READ radio WRITE setRadio NOTIFY radioChanged)
+  Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+  //! { id, name, count } of each group, in Kodi's order
+  Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
+  //! The id of the group shown; setting it shows that group's channels.
+  Q_PROPERTY(int group READ group WRITE setGroup NOTIFY groupChanged)
+  Q_PROPERTY(QString groupName READ groupName NOTIFY groupChanged)
+  //! The row of the channel that plays; -1 if none of them does
+  Q_PROPERTY(int playing READ playing NOTIFY playingChanged)
+  Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+  enum Role
+  {
+    NumberRole = Qt::UserRole + 1,
+    NameRole,
+    IconRole,
+    ArchiveRole,
+    RecordingRole,
+    //! { id, start, end (ms since the epoch), title, episode, plot, genre, playable, timer }
+    ProgrammesRole,
+  };
+
+  explicit CTvModel(QObject* parent = nullptr);
+  ~CTvModel() override;
+
+  int rowCount(const QModelIndex& parent = {}) const override;
+  QVariant data(const QModelIndex& index, int role) const override;
+  QHash<int, QByteArray> roleNames() const override;
+
+  void classBegin() override {}
+  void componentComplete() override;
+
+  bool radio() const { return m_radio; }
+  void setRadio(bool radio);
+  bool ready() const { return m_ready; }
+  QVariantList groups() const;
+  int group() const { return m_state.group; }
+  void setGroup(int group);
+  QString groupName() const;
+  int playing() const { return m_playing; }
+  int count() const { return static_cast<int>(m_state.channels.size()); }
+
+  //! Programmes of the channels of rows first..last, between from and to (ms since the epoch).
+  Q_INVOKABLE void want(int first, int last, double from, double to);
+  /*!
+   * \brief Have Kodi act on the row's channel, or on its programme \p programme (0: none):
+   * "select" as Kodi's guide does (epg.selectaction), "switch", "info", "menu".
+   */
+  Q_INVOKABLE void act(int row, int programme, const QString& action);
+  //! The row of the channel with that number; -1 if none
+  Q_INVOKABLE int indexOfNumber(const QString& number) const;
+
+  void Apply(const TvState& state);
+  void ApplyGuide(const TvGuide& guide);
+
+Q_SIGNALS:
+  void radioChanged();
+  void readyChanged();
+  void groupsChanged();
+  void groupChanged();
+  void playingChanged();
+  void countChanged();
+  //! The rows are another group's, or the group's channels changed: rows are not where they were.
+  void channelsReset();
+
+private:
+  int RowOf(int64_t key) const;
+
+  bool m_radio{false};
+  bool m_ready{false};
+  int m_handle{-1};
+  TvState m_state;
+  int m_playing{-1};
+  std::unordered_map<int64_t, std::vector<TvProgramme>> m_programmes; //!< by channel key
+};
+
+} // namespace KODI::QTUI

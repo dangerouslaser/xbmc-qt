@@ -85,9 +85,62 @@ void CNativeBackend::SendMediaCommand(int handle,
     mediaCommands.emplace_back(it->second, command, value, text);
 }
 
+int CNativeBackend::OpenTv(bool radio)
+{
+  ++tvOpened;
+  m_tvs[m_next] = {};
+  return m_next++;
+}
+
+void CNativeBackend::CloseTv(int handle)
+{
+  ++tvClosed;
+  m_tvs.erase(handle);
+}
+
+void CNativeBackend::WantTvGuide(int handle,
+                                 const std::vector<int64_t>& channels,
+                                 int64_t from,
+                                 int64_t to)
+{
+  tvWants.push_back({channels, from, to});
+  if (const auto it = m_tvs.find(handle); it != m_tvs.end())
+  {
+    it->second.want = tvWants.back();
+    it->second.guideSent.clear();
+  }
+}
+
 bool CNativeBackend::TakeStateChanges(StateBatch& batch)
 {
   bool changed = state.Take(batch);
+  // as Kodi's: the state when it changed, and the programmes asked for when they changed
+  for (auto& [handle, open] : m_tvs)
+  {
+    if (open.all || tv != open.sent)
+    {
+      open.sent = tv;
+      open.all = false;
+      batch.tv.emplace_back(handle, tv);
+    }
+    for (const int64_t channel : open.want.channels)
+    {
+      TvGuide guide{channel, {}};
+      for (const TvProgramme& programme : programmes[channel])
+        if (programme.end > open.want.from && programme.start < open.want.to)
+          guide.programmes.push_back(programme);
+      const auto sent = open.guideSent.find(channel);
+      if (sent != open.guideSent.end() && sent->second == guide.programmes)
+        continue;
+      open.guideSent[channel] = guide.programmes;
+      batch.guides.emplace_back(handle, std::move(guide));
+    }
+  }
+  if (!batch.tv.empty() || !batch.guides.empty())
+  {
+    batch.changed |= STATE_TV;
+    changed = true;
+  }
   if (!rowUpdates.empty() || !m_answers.empty())
   {
     batch.rows = std::move(rowUpdates);

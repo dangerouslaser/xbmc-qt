@@ -62,6 +62,29 @@ public:
 
   KODI::QTUI::CStateStore state;
 
+  //! TV: what open TV models are sent, and what they asked for
+  KODI::QTUI::TvState tv;
+  std::map<int64_t, std::vector<KODI::QTUI::TvProgramme>> programmes; //!< by channel key
+  struct TvWant
+  {
+    std::vector<int64_t> channels;
+    int64_t from{0};
+    int64_t to{0};
+  };
+  std::vector<TvWant> tvWants;
+  std::vector<int> tvGroups; //!< SetTvGroup()
+  std::vector<std::tuple<int64_t, unsigned int, KODI::QTUI::TvAction>> tvActions;
+  int tvOpened{0};
+  int tvClosed{0};
+  int OpenTv(bool radio);
+  void CloseTv(int handle);
+  void SetTvGroup(int handle, int groupId) { tvGroups.push_back(groupId); }
+  void WantTvGuide(int handle, const std::vector<int64_t>& channels, int64_t from, int64_t to);
+  void ActOnTv(int handle, int64_t channel, unsigned int programme, KODI::QTUI::TvAction action)
+  {
+    tvActions.emplace_back(channel, programme, action);
+  }
+
   int OpenList(int windowId, const KODI::QTUI::ListSpec& spec);
   //! A window's items are lists["window://<control>"].
   int OpenWindowItems(int windowId, int controlId);
@@ -104,6 +127,14 @@ private:
   std::map<int, KODI::QTUI::ListState> m_sent;
   std::map<int, int> m_media; //!< handle -> window id
   std::map<int, KODI::QTUI::MediaWindowState> m_mediaSent;
+  struct Tv
+  {
+    TvWant want;
+    KODI::QTUI::TvState sent;
+    bool all{true}; //!< nothing sent yet
+    std::map<int64_t, std::vector<KODI::QTUI::TvProgramme>> guideSent;
+  };
+  std::map<int, Tv> m_tvs;
   std::vector<std::pair<int, KODI::QTUI::ItemDetails>> m_answers;
   int m_next{1};
   std::mutex m_commandMutex;
@@ -147,5 +178,7 @@ void RunState(SProbe& probe);
 void RunItems(SProbe& probe);
 //! The native dialogs Kodi's dialog classes drive: labels in, rows' selection, choices out.
 void RunDialogs(SProbe& probe);
+//! TvModel: channels, groups, programmes asked for and changed in place, actions.
+void RunTv(SProbe& probe);
 
 } // namespace NATIVE_PROBE
