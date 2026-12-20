@@ -148,10 +148,15 @@ struct ListState
   X(episodeName, String, ) \
   X(startTime, Time, 0) /* ms since the epoch */ \
   X(endTime, Time, 0) \
-  X(timerState, String, ) /* scheduled, recording, conflict, disabled; empty: no timer */ \
+  X(timerState, String, ) /* scheduled, recording, conflict, disabled, error; empty: no timer */ \
   X(hasRecording, Bool, false) \
   X(isNew, Bool, false) \
-  X(isPlayable, Bool, false)
+  X(isPlayable, Bool, false) \
+  /* timers; a recording has the programme's fields, timerState "recording" while it records */ \
+  X(isRule, Bool, false) /* a timer rule: a folder of the timers it scheduled */ \
+  X(status, String, ) /* a timer's state, in Kodi's words */ \
+  X(summary, String, ) /* a timer's days and times, in Kodi's words */ \
+  X(timerType, String, )
 
 // Formatted as Kodi's ListItem labels format them, spoiler rules applied.
 #define QTUI_DETAIL_FIELDS(X) \

@@ -19,7 +19,10 @@
 #include "media/MediaType.h"
 #include "music/tags/MusicInfoTag.h"
 #include "pvr/epg/EpgInfoTag.h"
+#include "pvr/recordings/PVRRecording.h"
+#include "pvr/timers/PVRTimerInfoTag.h"
 #include "utils/StreamDetails.h"
+#include "utils/URIUtils.h"
 #include "video/VideoDatabase.h"
 #include "video/VideoInfoTag.h"
 #include "video/VideoManagerTypes.h"
@@ -85,6 +88,47 @@ void ReadProgramme(const CFileItem& item, int contextWindow, ItemRow& row)
   // the item's icon falls back to the channel's
   if (const std::string image = tag.IconPath(); !image.empty())
     row.art.emplace_back("thumb", image);
+  const std::string logo = Label(item, contextWindow, LISTITEM_CHANNEL_LOGO);
+  if (!logo.empty())
+    row.art.emplace_back("channellogo", logo);
+}
+
+//! A recording's fields beyond its video tag's, as a skin shows them.
+void ReadRecording(const CFileItem& item, int contextWindow, ItemRow& row)
+{
+  const auto& tag = *item.GetPVRRecordingInfoTag();
+  row.startTime = EpochMs(tag.RecordingTimeAsUTC());
+  row.endTime = EpochMs(tag.EndTimeAsUTC());
+  row.channelName = Label(item, contextWindow, LISTITEM_CHANNEL_NAME);
+  row.episodeName = Label(item, contextWindow, LISTITEM_EPISODENAME);
+  if (tag.IsInProgress())
+    row.timerState = "recording";
+  const std::string logo = Label(item, contextWindow, LISTITEM_CHANNEL_LOGO);
+  if (!logo.empty())
+    row.art.emplace_back("channellogo", logo);
+}
+
+//! A timer's or a timer rule's fields, as a skin shows them.
+void ReadTimer(const CFileItem& item, int contextWindow, ItemRow& row)
+{
+  const auto& tag = *item.GetPVRTimerInfoTag();
+  row.title = Label(item, contextWindow, LISTITEM_TITLE);
+  row.startTime = EpochMs(tag.StartAsUTC());
+  row.endTime = EpochMs(tag.EndAsUTC());
+  row.channelName = Label(item, contextWindow, LISTITEM_CHANNEL_NAME);
+  row.episodeName = Label(item, contextWindow, LISTITEM_EPISODENAME);
+  row.isRule = tag.IsTimerRule();
+  row.status = Label(item, contextWindow, LISTITEM_COMMENT);
+  row.summary = Label(item, contextWindow, LISTITEM_DATE);
+  row.timerType = Label(item, contextWindow, LISTITEM_TIMERTYPE);
+  if (tag.IsRecording())
+    row.timerState = "recording";
+  else if (tag.HasConflict())
+    row.timerState = "conflict";
+  else if (tag.IsBroken())
+    row.timerState = "error";
+  else
+    row.timerState = tag.IsActive() ? "scheduled" : "disabled";
   const std::string logo = Label(item, contextWindow, LISTITEM_CHANNEL_LOGO);
   if (!logo.empty())
     row.art.emplace_back("channellogo", logo);
@@ -174,11 +218,21 @@ void KODI::QTUI::ReadRow(const CGUIListItem& listItem, int contextWindow, ItemRo
     row.duration = tag.GetDuration();
     row.playCount = tag.GetPlayCount();
   }
-  else if (item.HasEPGInfoTag())
+  else if (item.HasEPGInfoTag() && !item.HasPVRTimerInfoTag())
   {
     // as a skin shows it, parental lock applied
     row.title = Label(item, contextWindow, LISTITEM_TITLE);
     ReadProgramme(item, contextWindow, row);
+  }
+  if (item.HasPVRRecordingInfoTag())
+    ReadRecording(item, contextWindow, row);
+  else if (item.HasPVRTimerInfoTag())
+    ReadTimer(item, contextWindow, row);
+  else if (item.IsFolder() && URIUtils::IsPVRRecordingFileOrFolder(row.path))
+  {
+    // a folder of recordings, as Kodi counts them
+    row.totalEpisodes = static_cast<int>(item.GetProperty("totalepisodes").asInteger());
+    row.watchedEpisodes = static_cast<int>(item.GetProperty("watchedepisodes").asInteger());
   }
   row.key = KeyOf(row);
 }
