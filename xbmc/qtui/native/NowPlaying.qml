@@ -4,13 +4,14 @@ import Kodi
 // What is playing, as a frosted card: its artwork, title, how far it is
 // and the time left, and whether it is paused. Select returns to it in
 // full screen. It takes no room from anything else: it fades in and out
-// where it stands. Time is read once a second, and the bar moves only when
-// its end has gone half a pixel further.
+// where it stands. Time is read once a second while `following`, and the
+// bar moves only when its end has gone half a pixel further.
 FocusScope {
     id: card
 
     // The Backdrop the card is frosted over.
     property Item backdrop
+    property bool following
     readonly property bool shown: player.active && (player.hasVideo || player.hasAudio || player.hasGame)
 
     readonly property var player: Kodi.player
@@ -18,7 +19,7 @@ FocusScope {
     readonly property var art: item && item.art ? item.art : ({})
     readonly property bool episode: item !== null && item.mediaType === "episode"
     readonly property bool song: item !== null && item.mediaType === "song"
-    readonly property real total: player.duration / 1000
+    readonly property real total: following ? player.duration / 1000 : 0
     readonly property real done: total > 0 ? Math.min(1, player.seconds / total) : 0
     readonly property int minutesLeft: total > 0 ? Math.ceil(Math.max(0, total - player.seconds) / 60) : 0
 

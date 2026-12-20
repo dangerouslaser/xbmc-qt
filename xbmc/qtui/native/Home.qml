@@ -181,6 +181,7 @@ FocusScope {
             x: parent.width - 60 - 360 - 36 - width
             y: 30
             backdrop: backdrop
+            following: home.open || home.busy
 
             // Back to where focus came from.
             function leave() {

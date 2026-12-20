@@ -33,7 +33,7 @@ Item {
                                     : episode && item.tvShowTitle ? item.tvShowTitle
                                     : item.title || item.label
 
-    readonly property real duration: player.duration
+    readonly property real duration: following ? player.duration : 0
     readonly property real position: following ? player.position : 0
     readonly property real target: scrubTarget >= 0 ? scrubTarget : following ? player.seekTarget : -1
     readonly property int chapter: bar.chapterAt(position)
@@ -78,7 +78,7 @@ Item {
     readonly property var channel: player.live
     readonly property real origin: live && following ? player.liveOrigin : 0
     readonly property real wallNow: live && following ? (seconds, Date.now()) : 0
-    readonly property real edge: origin > 0 ? Math.min(origin + player.duration, wallNow) : wallNow
+    readonly property real edge: origin > 0 ? Math.min(origin + duration, wallNow) : wallNow
     readonly property real picture: origin > 0 ? origin + position : wallNow
     readonly property real bufferFrom: origin > 0 ? origin + player.bufferStart : edge
     readonly property real behind: live && edge - picture >= 10000 ? edge - picture : 0
