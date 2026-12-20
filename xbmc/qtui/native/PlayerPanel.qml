@@ -148,6 +148,15 @@ Item {
                 color: Style.text
             }
         }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: panel.live && panel.behind > 0
+            text: Style.clockOf(panel.picture)
+            font.family: Style.boldFont
+            font.bold: true
+            font.pixelSize: 26
+            color: Style.text
+        }
         Row {
             anchors.verticalCenter: parent.verticalCenter
             visible: panel.live && panel.channel.recording
@@ -392,39 +401,28 @@ Item {
     }
 
     // Live TV's times: the programme's start at the bar's left, its end at
-    // the right with what is left of it; where the picture is only while
-    // behind live.
+    // the right with what is left of it.
     Item {
         anchors.bottom: bar.top
         anchors.bottomMargin: 2
         width: parent.width
-        height: liveTime.height
+        height: endText.height
         visible: panel.live
         opacity: panel.target >= 0 || panel.quiet ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
         readonly property bool programme: panel.channel.end > panel.channel.start
 
         Text {
-            id: liveTime
-            visible: panel.behind > 0
-            text: Style.clockOf(panel.picture)
-            font.family: Style.boldFont
-            font.bold: true
-            font.pixelSize: 30
-            color: Style.text
-        }
-        Text {
-            anchors.left: liveTime.visible ? liveTime.right : parent.left
-            anchors.baseline: liveTime.baseline
+            anchors.baseline: endText.baseline
             visible: parent.programme
-            text: (liveTime.visible ? "  /  " : "") + Style.clockOf(panel.channel.start)
+            text: Style.clockOf(panel.channel.start)
             font.family: Style.font
             font.pixelSize: 24
             color: Style.dimText
         }
         Text {
+            id: endText
             anchors.right: parent.right
-            anchors.baseline: liveTime.baseline
             visible: parent.programme
             readonly property real remaining: Math.max(panel.channel.end - panel.picture, 0)
             text: "\u2212" + (remaining < 60000 ? Style.playTime(remaining, 0) : Style.minutes(remaining)) + "    " + Kodi.localize(31080) + " "
