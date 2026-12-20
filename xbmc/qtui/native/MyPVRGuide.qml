@@ -76,14 +76,14 @@ FocusScope {
     }
 
     // The rows on screen and a page around them, over the time in view and
-    // two hours either side: asked for once the list rests.
+    // four hours either side: asked for once the list rests.
     property real wantedFrom: 0
     property real wantedTo: 0
     function wantGuide() {
         const first = Math.floor(list.contentY / list.stride)
         const rows = Math.ceil(list.height / list.stride)
-        wantedFrom = viewTarget - 4 * halfHour
-        wantedTo = viewTarget + span + 4 * halfHour
+        wantedFrom = viewTarget - 8 * halfHour
+        wantedTo = viewTarget + span + 8 * halfHour
         tv.want(first - rows, first + 2 * rows, wantedFrom, wantedTo)
     }
     Delay { id: wantLater; interval: 120; onTriggered: win.wantGuide() }
@@ -460,12 +460,41 @@ FocusScope {
             required property bool recording
             required property var programmes
             readonly property bool current: ListView.isCurrentItem
-            // what is in view, by the hour, so that panning does not remake cells
-            readonly property real hour: Math.floor(win.viewStart / (60 * win.minute)) * 60 * win.minute
-            readonly property var shown: {
-                const from = hour - win.halfHour, to = hour + win.span + 3 * win.halfHour
-                return programmes.filter(p => p.end > from && p.start < to)
+            // What is in view, by two-hour blocks. The cells follow it by
+            // difference, so that panning makes only the cells that come into
+            // view and a guide update changes only the cells it changes.
+            readonly property real block: Math.floor(win.viewStart / (4 * win.halfHour)) * 4 * win.halfHour
+            ListModel { id: cells }
+            function updateCells() {
+                const from = block - win.halfHour, to = block + win.span + 6 * win.halfHour
+                const next = programmes.filter(p => p.end > from && p.start < to)
+                    .map(p => ({ pid: p.id, start: p.start, end: p.end, title: p.title, playable: p.playable, timer: p.timer }))
+                let first = 0
+                while (first < cells.count && (first >= next.length || cells.get(first).end <= next[0].start))
+                    ++first
+                if (first > 0)
+                    cells.remove(0, first)
+                let k = 0
+                if (cells.count > 0)
+                    for (const start = cells.get(0).start; k < next.length && next[k].start < start; ++k)
+                        cells.insert(k, next[k])
+                for (; k < next.length && k < cells.count; ++k) {
+                    const c = cells.get(k), n = next[k]
+                    if (c.pid !== n.pid || c.start !== n.start) {
+                        cells.remove(k, cells.count - k)
+                        break
+                    }
+                    if (c.end !== n.end || c.title !== n.title || c.playable !== n.playable || c.timer !== n.timer)
+                        cells.set(k, n)
+                }
+                if (cells.count > next.length)
+                    cells.remove(next.length, cells.count - next.length)
+                for (; k < next.length; ++k)
+                    cells.append(next[k])
             }
+            onProgrammesChanged: updateCells()
+            onBlockChanged: updateCells()
+            Component.onCompleted: updateCells()
             width: list.width
             height: 72
 
@@ -510,62 +539,78 @@ FocusScope {
                 }
             }
 
+            // The cells, laid out once per block on a strip that pans. A title
+            // that starts left of the view is drawn from where the view's left
+            // edge is going, which changes once a step rather than every frame.
+            readonly property real viewLeft: (win.viewStart - block) * win.pxPerMs
+            readonly property real targetLeft: (win.viewTarget - block) * win.pxPerMs
+            readonly property real litId: current && win.focused !== null && !groups.open && win.headerFocus < 0
+                                          ? win.focused.id : -1
             Item {
                 x: win.x0 - 80
                 width: win.gridWidth
                 height: parent.height
                 clip: true
-                Repeater {
-                    model: channel.shown
-                    Rectangle {
-                        required property var modelData
-                        readonly property var p: modelData
-                        readonly property bool lit: channel.current && win.focused !== null && p.id === win.focused.id
-                                                    && !groups.open && win.headerFocus < 0
-                        readonly property bool past: p.end <= win.now
-                        readonly property bool dim: past && !p.playable
-                        x: Math.max((p.start - win.viewStart) * win.pxPerMs, -4)
-                        width: Math.max((p.end - win.viewStart) * win.pxPerMs - x - 4, 0)
-                        height: parent.height
-                        color: lit ? Style.accent : past ? "#90141c20" : "#c01c2a30"
-                        Text {
-                            x: 14
-                            y: 9
-                            width: parent.width - 24 - (parent.p.timer ? 22 : 0)
-                            text: parent.p.title
-                            font.family: Style.font
-                            font.pixelSize: 23
-                            elide: Text.ElideRight
-                            color: parent.lit ? Style.text : parent.dim ? "#70f0f0f0" : "#e8f0f0f0"
-                        }
-                        Text {
-                            x: 14
-                            y: 40
-                            width: parent.width - 24
-                            text: Style.clockOf(parent.p.start)
-                            font.family: Style.font
-                            font.pixelSize: 18
-                            elide: Text.ElideRight
-                            color: parent.lit ? Style.text : parent.dim ? "#50f0f0f0" : Style.dimText
-                        }
-                        // a timer on it
+                Item {
+                    x: -channel.viewLeft
+                    height: parent.height
+                    Repeater {
+                        model: cells
                         Rectangle {
-                            visible: parent.p.timer
-                            anchors.right: parent.right
-                            anchors.rightMargin: 12
-                            y: 16
-                            width: 12
-                            height: 12
-                            radius: 6
-                            color: parent.lit ? Style.text : "#ff4040"
-                        }
-                        // on now: how far
-                        Rectangle {
-                            visible: !parent.past && parent.p.start <= win.now
-                            y: parent.height - 4
-                            width: parent.width * (win.now - parent.p.start) / (parent.p.end - parent.p.start)
-                            height: 4
-                            color: parent.lit ? Style.text : Style.accent
+                            id: cell
+                            required property real pid
+                            required property real start
+                            required property real end
+                            required property string title
+                            required property bool playable
+                            required property bool timer
+                            readonly property bool lit: pid === channel.litId
+                            readonly property bool past: end <= win.now
+                            readonly property bool dim: past && !playable
+                            readonly property real inset: Math.max(14, channel.targetLeft - x + 14)
+                            x: (start - channel.block) * win.pxPerMs
+                            width: Math.max((end - start) * win.pxPerMs - 4, 0)
+                            height: parent.height
+                            color: lit ? Style.accent : past ? "#90141c20" : "#c01c2a30"
+                            Text {
+                                x: cell.inset
+                                y: 9
+                                width: cell.width - cell.inset - 10 - (cell.timer ? 22 : 0)
+                                text: cell.title
+                                font.family: Style.font
+                                font.pixelSize: 23
+                                elide: Text.ElideRight
+                                color: cell.lit ? Style.text : cell.dim ? "#70f0f0f0" : "#e8f0f0f0"
+                            }
+                            Text {
+                                x: cell.inset
+                                y: 40
+                                width: cell.width - cell.inset - 10
+                                text: Style.clockOf(cell.start)
+                                font.family: Style.font
+                                font.pixelSize: 18
+                                elide: Text.ElideRight
+                                color: cell.lit ? Style.text : cell.dim ? "#50f0f0f0" : Style.dimText
+                            }
+                            // a timer on it
+                            Rectangle {
+                                visible: cell.timer
+                                anchors.right: parent.right
+                                anchors.rightMargin: 12
+                                y: 16
+                                width: 12
+                                height: 12
+                                radius: 6
+                                color: cell.lit ? Style.text : "#ff4040"
+                            }
+                            // on now: how far
+                            Rectangle {
+                                visible: !cell.past && cell.start <= win.now
+                                y: parent.height - 4
+                                width: parent.width * (win.now - cell.start) / (cell.end - cell.start)
+                                height: 4
+                                color: cell.lit ? Style.text : Style.accent
+                            }
                         }
                     }
                 }
@@ -628,6 +673,6 @@ FocusScope {
         id: groups
         groups: tv.groups
         group: tv.group
-        onChosen: id => tv.group = id
+        onChosen: id => { win.headerFocus = -1; tv.group = id }
     }
 }

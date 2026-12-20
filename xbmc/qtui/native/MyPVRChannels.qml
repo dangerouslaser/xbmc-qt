@@ -566,6 +566,6 @@ FocusScope {
         id: groups
         groups: tv.groups
         group: tv.group
-        onChosen: id => tv.group = id
+        onChosen: id => { win.headerFocus = -1; tv.group = id }
     }
 }
