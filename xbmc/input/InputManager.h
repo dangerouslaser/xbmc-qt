@@ -213,7 +213,7 @@ public:
 
   //! Whether the key has a long-press action in the window, so that it acts on release.
   bool HasLongpressMapping(int window, const CKey& key);
-  //! Whether a keyboard driver handler other than Kodi's own takes keys first (a game add-on).
+  //! Whether a keyboard driver handler other than Kodi's own can take keys first (a game add-on).
   bool HasKeyboardDriverHandlers() const;
 
   bool TranslateCustomControllerString(int windowId,

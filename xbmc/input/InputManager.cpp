@@ -974,8 +974,10 @@ bool CInputManager::HasLongpressMapping(int window, const CKey& key)
 
 bool CInputManager::HasKeyboardDriverHandlers() const
 {
-  return std::ranges::any_of(m_keyboardHandlers, [this](const auto* handler)
-                             { return handler != m_keyboardEasterEgg.get(); });
+  return std::ranges::any_of(m_keyboardHandlers,
+                             [this](auto* handler) {
+                               return handler != m_keyboardEasterEgg.get() && handler->TakesKeys();
+                             });
 }
 
 bool CInputManager::TranslateCustomControllerString(int windowId,

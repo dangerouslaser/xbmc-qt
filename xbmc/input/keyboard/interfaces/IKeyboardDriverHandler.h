@@ -39,6 +39,11 @@ public:
    * \param key The released key
    */
   virtual void OnKeyRelease(const CKey& key) = 0;
+
+  /*!
+   * \brief Whether OnKeyPress() can return true now; false for a handler that only watches keys
+   */
+  virtual bool TakesKeys() { return true; }
 };
 } // namespace KEYBOARD
 } // namespace KODI

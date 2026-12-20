@@ -41,6 +41,7 @@ public:
   // implementation of IKeyboardDriverHandler
   bool OnKeyPress(const CKey& key) override;
   void OnKeyRelease(const CKey& key) override;
+  bool TakesKeys() override;
 
 private:
   struct KeyboardHandle

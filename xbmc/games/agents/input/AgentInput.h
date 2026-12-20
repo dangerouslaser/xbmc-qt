@@ -83,6 +83,7 @@ public:
   // Implementation of IKeyboardDriverHandler
   bool OnKeyPress(const CKey& key) override;
   void OnKeyRelease(const CKey& key) override {}
+  bool TakesKeys() override { return false; }
 
   // Implementation of IMouseDriverHandler
   bool OnPosition(int x, int y) override;

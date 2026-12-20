@@ -14,6 +14,7 @@
 #include "input/InputManager.h"
 #include "peripherals/Peripherals.h"
 
+#include <algorithm>
 #include <mutex>
 #include <sstream>
 
@@ -77,6 +78,13 @@ void CPeripheralKeyboard::UnregisterKeyboardDriverHandler(
 
   if (it != m_keyboardHandlers.end())
     m_keyboardHandlers.erase(it);
+}
+
+bool CPeripheralKeyboard::TakesKeys()
+{
+  std::unique_lock lock(m_mutex);
+  return std::ranges::any_of(m_keyboardHandlers,
+                             [](const KeyboardHandle& handle) { return !handle.bPromiscuous; });
 }
 
 void CPeripheralKeyboard::SetLastActive(const CDateTime& lastActive)
