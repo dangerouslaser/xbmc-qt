@@ -34,9 +34,9 @@ FocusScope {
     // Lists are read while the section is shown or being prepared; rows
     // stay while they are not.
     property bool preparing: false
-    // Its lists are read and its tiles show their images; not once Home has
-    // been hidden a while.
-    property bool live: true
+    // Its first rows, of spec.rows, that have let go of their lists and
+    // images while Home is hidden.
+    property int released: 0
     // Every row that has content has been made.
     readonly property bool built: settled && pendingRows === 0
     property int pendingRows: 0
@@ -69,7 +69,10 @@ FocusScope {
         model: section.spec.rows
 
         delegate: QtObject {
+            id: entry
+
             required property var modelData
+            required property int index
 
             readonly property InfoBool condition: InfoBool { expression: modelData.when }
             readonly property DirectoryModel items: DirectoryModel {
@@ -79,7 +82,7 @@ FocusScope {
                 sortOrder: modelData.sortOrder
                 limit: modelData.limit
                 browse: modelData.browse
-                active: (section.current || section.preparing) && section.live && condition.value
+                active: (section.current || section.preparing) && entry.index >= section.released && condition.value
             }
             readonly property bool shown: condition.value && items.count > 0
             readonly property bool settled: !condition.value || items.status === DirectoryModel.Ready
@@ -256,7 +259,7 @@ FocusScope {
                     spec: slot.spec
                     items: sources.objectAt(slot.source).items
                     stateKey: section.sectionId + "/" + slot.spec.path
-                    live: section.live
+                    live: slot.source >= section.released
                     enter: Math.max(0, Math.min(1, section.enter * 1.6 - Math.max(0, slot.index - rowsView.currentIndex) * 0.22))
                     onStepped: step => section.heroDirection = Qt.point(step > 0 ? 1 : -1, 0)
                 }

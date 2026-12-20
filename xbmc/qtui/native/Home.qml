@@ -16,21 +16,30 @@ FocusScope {
     // Hidden, not destroyed, when the window closes; while hidden its lists
     // rest and its images are released.
     property bool keepAlive: true
-    // They go a while after it is hidden, not in the switch; back before
-    // then, nothing was let go.
-    property bool kept: true
+    // How many of each section's rows have let go of their lists and
+    // images, from the top. Not in the switch: a while after Home is hidden,
+    // one row at a time; back before then, nothing was let go. Nothing is
+    // taken before Home is first shown.
+    property int released: rowsMost
+    readonly property int rowsMost: Math.max(...Object.values(Data.sections).map(s => s.rows ? s.rows.length : 0))
+    Component.onCompleted: if (visible) released = 0
     onVisibleChanged: {
         if (visible) {
             release.stop()
-            kept = true
+            released = 0
         } else {
+            release.interval = 4000
             release.restart()
         }
     }
     Timer {
         id: release
-        interval: 4000
-        onTriggered: home.kept = home.visible
+        repeat: true
+        onTriggered: {
+            interval = 100
+            if (++home.released >= home.rowsMost)
+                stop()
+        }
     }
 
     // The section shown; follows the menu once it rests.
@@ -256,7 +265,7 @@ FocusScope {
                     sectionId: modelData.id
                     current: home.sectionId === sectionId
                     preparing: home.preparing === sectionId
-                    live: home.kept
+                    released: home.released
                 }
             }
         }

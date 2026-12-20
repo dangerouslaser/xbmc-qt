@@ -126,9 +126,9 @@ Item {
 
     onFanartChanged: {
         // With none on screen, as when a window is shown, there is no
-        // moving focus to wait for.
+        // moving focus to wait for; hidden, nothing to show.
         const current = front === 0 ? a : b
-        if (fanart && !(current.url && current.weight > 0)) {
+        if (!visible || fanart && !(current.url && current.weight > 0)) {
             settle.stop()
             show(fanart)
         } else {
@@ -179,6 +179,8 @@ Item {
             fade.stop()
             fade.other = other
             fade.start()
+            if (!root.visible)
+                fade.complete()
         }
 
         // The scrims this fanart needs under the hero's text, the clock and

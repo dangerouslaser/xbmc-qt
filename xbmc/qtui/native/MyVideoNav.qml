@@ -73,20 +73,27 @@ FocusScope {
         if (!visible) {
             stale = true
             options.open = false
+            release.interval = 4000
             release.restart()
         } else {
             release.stop()
-            kept = true
+            released = 0
         }
     }
-    // What the window holds for showing (images, the backdrop, the hero)
-    // goes a while after it is hidden, not in the switch; back before
-    // then, nothing was let go.
-    property bool kept: true
+    // What the window holds for showing goes a while after it is hidden,
+    // not in the switch, one part at a time: 1 its levels' images, 2 the
+    // backdrop, 3 the hero. Back before then, nothing was let go. Nothing is
+    // taken before it is first shown.
+    property int released: 3
+    Component.onCompleted: if (visible) released = 0
     Timer {
         id: release
-        interval: 4000
-        onTriggered: nav.kept = nav.visible
+        repeat: true
+        onTriggered: {
+            interval = 100
+            if (++nav.released >= 3)
+                stop()
+        }
     }
 
     NumberAnimation {
@@ -507,7 +514,7 @@ FocusScope {
         // GPU idles between key presses there, and from idle a whole screen
         // redrawn takes longer than a refresh.
         layer.enabled: options.open
-        active: nav.kept
+        active: nav.released < 2
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
             fanart: nav.stale ? "" : nav.lent && Handoff.fanart ? Handoff.fanart
@@ -628,7 +635,7 @@ FocusScope {
         width: 1040
         height: nav.wallTop - 28 - y
         // kept where it is not shown: it may have a change of item pending
-        active: nav.kept
+        active: nav.released < 3
         visible: !nav.stale && !nav.heroless
         opacity: nav.shown
         sourceComponent: Hero {
@@ -1043,7 +1050,7 @@ FocusScope {
             required property var level
             readonly property var shape: nav.shapeOf(level.content, level.view.id, level.path)
             readonly property bool front: nav.frontLevel === level
-            readonly property bool imaged: nav.kept && (presence > 0 || level.live
+            readonly property bool imaged: nav.released < 1 && (presence > 0 || level.live
                                                            || level.depth >= 0 && level.depth >= nav.liveDepth - 2)
             // its current tile shows focus: in front, or live while the next is awaited
             readonly property bool focused: nav.activeFocus && (front || level.live && nav.frontLevel === null)
