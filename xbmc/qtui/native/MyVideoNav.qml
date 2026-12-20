@@ -1040,6 +1040,20 @@ FocusScope {
             property real presence: 0
             property int motion: MediaWindow.Jump
             property bool arriving: false
+            // its first screen is made: the wall filled in, the season panel there
+            readonly property bool ready: (wall.filled < 0 || level.count === 0)
+                                          && (!shape.episodes || panel.status === Loader.Ready)
+            // in front at once, once ready
+            property bool held: false
+            onReadyChanged: {
+                if (!ready)
+                    return
+                if (held)
+                    presence = 1
+                else if (comeIn.paused)
+                    comeIn.resume()
+                held = false
+            }
 
             width: nav.width
             height: nav.height
@@ -1068,8 +1082,9 @@ FocusScope {
                 goOut.stop()
                 if (front)
                     nav.frontView = levelView
+                held = nav.instant && front && !ready
                 if (nav.instant)
-                    presence = front ? 1 : 0
+                    presence = front && ready ? 1 : 0
                 else
                     (front ? comeIn : goOut).restart()
             }
@@ -1104,6 +1119,8 @@ FocusScope {
             SequentialAnimation {
                 id: comeIn
                 PauseAnimation { duration: 60 }
+                // until its first screen is made
+                ScriptAction { script: if (!levelView.ready) comeIn.pause() }
                 NumberAnimation {
                     target: levelView
                     property: "presence"
@@ -1188,6 +1205,8 @@ FocusScope {
         Loader {
             id: panel
             active: levelView.shape.episodes
+            asynchronous: true
+            onLoaded: if (drill.waiting && levelView.level === nav.frontLevel) drill.land()
             visible: !nav.stale
             opacity: nav.shown
             sourceComponent: Column {
@@ -1353,8 +1372,9 @@ FocusScope {
 
                 function place(instant) {
                     const to = placement()
-                    // laid out from the rows it goes to, not from those it was on
-                    if (instant && level.count > 0) {
+                    // laid out from the rows it goes to, not from those it was on; one
+                    // filling in is laid out from where it is, a row at a time
+                    if (instant && level.count > 0 && filled < 0) {
                         if (to < 0)
                             positionViewAtBeginning()
                         else
@@ -1392,14 +1412,12 @@ FocusScope {
                 FrameAnimation {
                     running: wall.filled >= 0 && !nav.rearranging && wall.level.count > 0
                     onTriggered: {
-                        const first = wall.filled === 0
-                        wall.filled += 2
-                        if (first)
-                            wall.place(true)
-                        if (first && drill.waiting && wall.level === nav.frontLevel)
-                            drill.land()
+                        // a row of tiles a frame
+                        ++wall.filled
                         if (wall.filled * wall.shape.rowHeight >= wall.height)
                             wall.filled = -1
+                        if (drill.waiting && wall.level === nav.frontLevel)
+                            drill.land()
                     }
                 }
 
@@ -1749,15 +1767,19 @@ FocusScope {
             landing.stop()
             let target = null
             const panel = view.seasonPanel
+            // the season panel is made over frames: it lands once it is there
+            waiting = view.shape.episodes && !panel
+            if (waiting)
+                return
             if (view.shape.episodes && panel && panel.poster) {
                 target = panelRect(panel, false)
                 target.key = "season"
             } else if (view.shape.showcase && view.level.currentIndex >= 0) {
-                // its tiles are not made yet: it lands once the first rows are
-                waiting = view.wall.filled === 0
+                target = tileRect(view, view.level.currentIndex)
+                // its tiles are made over frames: it lands once its own is
+                waiting = !target && view.wall.filled >= 0
                 if (waiting)
                     return
-                target = tileRect(view, view.level.currentIndex)
             }
             if (!target) {
                 vanish.restart()
