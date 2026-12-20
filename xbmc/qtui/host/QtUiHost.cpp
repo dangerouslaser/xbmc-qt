@@ -569,6 +569,15 @@ bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend
     // QCoreApplication adopts the environment's locale; the host keeps its own.
     const std::string locale = std::setlocale(LC_ALL, nullptr);
     qputenv("QT_QPA_PLATFORM", PLATFORM_NAME);
+    // Qt sizes its texture atlas by the window, 4096x4096 at 4K (64 MB each), though native
+    // windows load their artwork into textures of their own and leave it nearly empty.
+    // QSG_ATLAS_WIDTH/HEIGHT set in the environment still apply.
+    if (qEnvironmentVariableIsEmpty("QSG_ATLAS_WIDTH") &&
+        qEnvironmentVariableIsEmpty("QSG_ATLAS_HEIGHT"))
+    {
+      qputenv("QSG_ATLAS_WIDTH", "2048");
+      qputenv("QSG_ATLAS_HEIGHT", "2048");
+    }
     d.app = std::make_unique<QGuiApplication>(d.argc, d.argv);
     std::setlocale(LC_ALL, locale.c_str());
     if (d.thread)
