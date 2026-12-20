@@ -108,6 +108,12 @@ class CKodiNative : public CKodiSingleton
   Q_PROPERTY(int holdTime READ holdTime)
   //! A window is busy (its busy property): opening, closing or changing level.
   Q_PROPERTY(bool settling READ settling NOTIFY settlingChanged)
+  /*!
+   * While a key is answered ahead of Kodi's main loop (between rendezvous), for key handlers
+   * to read. A move that has to reach Kodi declines the key then: Kodi delivers it again at
+   * the next rendezvous, where the call does not wait.
+   */
+  Q_PROPERTY(bool answeringEarly READ answeringEarly)
 
 public:
   explicit CKodiNative(QObject* parent = nullptr);
@@ -142,6 +148,9 @@ public:
   int holdTime() const { return m_holdTime; }
   void SetHoldTime(unsigned int holdTime) { m_holdTime = static_cast<int>(holdTime); }
 
+  bool answeringEarly() const { return m_answeringEarly; }
+  void SetAnsweringEarly(bool early) { m_answeringEarly = early; }
+
   bool settling() const { return m_settling; }
   void SetSettling(bool settling);
   //! Something is connected to keyArrived; any thread.
@@ -161,6 +170,7 @@ Q_SIGNALS:
 
 private:
   int m_holdTime{0};
+  bool m_answeringEarly{false};
   bool m_settling{false};
 };
 

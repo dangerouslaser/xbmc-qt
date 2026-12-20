@@ -211,6 +211,12 @@ The root:
   again (same id and file) shows it again with its objects and models as
   they were. It should let go of its images while not `visible`. Kept
   roots go with the skin directory and with `SetNativeWindowsEnabled`.
+* may have `readonly property bool earlyKeys: true`: moves (arrows,
+  page up/down, first/last) are then answered as they arrive, ahead of
+  Kodi's main loop, and `Kodi.answeringEarly` is true while they are
+  delivered. A move whose handler has to reach Kodi (`execute`, a call
+  that asks Kodi) declines the key then (`event.accepted = false`): Kodi
+  delivers it again at the next rendezvous, where the call does not wait.
 * is laid out 1080 high and as wide as the output's aspect gives,
   whatever the output; the host renders it at the output's resolution
   (`SetDevicePixelRatio(height / 1080)`). `Image.sourceSize` is in those

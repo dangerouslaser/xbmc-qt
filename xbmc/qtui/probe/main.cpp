@@ -1899,6 +1899,27 @@ Item {
 }
 )";
 
+// A move that reaches Kodi: declined while answered early, done when Kodi delivers it.
+const char* EARLY_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    focus: true
+    Keys.onPressed: event => {
+        if (event.key !== Qt.Key_Right)
+            return
+        if (Kodi.answeringEarly) {
+            event.accepted = false
+            return
+        }
+        Kodi.execute("probe activated")
+        event.accepted = true
+    }
+}
+)";
+
 // Playback time as a position, 10 ms a pixel, and a seek an animation asks for.
 const char* PLAYBACK_QML = R"(
 import QtQuick
@@ -2460,6 +2481,35 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "for it",
         std::to_string(closedEarly) + " closed before it, " + std::to_string(closed) +
             " after; " + std::to_string(closeWaits) + " calls waited");
+
+  // A key answered early runs on the Qt thread outside the driver's calls, as CEarlyKeys does.
+  Check(host.LoadData(EARLY_QML, "early.qml"), "the early key scene loads", host.GetError());
+  host.Frame(now += 16);
+  const auto activations = [&]
+  {
+    return std::ranges::count(backend.native.builtins, std::string("probe activated"),
+                              &std::pair<int, std::string>::second);
+  };
+  const uint64_t earlyBefore = host.GetPresentInfo().unscheduled;
+  std::atomic<int> earlyAnswer{-1};
+  host.SetEarlyWork(
+      [&]
+      {
+        if (earlyAnswer < 0)
+          earlyAnswer = host.SendAction(NavKey::Right, 2, "right", false, 0, {}, true);
+      });
+  WaitFor([&] { return earlyAnswer >= 0; });
+  host.SetEarlyWork({});
+  const long activatedEarly = activations();
+  const bool delivered = host.SendAction(NavKey::Right, 2, "right");
+  Check(earlyAnswer == 0 && activatedEarly == 0 && delivered && activations() == 1 &&
+            host.GetPresentInfo().unscheduled == earlyBefore,
+        "a move that reaches Kodi declines when answered early and is done once when "
+        "delivered, the Qt thread not waiting for Kodi",
+        "early answer " + std::to_string(earlyAnswer.load()) + ", " +
+            std::to_string(activatedEarly) + " done early, delivered " +
+            std::to_string(delivered) + ", " + std::to_string(activations()) + " done; " +
+            std::to_string(host.GetPresentInfo().unscheduled - earlyBefore) + " calls waited");
 
   // Playback time moves on the pages drawn while the driver stalls, and a seek asked for then
   // reaches the backend without waiting for it.

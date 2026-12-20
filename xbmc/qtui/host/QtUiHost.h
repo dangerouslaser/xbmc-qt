@@ -339,6 +339,7 @@ public:
    * \param repeat the key is held
    * \param holdTime how long it has been held, in ms; Kodi.holdTime while it is delivered
    * \param text the character typed, for an action of a typed key
+   * \param early answered ahead of the application's main loop: Kodi.answeringEarly
    * \return true if the scene accepted the action; else the application handles it
    */
   bool SendAction(NavKey key,
@@ -346,7 +347,8 @@ public:
                   const std::string& name,
                   bool repeat = false,
                   unsigned int holdTime = 0,
-                  const std::string& text = {});
+                  const std::string& text = {},
+                  bool early = false);
 
   //! Kodi.keyArrived for a key that a window not drawn here takes; any thread.
   void KeyArrived() const;

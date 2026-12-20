@@ -1512,10 +1512,11 @@ bool CQtUiHost::SendAction(NavKey key,
                            const std::string& name,
                            bool repeat,
                            unsigned int holdTime,
-                           const std::string& text)
+                           const std::string& text,
+                           bool early)
 {
   if (m_impl->Away())
-    return m_impl->OnQt([&] { return SendAction(key, id, name, repeat, holdTime, text); });
+    return m_impl->OnQt([&] { return SendAction(key, id, name, repeat, holdTime, text, early); });
   Impl& d = *m_impl;
   if (!d.window)
     return false;
@@ -1530,13 +1531,19 @@ bool CQtUiHost::SendAction(NavKey key,
     return false;
   const int qtKey = QtKey(key);
   if (kodi)
+  {
     kodi->SetHoldTime(holdTime);
+    kodi->SetAnsweringEarly(early);
+  }
   QKeyEvent press(QEvent::KeyPress, qtKey, Qt::NoModifier, QString(), repeat);
   QCoreApplication::sendEvent(d.window.get(), &press);
   QKeyEvent release(QEvent::KeyRelease, qtKey, Qt::NoModifier, QString(), repeat);
   QCoreApplication::sendEvent(d.window.get(), &release);
   if (kodi)
+  {
     kodi->SetHoldTime(0);
+    kodi->SetAnsweringEarly(false);
+  }
   return press.isAccepted();
 }
 

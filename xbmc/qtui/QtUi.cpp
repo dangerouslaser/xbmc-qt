@@ -896,7 +896,7 @@ void CQtUi::UpdateEarlyKeys()
           // the scene already has another input window: Kodi's to say which window gets it
           const bool taken =
               host->GetInputWindow() == windowId &&
-              host->SendAction(KeyOf(actionId), actionId, {}, holdTime > 0, holdTime, {});
+              host->SendAction(KeyOf(actionId), actionId, {}, holdTime > 0, holdTime, {}, true);
           if (CFrameStats::Enabled())
           {
             CLog::Log(LOGINFO, "QtUi: key {} at {:.3f} ms, answered early after {:.1f} ms{}",
