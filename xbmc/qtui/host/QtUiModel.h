@@ -92,7 +92,11 @@ public:
 
   //! The list's state, as the backend's batch carries it: the rows are fetched when they changed.
   virtual void ApplyState(const ListState& state);
-  void ApplyRow(const RowUpdate& update);
+  /*!
+   * \brief Rows changed in place, in the order they came: one dataChanged() per run of adjacent
+   * rows, and the items and the current row brought up to date once.
+   */
+  void ApplyRows(const std::vector<const RowUpdate*>& updates);
 
   /*!
    * \brief Rows are applied as one reset (ResetsRows()), or as one layout change if they are the

@@ -1267,6 +1267,23 @@ void RunItems(SProbe& probe)
   check(Logs(backend, "heldTitle") == std::vector<std::string>{"Movie (again)"},
         "a held item follows its row changing in place", Join(Logs(backend, "heldTitle")));
 
+  // Rows changed in one batch are applied at once.
+  backend.builtins.clear();
+  for (const int at : {3, 0, 1, 0})
+  {
+    RowUpdate changed{backend.HandleOf("test://items"), list.generation, at, list.items[at]};
+    changed.item.playCount = 5 + at + static_cast<int>(backend.rowUpdates.size());
+    list.items[at].playCount = changed.item.playCount;
+    backend.rowUpdates.push_back(changed);
+  }
+  frame();
+  host.SendAction(NavKey::None, 1, "delegate");
+  check(Logs(backend, "changed") == std::vector<std::string>{"0-1", "3-3"} &&
+            Logs(backend, "delegate") == std::vector<std::string>{"8"},
+        "rows changed in one batch are one data change per run of adjacent rows, the last "
+        "update of a row winning",
+        Join(Logs(backend, "changed")) + Join(Logs(backend, "delegate")));
+
   // Details are asked for once and arrive with a later batch.
   backend.builtins.clear();
   host.SendAction(NavKey::None, 1, "details");

@@ -996,11 +996,14 @@ void CStateHub::Apply(const StateBatch& batch)
     if (it != m_tvs.end() && it->second)
       it->second->ApplyGuide(guide);
   }
+  std::map<int, std::vector<const RowUpdate*>> rows;
   for (const RowUpdate& update : batch.rows)
+    rows[update.handle].push_back(&update);
+  for (const auto& [handle, updates] : rows)
   {
-    auto it = m_lists.find(update.handle);
+    auto it = m_lists.find(handle);
     if (it != m_lists.end() && it->second)
-      it->second->ApplyRow(update);
+      it->second->ApplyRows(updates);
   }
   for (const auto& [request, details] : batch.details)
   {

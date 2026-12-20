@@ -185,15 +185,29 @@ bool CItemListModel::SameRows(const std::vector<ItemRow>& rows) const
   return Keys(rows) == m_keys;
 }
 
-void CItemListModel::ApplyRow(const RowUpdate& update)
+void CItemListModel::ApplyRows(const std::vector<const RowUpdate*>& updates)
 {
-  if (update.handle != m_handle || update.generation != m_state.generation || update.row < 0 ||
-      update.row >= count() || m_rows[update.row].key != update.item.key)
+  std::vector<int> changed;
+  for (const RowUpdate* update : updates)
+  {
+    if (update->handle != m_handle || update->generation != m_state.generation ||
+        update->row < 0 || update->row >= count() || m_rows[update->row].key != update->item.key)
+      continue;
+    m_rows[update->row] = update->item;
+    m_info.erase(m_keys[update->row]);
+    changed.push_back(update->row);
+  }
+  if (changed.empty())
     return;
-  m_rows[update.row] = update.item;
-  m_info.erase(m_keys[update.row]);
-  const QModelIndex at = index(update.row);
-  Q_EMIT dataChanged(at, at);
+  std::ranges::sort(changed);
+  for (size_t first = 0; first < changed.size();)
+  {
+    size_t last = first;
+    while (last + 1 < changed.size() && changed[last + 1] <= changed[last] + 1)
+      ++last;
+    Q_EMIT dataChanged(index(changed[first]), index(changed[last]));
+    first = last + 1;
+  }
   RefreshItems();
   RowsChanged();
 }
