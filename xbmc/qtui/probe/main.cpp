@@ -2353,9 +2353,15 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
                             std::to_string(presenter.maxQueued.load()) + " queued",
                         waited.Ms()};
   });
-  const CQtUiBuffer slowPage = host.AcquireBuffer();
-  uint64_t slowSerial = slowPage.Serial();
-  const int x2 = reader.FirstCovered(slowPage, 1020);
+  uint64_t slowSerial = 0;
+  int x2 = 0;
+  {
+    // Let go of at once: with the presenter's, a page held may leave the host no buffer to draw
+    // the next one into.
+    const CQtUiBuffer slowPage = host.AcquireBuffer();
+    slowSerial = slowPage.Serial();
+    x2 = reader.FirstCovered(slowPage, 1020);
+  }
   int64_t t2 = 0;
   for (const auto& page : presenter.Pages())
   {
