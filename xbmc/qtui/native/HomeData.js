@@ -64,10 +64,11 @@ var buttons = [
 
 // Row kinds: "category" (icon tiles), "poster", "square" (albums, add-ons),
 // "episode" (16:9 thumbs), "channel" (logo and what is on now).
+// A row is shown with more items than its threshold (Estuary's item_treshold).
 function row(kind, header, path, when, extra) {
     var r = { kind: kind, header: header, path: path, when: when || "",
               sortBy: "", sortOrder: "", target: "", limit: kind === "category" ? 20 : 15,
-              browse: "auto" };
+              browse: "auto", threshold: 0 };
     for (var k in extra)
         r[k] = extra[k];
     return r;
@@ -145,7 +146,7 @@ var sections = {
             row("channel", 31016, "pvr://channels/tv/*?view=lastplayed", "System.HasPVRAddon + !Skin.HasSetting(home_no_tv_recentlyplayed_widget)", { target: "tvchannels", sortBy: "lastplayed", sortOrder: "descending" }),
             row("episode", 31015, "pvr://recordings/tv/active?view=flat", "System.HasPVRAddon + !Skin.HasSetting(home_no_tv_recentrecordings_widget)", { target: "tvrecordings", sortBy: "date", sortOrder: "descending" }),
             row("episode", 19040, "pvr://timers/tv/timers/?view=hidedisabled", "System.HasPVRAddon + !Skin.HasSetting(home_no_tv_timers_widget)", { target: "tvtimers", sortBy: "date", sortOrder: "ascending" }),
-            row("square", 19173, "pvr://channels/tv", "System.HasPVRAddon + !Skin.HasSetting(home_no_tv_channelgroups_widget)", { target: "tvguide" }),
+            row("square", 19173, "pvr://channels/tv", "System.HasPVRAddon + !Skin.HasSetting(home_no_tv_channelgroups_widget)", { target: "tvguide", threshold: 1 }),
         ],
         empty: { when: "!System.HasPVRAddon", text: 31143,
                  buttons: [[31144, "ActivateWindow(addonbrowser,addons://default_binary_addons_source/kodi.pvrclient,return)"],
@@ -156,7 +157,7 @@ var sections = {
             row("category", 31148, "pvr://radio/", "System.HasPVRAddon + !Skin.HasSetting(home_no_radio_categories_widget)"),
             row("channel", 31018, "pvr://channels/radio/*?view=lastplayed", "System.HasPVRAddon + !Skin.HasSetting(home_no_radio_recentlyplayed_widget)", { target: "radiochannels", sortBy: "lastplayed", sortOrder: "descending" }),
             row("episode", 31015, "pvr://recordings/radio/active?view=flat", "System.HasPVRAddon + !Skin.HasSetting(home_no_radio_recentrecordings_widget)", { target: "radiorecordings", sortBy: "date", sortOrder: "descending" }),
-            row("square", 19174, "pvr://channels/radio", "System.HasPVRAddon + !Skin.HasSetting(home_no_radio_channelgroups_widget)", { target: "radioguide" }),
+            row("square", 19174, "pvr://channels/radio", "System.HasPVRAddon + !Skin.HasSetting(home_no_radio_channelgroups_widget)", { target: "radioguide", threshold: 1 }),
         ],
         empty: { when: "!System.HasPVRAddon", text: 31143,
                  buttons: [[31144, "ActivateWindow(addonbrowser,addons://default_binary_addons_source/kodi.pvrclient,return)"],

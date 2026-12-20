@@ -87,7 +87,7 @@ FocusScope {
                 browse: modelData.browse
                 active: (section.current || section.preparing) && entry.index >= section.released && condition.value
             }
-            readonly property bool shown: condition.value && items.count > 0
+            readonly property bool shown: condition.value && items.count > modelData.threshold
             readonly property bool settled: !condition.value || items.status === DirectoryModel.Ready
                                             || items.status === DirectoryModel.Error
 
