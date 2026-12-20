@@ -166,6 +166,8 @@ private:
   Window* FindEntry(const CGUIWindow& window);
   void Reset();
   void SetInputWindow(int windowId);
+  void UpdateEarlyKeys();
+  void StopEarlyKeys();
   bool IsPresented(const CGUIWindow* window) const;
   void RenderWindow(CGUIWindow& window) const;
   void DrawScene() const;
@@ -194,6 +196,9 @@ private:
   std::shared_ptr<INFO::InfoBool> m_nativeOffCondition;
   bool m_nativeOff{false};
   int m_inputWindow{-1};
+  int m_earlyKeysWindow{-1}; //!< the input window m_earlyKeys was read for
+  bool m_earlyKeys{false}; //!< whether it takes early keys
+  const char* m_earlyKeysOff{"not publishing"}; //!< why early keys are off, the last logged
 
   std::vector<Window> m_windows;
   std::vector<CGUIWindow*> m_rendered;

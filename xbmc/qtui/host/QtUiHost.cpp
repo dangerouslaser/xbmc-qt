@@ -320,6 +320,7 @@ struct CQtUiHost::Impl
   int64_t lastMs{0}; //!< the last Frame()'s time
   IPagePresenter* presenter{nullptr};
   std::unique_ptr<QTimer> presentation;
+  std::function<void()> earlyWork;
   int64_t presentOffsetMs{0}; //!< from presentation times to animation times
   int64_t pageMs{0}; //!< the last page's animation time
   int64_t pageTargetNs{0}; //!< the presentation the last page was drawn for
@@ -1291,6 +1292,28 @@ bool CQtUiHost::IsWindowBusy(int windowId) const
   return it != m_impl->windows.end() && it->second.root->property("busy").toBool();
 }
 
+bool CQtUiHost::TakesEarlyKeys(int windowId) const
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return TakesEarlyKeys(windowId); });
+  auto it = m_impl->windows.find(windowId);
+  return it != m_impl->windows.end() && it->second.native &&
+         it->second.root->property("earlyKeys").toBool();
+}
+
+void CQtUiHost::SetEarlyWork(std::function<void()> work)
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { SetEarlyWork(std::move(work)); });
+  m_impl->earlyWork = std::move(work);
+}
+
+void CQtUiHost::WakeEarly()
+{
+  if (m_impl->thread)
+    m_impl->thread->Wake();
+}
+
 void CQtUiHost::Impl::ApplyFocus()
 {
   SetInputWindowId(inputWindow);
@@ -1488,6 +1511,8 @@ TextureInfo CQtUiHost::GetTextureInfo()
 // frame that takes longer than a refresh is not missed as long as the next ones take less.
 void CQtUiHost::Impl::Present()
 {
+  if (earlyWork)
+    earlyWork();
   QCoreApplication::sendPostedEvents();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   if (thread->CallPending())

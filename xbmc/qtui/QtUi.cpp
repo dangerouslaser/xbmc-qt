@@ -8,17 +8,21 @@
 
 #include "QtUi.h"
 
+#include "EarlyKeys.h"
 #include "GUIInfoManager.h"
 #include "GuilibBackend.h"
 #include "MediaWindowSource.h"
 #include "ServiceBroker.h"
 #include "addons/Skin.h"
+#include "application/ApplicationComponents.h"
+#include "application/ApplicationPowerHandling.h"
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIControl.h"
 #include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
 #include "guilib/WindowIDs.h"
+#include "input/InputManager.h"
 #include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
 #include "interfaces/info/Info.h"
@@ -299,6 +303,16 @@ CQtUi::CQtUi(CGUIWindowManager& windowManager)
 
 CQtUi::~CQtUi() = default;
 
+namespace
+{
+// The taps may still hold it while the application shuts down: never destroyed.
+CEarlyKeys& EarlyKeys()
+{
+  static auto* early = new CEarlyKeys;
+  return *early;
+}
+} // namespace
+
 void CQtUi::LoadSkin()
 {
   m_skinDir.clear();
@@ -509,6 +523,7 @@ void CQtUi::StopPublishing()
 {
   if (!m_publishing)
     return;
+  StopEarlyKeys();
   m_host->StopPresenting();
   m_sink->ClosePages();
   m_publisher->ForgetShown();
@@ -660,6 +675,8 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   const int64_t keyNs = SteadyNs();
   const bool taken = m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
                                         action.GetHoldTime() > 0, action.GetHoldTime(), text);
+  if (EarlyKeys().IsOn())
+    EarlyKeys().Delivered(entry->id, action.GetID(), taken);
   if (CFrameStats::Enabled())
   {
     CLog::Log(LOGINFO, "QtUi: key {} at {:.3f} ms, in the scene after {:.1f} ms", action.GetID(),
@@ -675,7 +692,70 @@ void CQtUi::SetInputWindow(int windowId)
   if (windowId == m_inputWindow)
     return;
   m_inputWindow = windowId;
+  m_earlyKeysWindow = -1;
   m_host->SetInputWindow(windowId);
+}
+
+// Keys reach the early path only while a native window that takes them gets the keymap's and the
+// actions, and nothing else takes keys first.
+void CQtUi::UpdateEarlyKeys()
+{
+  CEarlyKeys& early = EarlyKeys();
+  const int keymapWindow = m_windowManager.GetActiveWindowOrDialog();
+  const auto entry = std::ranges::find(m_windows, m_inputWindow, &Window::id);
+  const char* off = nullptr;
+  if (!m_publishing)
+    off = "not publishing";
+  else if (keymapWindow != m_inputWindow)
+    off = "keymap window is not the input window";
+  else if (entry == m_windows.end() || !entry->native || !entry->open || entry->closing)
+    off = "not an open native window";
+  bool on = !off;
+  if (on && m_earlyKeysWindow != m_inputWindow)
+  {
+    m_earlyKeysWindow = m_inputWindow;
+    // Debug: QTUI_EARLY_OBSERVE_ALL=1 observes the keys of every native window.
+    static const bool all = [] {
+      const char* value = std::getenv("QTUI_EARLY_OBSERVE_ALL");
+      return value && std::string(value) == "1";
+    }();
+    m_earlyKeys = all || m_host->TakesEarlyKeys(m_inputWindow);
+  }
+  if (on)
+  {
+    const auto power =
+        CServiceBroker::GetAppComponents().GetComponent<CApplicationPowerHandling>();
+    if (!m_earlyKeys)
+      off = "the window does not take them";
+    else if (power->IsInScreenSaver() || power->IsDPMSActive())
+      off = "screensaver";
+    else if (CServiceBroker::GetInputManager().HasKeyboardDriverHandlers())
+      off = "a keyboard driver handler";
+    on = !off;
+  }
+  if (off != m_earlyKeysOff)
+  {
+    m_earlyKeysOff = off;
+    CLog::Log(LOGINFO, "QtUi: early keys {} in window {}{}", on ? "on" : "off", m_inputWindow,
+              off ? StringUtils::Format(": {}", off) : "");
+  }
+  if (on != early.IsOn())
+  {
+    if (on)
+      m_host->SetEarlyWork([&early] { early.Process(); });
+    early.SetOn(on ? std::function<void()>([host = m_host.get()] { host->WakeEarly(); })
+                   : std::function<void()>());
+  }
+  if (on || early.IsOn())
+    early.Update(keymapWindow, m_inputWindow);
+}
+
+void CQtUi::StopEarlyKeys()
+{
+  if (!EarlyKeys().IsOn())
+    return;
+  EarlyKeys().SetOn({});
+  m_host->SetEarlyWork(nullptr);
 }
 
 bool CQtUi::Process(CGUIWindow* activeWindow,
@@ -860,7 +940,10 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   SetInputWindow(inputWindow);
 
   if (m_threading != Threading::Off)
+  {
     UpdatePublishing();
+    UpdateEarlyKeys();
+  }
 
   if (m_order.empty() && !changed)
     return changed;
@@ -946,6 +1029,8 @@ void CQtUi::LogStatistics()
               "calls outside a rendezvous={}{}",
               info.published, info.shown, info.late, info.dropped, m_publishing, info.unscheduled,
               calls);
+    if (const std::string early = EarlyKeys().TakeStatistics(); !early.empty())
+      CLog::Log(LOGINFO, "QtUi: early keys {}", early);
   }
   m_frames = 0;
   m_draws = 0;

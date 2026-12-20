@@ -3,12 +3,14 @@ if(ENABLE_QTUI)
     message(FATAL_ERROR "ENABLE_QTUI needs the OpenGL ES render system")
   endif()
 
-  set(SOURCES GuilibBackend.cpp
+  set(SOURCES EarlyKeys.cpp
+              GuilibBackend.cpp
               ItemFields.cpp
               MediaWindowSource.cpp
               QtUi.cpp
               StateTracker.cpp)
-  set(HEADERS GuilibBackend.h
+  set(HEADERS EarlyKeys.h
+              GuilibBackend.h
               ItemFields.h
               MediaWindowSource.h
               QtUi.h

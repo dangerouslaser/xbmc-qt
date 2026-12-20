@@ -11,6 +11,7 @@
 #include "QtUiBuffer.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -300,6 +301,17 @@ public:
    * busy). Threaded, as it was when the last Frame() ended.
    */
   bool IsWindowBusy(int windowId) const;
+  //! Whether the native window's root answers moves itself, ahead of the main loop (its
+  //! property earlyKeys).
+  bool TakesEarlyKeys(int windowId) const;
+
+  /*!
+   * \brief While presenting: \p work runs on the Qt thread whenever it looks for work,
+   * between rendezvous; WakeEarly() makes it look. Empty for none.
+   */
+  void SetEarlyWork(std::function<void()> work);
+  //! Any thread.
+  void WakeEarly();
 
   /*!
    * \brief The window that gets SendAction(); its root gets active focus if it is a
