@@ -19,9 +19,21 @@ FocusScope {
     readonly property var art: item && item.art ? item.art : ({})
     readonly property bool episode: item !== null && item.mediaType === "episode"
     readonly property bool song: item !== null && item.mediaType === "song"
-    readonly property real total: following ? player.duration / 1000 : 0
-    readonly property real done: total > 0 ? Math.min(1, player.seconds / total) : 0
-    readonly property int minutesLeft: total > 0 ? Math.ceil(Math.max(0, total - player.seconds) / 60) : 0
+    readonly property real total: following && !live ? player.duration / 1000 : 0
+    readonly property real done: live ? (programme ? Math.min(Math.max((picture - channel.start) / (channel.end - channel.start), 0), 1) : 0)
+                                 : total > 0 ? Math.min(1, player.seconds / total) : 0
+    readonly property int minutesLeft: live ? (programme ? Math.ceil(Math.max(0, channel.end - picture) / 60000) : 0)
+                                       : total > 0 ? Math.ceil(Math.max(0, total - player.seconds) / 60) : 0
+
+    // Live TV: the programme on the wall clock, as the OSD has it.
+    readonly property bool live: player.isLive && player.live.channelName !== ""
+    readonly property var channel: player.live
+    readonly property bool programme: live && channel.end > channel.start
+    readonly property real origin: live && following ? player.liveOrigin : 0
+    readonly property real wallNow: live && following ? (player.seconds, Date.now()) : 0
+    readonly property real picture: origin > 0 ? origin + player.seconds * 1000 : wallNow
+    readonly property real edge: origin > 0 ? Math.min(origin + player.duration, wallNow) : wallNow
+    readonly property real behind: live && edge - picture >= 10000 ? edge - picture : 0
 
     property real presence: shown ? 1 : 0
     Behavior on presence { NumberAnimation { duration: Style.move; easing.type: Easing.OutCubic } }
@@ -95,7 +107,10 @@ FocusScope {
 
         Text {
             id: kicker
-            text: card.player.paused ? "PAUSED" : "NOW PLAYING"
+            text: card.player.paused ? "PAUSED"
+                  : !card.live ? "NOW PLAYING"
+                  : card.behind <= 0 ? Kodi.localize(31081).toUpperCase()
+                  : "\u2212" + (card.behind < 60000 ? Style.playTime(card.behind, 0) : Style.minutes(card.behind)).toUpperCase()
             font.family: Style.boldFont
             font.bold: true
             font.pixelSize: 16
@@ -115,7 +130,8 @@ FocusScope {
         Text {
             y: 22
             width: parent.width
-            text: !card.item ? ""
+            text: card.live ? card.channel.title || card.channel.channelName
+                  : !card.item ? ""
                   : card.episode && card.item.tvShowTitle ? card.item.tvShowTitle
                   : card.item.title || card.item.label
             font.family: Style.font
@@ -129,6 +145,8 @@ FocusScope {
             width: parent.width
             text: {
                 const it = card.item
+                if (card.live)
+                    return (card.channel.channelNumber + "  " + card.channel.channelName).trim()
                 if (!it)
                     return ""
                 if (card.episode)
