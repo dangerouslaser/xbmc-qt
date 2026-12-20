@@ -143,7 +143,8 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 color: Style.text
 
-                Behavior on opacity { NumberAnimation { duration: Style.move } }
+                // no pages drawn for it where it is not seen
+                Behavior on opacity { enabled: tile.visible; NumberAnimation { duration: Style.move } }
             }
 
             // Estuary's watched overlay, and the count of episodes left in
