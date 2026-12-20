@@ -139,6 +139,15 @@ void CGUIWindowPVRSearchBase::SetItemToSearch(const CFileItem& item)
   ExecuteSearch();
 }
 
+void CGUIWindowPVRSearchBase::Search(const std::function<void(CPVREpgSearchFilter&)>& change)
+{
+  const auto searchFilter = m_searchfilter ? std::make_shared<CPVREpgSearchFilter>(*m_searchfilter)
+                                           : std::make_shared<CPVREpgSearchFilter>(IsRadio());
+  change(*searchFilter);
+  SetSearchFilter(searchFilter);
+  ExecuteSearch();
+}
+
 void CGUIWindowPVRSearchBase::OnPrepareFileItems(CFileItemList& items)
 {
   if (m_bSearchConfirmed)

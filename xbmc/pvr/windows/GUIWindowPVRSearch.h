@@ -12,6 +12,7 @@
 #include "pvr/dialogs/GUIDialogPVRGuideSearch.h"
 #include "pvr/windows/GUIWindowPVRBase.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -46,6 +47,19 @@ public:
    * @return The result of the dialog
    */
   CGUIDialogPVRGuideSearch::Result OpenDialogSearch(const CFileItem& item);
+
+  /*!
+   * @brief The search the window shows.
+   * @return The search filter, or nullptr if there was no search yet.
+   */
+  std::shared_ptr<const CPVREpgSearchFilter> GetSearchFilter() const { return m_searchfilter; }
+
+  /*!
+   * @brief Search again, with the search shown (or a new one) changed, as the search dialog's
+   * Search button does.
+   * @param change what to change in a copy of the search filter.
+   */
+  void Search(const std::function<void(CPVREpgSearchFilter&)>& change);
 
 protected:
   void OnPrepareFileItems(CFileItemList& items) override;
