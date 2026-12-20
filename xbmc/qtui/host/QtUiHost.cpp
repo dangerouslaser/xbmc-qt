@@ -1109,6 +1109,9 @@ bool CQtUiHost::Frame(int64_t nowMs)
           return drew;
         });
   d.lastMs = nowMs;
+  if (CKodiNative* kodi = CKodiNative::Instance())
+    kodi->SetSettling(std::ranges::any_of(d.windows, [](const auto& window)
+                                          { return window.second.root->property("busy").toBool(); }));
 
   SFrameTimes t;
   t.split = SplitEnabled();
@@ -1309,6 +1312,14 @@ bool CQtUiHost::SendKey(int qtKey, const std::string& text)
   return press.isAccepted();
 }
 
+void CQtUiHost::KeyArrived() const
+{
+  // nothing to wake the Qt thread for while nobody listens
+  CKodiNative* kodi = CKodiNative::Instance();
+  if (kodi && kodi->IsKeyHeard())
+    QMetaObject::invokeMethod(kodi, &CKodiNative::keyArrived, Qt::QueuedConnection);
+}
+
 bool CQtUiHost::IsWindowBusy(int windowId) const
 {
   if (m_impl->Away())
@@ -1395,6 +1406,8 @@ bool CQtUiHost::SendAction(NavKey key,
   if (!d.window)
     return false;
   CKodiNative* kodi = CKodiNative::Instance();
+  if (kodi)
+    Q_EMIT kodi->keyArrived();
   if (key == NavKey::None)
     return kodi && kodi->TriggerAction(id, QString::fromStdString(name), holdTime,
                                        QString::fromStdString(text));

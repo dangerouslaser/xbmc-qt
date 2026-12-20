@@ -679,7 +679,10 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
     return false;
   const Window* entry = FindEntry(window);
   if (!entry || !entry->native || !entry->open || entry->closing)
+  {
+    m_host->KeyArrived();
     return false;
+  }
 
   CEarlyKeys& early = EarlyKeys();
   if (early.Answered(entry->id, action.GetID()))

@@ -339,6 +339,9 @@ public:
                   unsigned int holdTime = 0,
                   const std::string& text = {});
 
+  //! Kodi.keyArrived for a key that a window not drawn here takes; any thread.
+  void KeyArrived() const;
+
   /*!
    * \brief Lay the scene out in units of output pixels / ratio: windows see a
    * (width / ratio) x (height / ratio) scene, rendered at the output's resolution.

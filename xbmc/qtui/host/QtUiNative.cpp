@@ -516,6 +516,14 @@ CKodiNative* CKodiNative::Instance()
   return g_native;
 }
 
+void CKodiNative::SetSettling(bool settling)
+{
+  if (settling == m_settling)
+    return;
+  m_settling = settling;
+  Q_EMIT settlingChanged();
+}
+
 bool CKodiNative::execute(const QString& builtin)
 {
   IBackend* backend = Backend();

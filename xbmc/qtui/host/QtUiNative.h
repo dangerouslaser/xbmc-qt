@@ -13,6 +13,7 @@
 #include <deque>
 #include <vector>
 
+#include <QtCore/QMetaMethod>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QRectF>
@@ -105,6 +106,8 @@ class CKodiNative : public CKodiSingleton
   Q_PROPERTY(QObject* settings READ settings CONSTANT)
   //! While a navigation key is delivered: how long it has been held, in ms; 0 for a press.
   Q_PROPERTY(int holdTime READ holdTime)
+  //! A window is busy (its busy property): opening, closing or changing level.
+  Q_PROPERTY(bool settling READ settling NOTIFY settlingChanged)
 
 public:
   explicit CKodiNative(QObject* parent = nullptr);
@@ -139,14 +142,26 @@ public:
   int holdTime() const { return m_holdTime; }
   void SetHoldTime(unsigned int holdTime) { m_holdTime = static_cast<int>(holdTime); }
 
+  bool settling() const { return m_settling; }
+  void SetSettling(bool settling);
+  //! Something is connected to keyArrived; any thread.
+  bool IsKeyHeard() const
+  {
+    return isSignalConnected(QMetaMethod::fromSignal(&CKodiNative::keyArrived));
+  }
+
   //! \return whether a handler accepted the action
   bool TriggerAction(int id, const QString& name, unsigned int holdTime, const QString& text);
 
 Q_SIGNALS:
   void actionTriggered(KODI::QTUI::CActionEvent* action);
+  //! A key came in, whichever window takes it.
+  void keyArrived();
+  void settlingChanged();
 
 private:
   int m_holdTime{0};
+  bool m_settling{false};
 };
 
 /*!
