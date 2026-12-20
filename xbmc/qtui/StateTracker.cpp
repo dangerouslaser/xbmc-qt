@@ -28,6 +28,8 @@
 #include "guilib/GUIMessage.h"
 #include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
+#include "guilib/guiinfo/GUIInfoProviders.h"
+#include "guilib/guiinfo/PlayerGUIInfo.h"
 #include "guilib/WindowIDs.h"
 #include "imagefiles/ImageFileURL.h"
 #include "input/WindowTranslator.h"
@@ -188,6 +190,10 @@ void CStateTracker::Start()
   }
   CServiceBroker::GetAddonMgr().Events().Subscribe(
       this, [](const ADDON::AddonEvent&) { NotifyStateChanged(STATE_ADDONS | STATE_SYSTEM); });
+  if (const auto gui = CServiceBroker::GetGUI())
+    gui->GetInfoManager().GetInfoProviders().GetPlayerInfoProvider().Events().Subscribe(
+        this, [](const KODI::GUILIB::GUIINFO::PlayerShowInfoChangedEvent&)
+        { NotifyStateChanged(STATE_PLAYER); });
   m_library->recheck = true;
 }
 
@@ -203,6 +209,8 @@ void CStateTracker::Stop()
     settings->GetSettings()->UnregisterCallback(this);
   if (CServiceBroker::IsServiceManagerUp())
     CServiceBroker::GetAddonMgr().Events().Unsubscribe(this);
+  if (const auto gui = CServiceBroker::GetGUI())
+    gui->GetInfoManager().GetInfoProviders().GetPlayerInfoProvider().Events().Unsubscribe(this);
 
   // the info manager forgets them with the skin
   m_infos.clear();
@@ -374,6 +382,9 @@ bool CStateTracker::Take(StateBatch& batch)
     if (m_sent.player.isLive && Due(m_frameTime, m_liveDue))
       dirty |= STATE_PLAYER_DETAILS;
   }
+  // a channel previewed before the switch is the current item
+  if ((dirty & STATE_PLAYING_ITEM) && m_sent.player.isLive)
+    dirty |= STATE_PLAYER_DETAILS;
   // read only while used
   constexpr uint32_t BACKEND = STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW;
   dirty &= ALWAYS_READ | m_subscribed | BACKEND;
@@ -643,6 +654,9 @@ void CStateTracker::ReadPlayer(StateBatch& batch)
     CDateTime end = CDateTime::GetCurrentDateTime();
     end += CDateTimeSpan(0, 0, 0, static_cast<int>(left / rate));
     state.endTime = end.GetAsLocalizedTime(TIME_FORMAT_GUESS, false);
+    state.showInfo = Bool("Player.ShowInfo");
+    if (state.isLive)
+      state.channelInput = Label("PVR.ChannelNumberInput");
     // caching and what the player can do change without an event
     m_playerDue = m_frameTime + PLAYER_INTERVAL;
   }

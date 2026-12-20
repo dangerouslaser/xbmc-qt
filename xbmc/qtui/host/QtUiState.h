@@ -427,6 +427,8 @@ class CKodiPlayer : public CStateObject
   Q_PROPERTY(int seekStep READ seekStep NOTIFY seekStepChanged)
   Q_PROPERTY(int cacheLevel READ cacheLevel NOTIFY cacheLevelChanged)
   Q_PROPERTY(QString endTime READ endTime NOTIFY endTimeChanged)
+  Q_PROPERTY(bool showInfo READ showInfo NOTIFY showInfoChanged)
+  Q_PROPERTY(QString channelInput READ channelInput NOTIFY channelInputChanged)
   Q_PROPERTY(int position READ position NOTIFY positionChanged)
   Q_PROPERTY(int seconds READ seconds NOTIFY secondsChanged)
   Q_PROPERTY(int duration READ duration NOTIFY durationChanged)
@@ -473,6 +475,8 @@ public:
   int seekStep() const { return m_state.seekStep; }
   int cacheLevel() const { return m_state.cacheLevel; }
   QString endTime() const { return QString::fromStdString(m_state.endTime); }
+  bool showInfo() const { return m_state.showInfo; }
+  QString channelInput() const { return QString::fromStdString(m_state.channelInput); }
   int position() const { return static_cast<int>(m_position); }
   int seconds() const { return static_cast<int>(m_position / 1000); }
   int duration() const { return static_cast<int>(m_sample.totalMs); }
@@ -543,6 +547,8 @@ Q_SIGNALS:
   void seekStepChanged();
   void cacheLevelChanged();
   void endTimeChanged();
+  void showInfoChanged();
+  void channelInputChanged();
   void positionChanged();
   void secondsChanged();
   void durationChanged();

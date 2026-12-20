@@ -9,6 +9,7 @@
 #include "PVRChannelNumberInputHandler.h"
 
 #include "ServiceBroker.h"
+#include "qtui/StateHooks.h"
 #include "settings/AdvancedSettings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/StringUtils.h"
@@ -186,5 +187,6 @@ void CPVRChannelNumberInputHandler::SetLabel(std::string_view label)
 
     // inform subscribers
     m_events.Publish(PVRChannelNumberInputChangedEvent(m_label));
+    QTUI_STATE_CHANGED(PLAYER);
   }
 }

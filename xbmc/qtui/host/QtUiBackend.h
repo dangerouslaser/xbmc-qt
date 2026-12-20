@@ -557,6 +557,10 @@ struct PlayerState
   //! When playback will end at the speed it goes now (in real time while paused or
   //! rewinding), in the regional time format; to the minute
   std::string endTime;
+  //! Player.ShowInfo: Kodi shows the player's information, as for a while after a channel switch
+  bool showInfo{false};
+  //! PVR.ChannelNumberInput: the channel number being typed
+  std::string channelInput;
   //! The id of the last PlayerCommand applied; kept while nothing plays
   uint32_t command{0};
 

@@ -43,6 +43,8 @@ FocusScope {
         function onActiveChanged() { root.log("active", Kodi.player.active) }
         function onPlayingChanged() { root.log("playing", Kodi.player.playing) }
         function onHasVideoChanged() { root.log("hasVideo", Kodi.player.hasVideo) }
+        function onShowInfoChanged() { root.log("showInfo", Kodi.player.showInfo) }
+        function onChannelInputChanged() { root.log("channelInput", Kodi.player.channelInput) }
         function onDetailsChanged() {
             const l = Kodi.player.live
             if (l.channelName)
@@ -472,6 +474,15 @@ void RunState(SProbe& probe)
             expect("window", {"1797076000000|12000"}),
         "live TV's next times, channel path and timeshift window reach QML",
         Join(Logs(backend, "live")) + Join(Logs(backend, "window")));
+  set("player.showinfo", "true");
+  set("player.channelinput", "10");
+  frame();
+  check(expect("showInfo", {"true"}) && expect("channelInput", {"10"}),
+        "Kodi's show-info and the channel number being typed reach QML",
+        Join(Logs(backend, "showInfo")) + Join(Logs(backend, "channelInput")));
+  set("player.showinfo", "false");
+  set("player.channelinput", "");
+  frame();
   details.live = {};
   store.Touch(STATE_PLAYER_DETAILS);
   set("playback.origin", "0");

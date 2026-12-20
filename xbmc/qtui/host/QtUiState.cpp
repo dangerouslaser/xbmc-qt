@@ -672,6 +672,8 @@ void CKodiPlayer::Notify()
   QTUI_NOTIFY(seekStep, seekStepChanged);
   QTUI_NOTIFY(cacheLevel, cacheLevelChanged);
   QTUI_NOTIFY(endTime, endTimeChanged);
+  QTUI_NOTIFY(showInfo, showInfoChanged);
+  QTUI_NOTIFY(channelInput, channelInputChanged);
 }
 
 namespace
