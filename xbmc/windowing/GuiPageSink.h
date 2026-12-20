@@ -72,6 +72,13 @@ public:
   virtual bool PagesOpen() = 0;
 
   /*!
+   * \brief Any thread: the vertical blank a page published now is shown at first
+   * (CLOCK_MONOTONIC ns), and the refresh period.
+   * \return false if not known
+   */
+  virtual bool NextPageTime(int64_t& timeNs, int64_t& periodNs) = 0;
+
+  /*!
    * \brief Any thread: show \p page after the pages published before it, at its target or as
    * soon after as possible; a late page is dropped when the one after it is due and drawn.
    * \return false if it is not taken (closed): then none of its callbacks is called

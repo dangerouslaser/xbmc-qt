@@ -180,7 +180,7 @@ public:
 
   void NextPresentation(int64_t& timeNs, int64_t& periodNs) override
   {
-    if (!CServiceBroker::GetWinSystem()->GetNextPresentation(timeNs, periodNs))
+    if (!m_sink.NextPageTime(timeNs, periodNs))
     {
       periodNs = 16'666'667;
       timeNs = SteadyNs() + periodNs;

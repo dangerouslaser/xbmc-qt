@@ -971,6 +971,17 @@ std::vector<uint64_t> CWinSystemGbmGLESContext::ScanoutModifiers(uint32_t format
                                                                     : format);
 }
 
+bool CWinSystemGbmGLESContext::NextPageTime(int64_t& timeNs, int64_t& periodNs)
+{
+  if (!GetNextPresentation(timeNs, periodNs))
+    return false;
+  // With video, the engine takes the pages for the next refresh once the main loop is done, at
+  // most a quarter of a refresh after the last one: too soon for a page asked now to be drawn.
+  if (m_presenter && m_presenter->Engaged() && !m_presenterGui)
+    timeNs += periodNs;
+  return true;
+}
+
 bool CWinSystemGbmGLESContext::OpenPages(uint32_t width, uint32_t height)
 {
   if (!m_presenter || !m_presenter->Engaged())
