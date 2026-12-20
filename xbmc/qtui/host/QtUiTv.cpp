@@ -103,15 +103,11 @@ QVariant CTvModel::data(const QModelIndex& index, int role) const
     case RecordingRole:
       return channel.recording;
     case ProgrammesRole:
+      return programmesOf(index.row());
+    case GuideRole:
     {
-      QVariantList list;
-      if (const auto it = m_programmes.find(channel.key); it != m_programmes.end())
-      {
-        list.reserve(static_cast<qsizetype>(it->second.size()));
-        for (const TvProgramme& programme : it->second)
-          list.append(ProgrammeMap(programme));
-      }
-      return list;
+      const auto it = m_guideCounts.find(channel.key);
+      return it != m_guideCounts.end() ? it->second : 0;
     }
     default:
       return {};
@@ -122,7 +118,8 @@ QHash<int, QByteArray> CTvModel::roleNames() const
 {
   return {{NumberRole, "number"},       {NameRole, "name"},
           {IconRole, "icon"},           {ArchiveRole, "archive"},
-          {RecordingRole, "recording"}, {ProgrammesRole, "programmes"}};
+          {RecordingRole, "recording"}, {ProgrammesRole, "programmes"},
+          {GuideRole, "guide"}};
 }
 
 void CTvModel::setRadio(bool radio)
@@ -197,6 +194,20 @@ int CTvModel::indexOfNumber(const QString& number) const
   return it != m_state.channels.end() ? static_cast<int>(it - m_state.channels.begin()) : -1;
 }
 
+QVariantList CTvModel::programmesOf(int row) const
+{
+  QVariantList list;
+  if (row < 0 || row >= count())
+    return list;
+  if (const auto it = m_programmes.find(m_state.channels[row].key); it != m_programmes.end())
+  {
+    list.reserve(static_cast<qsizetype>(it->second.size()));
+    for (const TvProgramme& programme : it->second)
+      list.append(ProgrammeMap(programme));
+  }
+  return list;
+}
+
 int CTvModel::RowOf(int64_t key) const
 {
   const auto it = std::ranges::find(m_state.channels, key, &TvChannel::key);
@@ -254,10 +265,11 @@ void CTvModel::ApplyGuide(const TvGuide& guide)
   if (programmes == guide.programmes)
     return;
   programmes = guide.programmes;
+  ++m_guideCounts[guide.channel];
   if (const int row = RowOf(guide.channel); row >= 0)
   {
     const QModelIndex at = index(row);
-    Q_EMIT dataChanged(at, at, {ProgrammesRole});
+    Q_EMIT dataChanged(at, at, {ProgrammesRole, GuideRole});
   }
 }
 

@@ -54,10 +54,8 @@ FocusScope {
     readonly property real targetX: (viewTarget - origin) * pxPerMs
     readonly property int nowMinute: Math.floor(now / minute)
 
-    // The rows' pending cells, placed a few milliseconds a frame (less while
-    // a key is held), the focused row first and then outward.
-    property bool held: false
-    Delay { id: heldEnd; interval: 250; onTriggered: win.held = false }
+    // The rows' guide reads and pending cells, a few milliseconds a frame:
+    // what is in view first, the focused row first and then outward.
     property var filling: []
     function fill(row) {
         if (filling.indexOf(row) < 0)
@@ -67,17 +65,19 @@ FocusScope {
     FrameAnimation {
         id: filler
         onTriggered: {
-            const until = Date.now() + (win.held ? 1 : 2)
+            const until = Date.now() + 2
             const at = list.currentIndex
             // while the list runs, only the rows on screen
             const top = list.contentY, bottom = top + list.height
-            const rows = win.filling.filter(r => r && r.pending && r.pending.length > 0
+            const rows = win.filling.filter(r => r && (r.stale || r.pending.length > 0)
                                                  && (!win.fast || r.y + r.height > top && r.y < bottom))
             rows.sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at))
-            for (const r of rows)
-                if (!r.work(until) || Date.now() >= until)
-                    break
-            win.filling = win.filling.filter(r => r && r.pending && r.pending.length > 0)
+            // what is in view on every row, then the rest
+            pass: for (const near of [true, false])
+                for (const r of rows)
+                    if (!r.work(until, near))
+                        break pass
+            win.filling = win.filling.filter(r => r && (r.stale || r.pending.length > 0))
             running = win.filling.length > 0
         }
     }
@@ -224,10 +224,6 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
-        if (event.isAutoRepeat) {
-            held = true
-            heldEnd.restart()
-        }
         if (groups.open) {
             groups.key(event)
             event.accepted = true
@@ -538,7 +534,15 @@ FocusScope {
             required property string icon
             required property bool archive
             required property bool recording
-            required property var programmes
+            required property int guide
+            // read on creation and reuse; after a guide answer, by the filler
+            property var programmes: []
+            property bool stale: false
+            function fetch() {
+                stale = false
+                programmes = tv.programmesOf(index)
+                update()
+            }
             readonly property bool current: ListView.isCurrentItem
             // The cells of the time kept (win.keptFrom to win.keptTo), by id:
             // pooled, so that panning and a new channel reuse them, and
@@ -594,15 +598,23 @@ FocusScope {
                 }
                 spare.push(c)
             }
-            // Places what is pending, one at least, until the time given
-            // (Date.now()); true when nothing is left.
-            function work(until) {
-                while (pending.length > 0) {
-                    place(pending.shift())
+            // Reads the guide if stale, then places what is pending (only
+            // what is in view if near) until the time given (Date.now());
+            // false when out of time.
+            function work(until, near) {
+                if (stale) {
                     if (Date.now() >= until)
-                        return pending.length === 0
+                        return false
+                    fetch()
                 }
-                return true
+                const a = Math.min(win.viewStart, win.viewTarget)
+                const b = Math.max(win.viewStart, win.viewTarget) + win.span
+                for (let i = 0; i < pending.length && Date.now() < until; )
+                    if (!near || pending[i].end > a && pending[i].start < b)
+                        place(pending.splice(i, 1)[0])
+                    else
+                        ++i
+                return Date.now() < until
             }
             function place(p) {
                 let c = cells[p.id]
@@ -633,10 +645,16 @@ FocusScope {
             }
             readonly property string kept: win.kept
             onKeptChanged: update()
-            onProgrammesChanged: update()
-            Component.onCompleted: update()
-            ListView.onReused: update()
-            ListView.onPooled: pending = []
+            onGuideChanged: {
+                stale = true
+                win.fill(channel)
+            }
+            Component.onCompleted: fetch()
+            ListView.onReused: fetch()
+            ListView.onPooled: {
+                stale = false
+                pending = []
+            }
             readonly property int nowMinute: win.nowMinute
             onNowMinuteChanged: {
                 for (const id in cells) {

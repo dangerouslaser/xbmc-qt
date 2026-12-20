@@ -53,6 +53,9 @@ public:
     RecordingRole,
     //! { id, start, end (ms since the epoch), title, episode, plot, genre, playable, timer }
     ProgrammesRole,
+    //! A count that changes with the row's programmes, for a view that reads them with
+    //! programmesOf() when it has the time to
+    GuideRole,
   };
 
   explicit CTvModel(QObject* parent = nullptr);
@@ -84,6 +87,8 @@ public:
   Q_INVOKABLE void act(int row, int programme, const QString& action);
   //! The row of the channel with that number; -1 if none
   Q_INVOKABLE int indexOfNumber(const QString& number) const;
+  //! The row's programmes, as its programmes role has them
+  Q_INVOKABLE QVariantList programmesOf(int row) const;
 
   void Apply(const TvState& state);
   void ApplyGuide(const TvGuide& guide);
@@ -108,6 +113,7 @@ private:
   TvState m_state;
   int m_playing{-1};
   std::unordered_map<int64_t, std::vector<TvProgramme>> m_programmes; //!< by channel key
+  std::unordered_map<int64_t, int> m_guideCounts; //!< by channel key
 };
 
 } // namespace KODI::QTUI
