@@ -1184,9 +1184,16 @@ void CQtUiHost::Impl::Update(int64_t nowMs, SFrameTimes& t)
     d.shared.registry.PollAll(*d.shared.backend, nowMs, d.state ? d.state->Revision() : 0);
   if (t.stats)
     t.polled = std::chrono::steady_clock::now();
-  d.incubation.Incubate();
-  if (d.preparing)
+  const bool incubated = d.incubation.Incubate();
+  const bool prepared = d.preparing.has_value();
+  if (prepared)
     d.Prepare(false);
+  // With pages, updates run apart from the drawing, so a page's split line has no events, poll
+  // or incubation; an update that incubated or prepared something has a line of its own.
+  if (t.split && d.presenter && (incubated || prepared))
+    fprintf(stderr, "QtUi split update: events %.3f poll %.3f incubate %.3f\n",
+            Ms(t.events - t.start), Ms(t.polled - t.events),
+            Ms(std::chrono::steady_clock::now() - t.polled));
 }
 
 void CQtUiHost::Impl::FollowSubtitles()
