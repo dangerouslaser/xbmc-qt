@@ -117,9 +117,21 @@ void CEarlyKeys::OnMainKey(uint64_t seq, bool done)
   }
 }
 
+void CEarlyKeys::Notify(const Observable& obs, const ObservableMessage msg)
+{
+  if (msg != ObservableMessageButtonMapsChanged)
+    return;
+  std::lock_guard lock(m_mutex);
+  // made again by the next Update()
+  m_tables.clear();
+  m_toLearn.clear();
+}
+
 void CEarlyKeys::SetOn(std::function<void()> wake)
 {
   const bool on = static_cast<bool>(wake);
+  if (on && !CServiceBroker::GetInputManager().IsObserving(*this))
+    CServiceBroker::GetInputManager().RegisterObserver(this);
   {
     std::lock_guard lock(m_queueMutex);
     m_wake = std::move(wake);

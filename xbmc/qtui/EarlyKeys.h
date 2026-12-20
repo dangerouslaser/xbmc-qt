@@ -12,6 +12,7 @@
 #include "input/keyboard/Key.h"
 #include "input/keyboard/KeyboardStat.h"
 #include "input/keymaps/ButtonStat.h"
+#include "utils/Observer.h"
 #include "windowing/XBMC_events.h"
 
 #include <atomic>
@@ -37,7 +38,7 @@ namespace KODI::QTUI
  * moves' keys there, and what the main loop gave other keys. Each key's verdict is compared
  * with what the main loop did with it, and counted.
  */
-class CEarlyKeys : public KODI::INPUT::IEarlyInput
+class CEarlyKeys : public KODI::INPUT::IEarlyInput, public Observer
 {
 public:
   enum class Verdict
@@ -56,6 +57,9 @@ public:
   void OnPortKey(uint64_t seq, const XBMC_Event& event) override;
   void OnCecKey(uint64_t seq, const CKey& key) override;
   void OnMainKey(uint64_t seq, bool done) override;
+
+  // Observer: the keymaps changed
+  void Notify(const Observable& obs, const ObservableMessage msg) override;
 
   /*!
    * \brief Main thread: keys go to the taps, and \p wake makes the Qt thread call Process(); empty
