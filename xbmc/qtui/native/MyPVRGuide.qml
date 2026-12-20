@@ -37,10 +37,50 @@ FocusScope {
             pan.to = t
             pan.start()
         }
-        if (t < wantedFrom + halfHour || t + span > wantedTo - halfHour)
+        if (t < wantedFrom + 4 * halfHour || t + span > wantedTo - 4 * halfHour)
             wantGuide()
     }
     readonly property real nowX: x0 + (now - viewStart) * pxPerMs
+
+    // The cells are placed from a fixed origin, so that panning moves only
+    // the rows' strips. A row keeps the cells of the time in view, and of
+    // where a pan is going, and an hour either side; it changes by half
+    // hours.
+    property real origin: 0
+    Component.onCompleted: origin = Math.floor(now / halfHour) * halfHour - 48 * 60 * minute
+    readonly property real keptFrom: Math.floor(Math.min(viewStart, viewTarget) / halfHour) * halfHour - 2 * halfHour
+    readonly property real keptTo: Math.ceil(Math.max(viewStart, viewTarget) / halfHour) * halfHour + span + 2 * halfHour
+    readonly property string kept: keptFrom + "-" + keptTo
+    readonly property real targetX: (viewTarget - origin) * pxPerMs
+    readonly property int nowMinute: Math.floor(now / minute)
+
+    // The rows' pending cells, placed a few milliseconds a frame (less while
+    // a key is held), the focused row first and then outward.
+    property bool held: false
+    Delay { id: heldEnd; interval: 250; onTriggered: win.held = false }
+    property var filling: []
+    function fill(row) {
+        if (filling.indexOf(row) < 0)
+            filling.push(row)
+        filler.running = true
+    }
+    FrameAnimation {
+        id: filler
+        onTriggered: {
+            const until = Date.now() + (win.held ? 1 : 2)
+            const at = list.currentIndex
+            // while the list runs, only the rows on screen
+            const top = list.contentY, bottom = top + list.height
+            const rows = win.filling.filter(r => r && r.pending && r.pending.length > 0
+                                                 && (!win.fast || r.y + r.height > top && r.y < bottom))
+            rows.sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at))
+            for (const r of rows)
+                if (!r.work(until) || Date.now() >= until)
+                    break
+            win.filling = win.filling.filter(r => r && r.pending && r.pending.length > 0)
+            running = win.filling.length > 0
+        }
+    }
 
     // Focus: a channel row and one of its programmes, by id so that a guide
     // update keeps it; by its time while the row has no such programme. Up
@@ -92,6 +132,8 @@ FocusScope {
         tv.want(first - rows, first + 2 * rows, wantedFrom, wantedTo)
     }
     Delay { id: wantLater; interval: 120; onTriggered: win.wantGuide() }
+    // while a key is held, for where the list is going
+    Delay { id: wantHeld; interval: 150; onTriggered: win.wantGuide() }
 
     TvModel {
         id: tv
@@ -182,6 +224,10 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
+        if (event.isAutoRepeat) {
+            held = true
+            heldEnd.restart()
+        }
         if (groups.open) {
             groups.key(event)
             event.accepted = true
@@ -452,6 +498,7 @@ FocusScope {
         model: tv
         interactive: false
         cacheBuffer: 160
+        reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
         highlightRangeMode: ListView.NoHighlightRange
         highlightFollowsCurrentItem: false
@@ -478,6 +525,8 @@ FocusScope {
             }
             if (!win.fast)
                 wantLater.restart()
+            else if (!wantHeld.running)
+                wantHeld.restart()
         }
         NumberAnimation { id: scroll; target: list; property: "contentY"; duration: 160; easing.type: Easing.OutCubic }
 
@@ -491,41 +540,130 @@ FocusScope {
             required property bool recording
             required property var programmes
             readonly property bool current: ListView.isCurrentItem
-            // What is in view, by two-hour blocks. The cells follow it by
-            // difference, so that panning makes only the cells that come into
-            // view and a guide update changes only the cells it changes.
-            readonly property real block: Math.floor(win.viewStart / (4 * win.halfHour)) * 4 * win.halfHour
-            ListModel { id: cells }
-            function updateCells() {
-                const from = block - win.halfHour, to = block + win.span + 6 * win.halfHour
-                const next = programmes.filter(p => p.end > from && p.start < to)
-                    .map(p => ({ pid: p.id, start: p.start, end: p.end, title: p.title, playable: p.playable, timer: p.timer }))
-                let first = 0
-                while (first < cells.count && (first >= next.length || cells.get(first).end <= next[0].start))
-                    ++first
-                if (first > 0)
-                    cells.remove(0, first)
-                let k = 0
-                if (cells.count > 0)
-                    for (const start = cells.get(0).start; k < next.length && next[k].start < start; ++k)
-                        cells.insert(k, next[k])
-                for (; k < next.length && k < cells.count; ++k) {
-                    const c = cells.get(k), n = next[k]
-                    if (c.pid !== n.pid || c.start !== n.start) {
-                        cells.remove(k, cells.count - k)
-                        break
-                    }
-                    if (c.end !== n.end || c.title !== n.title || c.playable !== n.playable || c.timer !== n.timer)
-                        cells.set(k, n)
+            // The cells of the time kept (win.keptFrom to win.keptTo), by id:
+            // pooled, so that panning and a new channel reuse them, and
+            // placed by the window's filler a few at a time, nearest the
+            // focus first.
+            property var cells: ({})
+            property var spare: []
+            property var spareLabels: []
+            property var pending: []
+            property Item litCell: null
+            function update() {
+                const list = programmes
+                const from = win.keptFrom, to = win.keptTo
+                let lo = 0, hi = list.length
+                while (lo < hi) {
+                    const m = (lo + hi) >> 1
+                    if (list[m].end > from)
+                        hi = m
+                    else
+                        lo = m + 1
                 }
-                if (cells.count > next.length)
-                    cells.remove(next.length, cells.count - next.length)
-                for (; k < next.length; ++k)
-                    cells.append(next[k])
+                const kept = {}
+                const todo = []
+                for (let i = lo; i < list.length && list[i].start < to; ++i) {
+                    const p = list[i]
+                    kept[p.id] = true
+                    const c = cells[p.id]
+                    if (!c || c.start !== p.start || c.end !== p.end || c.title !== p.title
+                            || c.playable !== p.playable || c.timer !== p.timer)
+                        todo.push(p)
+                }
+                for (const id in cells)
+                    if (!kept[id])
+                        release(id)
+                // what is in view first, then outward from it
+                const a = win.viewTarget, b = win.viewTarget + win.span
+                const away = p => p.end <= a ? a - p.end : p.start >= b ? p.start - b : 0
+                todo.sort((p, q) => away(p) - away(q))
+                pending = todo
+                if (todo.length > 0)
+                    win.fill(channel)
             }
-            onProgrammesChanged: updateCells()
-            onBlockChanged: updateCells()
-            Component.onCompleted: updateCells()
+            function release(id) {
+                const c = cells[id]
+                delete cells[id]
+                c.visible = false
+                if (c === litCell)
+                    litCell = null
+                if (c.label) {
+                    c.label.cell = null
+                    spareLabels.push(c.label)
+                    c.label = null
+                }
+                spare.push(c)
+            }
+            // Places what is pending, one at least, until the time given
+            // (Date.now()); true when nothing is left.
+            function work(until) {
+                while (pending.length > 0) {
+                    place(pending.shift())
+                    if (Date.now() >= until)
+                        return pending.length === 0
+                }
+                return true
+            }
+            function place(p) {
+                let c = cells[p.id]
+                if (!c) {
+                    c = spare.length > 0 ? spare.pop() : cellMaker.createObject(strip)
+                    cells[p.id] = c
+                }
+                c.start = p.start
+                c.end = p.end
+                c.title = p.title
+                c.playable = p.playable
+                c.timer = p.timer
+                c.past = p.end <= win.now
+                c.lit = p.id === litId
+                if (c.lit)
+                    litCell = c
+                c.visible = true
+                // a title only where one fits
+                const wide = (p.end - p.start) * win.pxPerMs - 4 - 14 > 48
+                if (wide && !c.label) {
+                    c.label = spareLabels.length > 0 ? spareLabels.pop() : labelMaker.createObject(titles)
+                    c.label.cell = c
+                } else if (!wide && c.label) {
+                    c.label.cell = null
+                    spareLabels.push(c.label)
+                    c.label = null
+                }
+            }
+            readonly property string kept: win.kept
+            onKeptChanged: update()
+            onProgrammesChanged: update()
+            Component.onCompleted: update()
+            ListView.onReused: update()
+            ListView.onPooled: pending = []
+            readonly property int nowMinute: win.nowMinute
+            onNowMinuteChanged: {
+                for (const id in cells) {
+                    const c = cells[id]
+                    c.past = c.end <= win.now
+                }
+            }
+            onLitIdChanged: {
+                if (litCell)
+                    litCell.lit = false
+                litCell = cells[litId] || null
+                if (litCell)
+                    litCell.lit = true
+            }
+            // the programme on now
+            readonly property var onNow: {
+                const list = programmes, t = win.now
+                let lo = 0, hi = list.length
+                while (lo < hi) {
+                    const m = (lo + hi) >> 1
+                    if (list[m].end > t)
+                        hi = m
+                    else
+                        lo = m + 1
+                }
+                return lo < list.length && list[lo].start <= t ? list[lo] : null
+            }
             width: list.width
             height: 72
 
@@ -569,11 +707,9 @@ FocusScope {
                 }
             }
 
-            // The cells, laid out once per block on a strip that pans. A title
-            // that starts left of the view is drawn from where the view's left
-            // edge is going, which changes once a step rather than every frame.
-            readonly property real viewLeft: (win.viewStart - block) * win.pxPerMs
-            readonly property real targetLeft: (win.viewTarget - block) * win.pxPerMs
+            // The cells on a strip that pans; a title that starts left of the
+            // view is drawn from where the view's left edge is going, which
+            // changes once a step rather than every frame.
             readonly property real litId: current && win.focused !== null && !groups.open && win.headerFocus < 0
                                           ? win.focused.id : -1
             Item {
@@ -582,72 +718,86 @@ FocusScope {
                 height: parent.height
                 clip: true
                 Item {
-                    x: -channel.viewLeft
+                    id: strip
+                    x: -(win.viewStart - win.origin) * win.pxPerMs
                     height: parent.height
-                    Repeater {
-                        model: cells
-                        Rectangle {
-                            id: cell
-                            required property real pid
-                            required property real start
-                            required property real end
-                            required property string title
-                            required property bool playable
-                            required property bool timer
-                            readonly property bool lit: pid === channel.litId
-                            readonly property bool past: end <= win.now
-                            readonly property bool dim: past && !playable
-                            readonly property real inset: Math.max(14, channel.targetLeft - x + 14)
-                            x: (start - channel.block) * win.pxPerMs
-                            width: Math.max((end - start) * win.pxPerMs - 4, 0)
-                            height: parent.height
-                            color: lit ? Style.accent : past ? "#90141c20" : "#c01c2a30"
-                            // too narrow for a title: no text at all, rather than a row of ellipses
-                            readonly property bool labelled: width - inset > 48
-                            Text {
-                                visible: cell.labelled
-                                x: cell.inset
-                                y: 9
-                                width: cell.width - cell.inset - 10 - (cell.timer ? 22 : 0)
-                                text: cell.title
-                                font.family: Style.font
-                                font.pixelSize: 23
-                                elide: Text.ElideRight
-                                color: cell.lit ? Style.text : cell.dim ? "#70f0f0f0" : "#e8f0f0f0"
-                            }
-                            Text {
-                                visible: cell.labelled
-                                x: cell.inset
-                                y: 40
-                                width: cell.width - cell.inset - 10
-                                text: Style.clockOf(cell.start)
-                                font.family: Style.font
-                                font.pixelSize: 18
-                                elide: Text.ElideRight
-                                color: cell.lit ? Style.text : cell.dim ? "#50f0f0f0" : Style.dimText
-                            }
-                            // a timer on it
-                            Rectangle {
-                                visible: cell.timer
-                                anchors.right: parent.right
-                                anchors.rightMargin: 12
-                                y: 16
-                                width: 12
-                                height: 12
-                                radius: 6
-                                color: cell.lit ? Style.text : "#ff4040"
-                            }
-                            // on now: how far
-                            Rectangle {
-                                visible: !cell.past && cell.start <= win.now
-                                y: parent.height - 4
-                                width: parent.width * (win.now - cell.start) / (cell.end - cell.start)
-                                height: 4
-                                color: cell.lit ? Style.text : Style.accent
-                            }
-                        }
+                    // on now: how far
+                    Rectangle {
+                        z: 1
+                        visible: channel.onNow !== null
+                        x: channel.onNow ? (channel.onNow.start - win.origin) * win.pxPerMs : 0
+                        y: parent.height - 4
+                        width: channel.onNow ? Math.max(Math.min((win.now - channel.onNow.start) * win.pxPerMs,
+                                                                 (channel.onNow.end - channel.onNow.start) * win.pxPerMs - 4), 0) : 0
+                        height: 4
+                        color: channel.onNow && channel.onNow.id === channel.litId ? Style.text : Style.accent
+                    }
+                    Item {
+                        id: titles
+                        z: 2
                     }
                 }
+            }
+        }
+    }
+
+    // A cell of the guide, and the title of one wide enough for it.
+    Component {
+        id: cellMaker
+        Rectangle {
+            property real start
+            property real end
+            property string title
+            property bool playable
+            property bool timer
+            property bool past
+            property bool lit
+            property Item label: null
+            readonly property bool dim: past && !playable
+            visible: false
+            x: (start - win.origin) * win.pxPerMs
+            width: Math.max((end - start) * win.pxPerMs - 4, 0)
+            height: 72
+            color: lit ? Style.accent : past ? "#90141c20" : "#c01c2a30"
+            // a timer on it
+            Rectangle {
+                visible: parent.timer
+                x: parent.width - 24
+                y: 16
+                width: 12
+                height: 12
+                radius: 6
+                color: parent.lit ? Style.text : "#ff4040"
+            }
+        }
+    }
+    Component {
+        id: labelMaker
+        Item {
+            id: label
+            property Item cell: null
+            readonly property real inset: cell ? Math.max(14, win.targetX - cell.x + 14) : 0
+            // too narrow for a title: no text at all, rather than a row of ellipses
+            visible: cell !== null && cell.width - inset > 48
+            x: cell ? cell.x + inset : 0
+            width: cell ? cell.width - inset - 10 : 0
+            Text {
+                y: 9
+                width: parent.width - (label.cell && label.cell.timer ? 22 : 0)
+                text: label.cell ? label.cell.title : ""
+                font.family: Style.font
+                font.pixelSize: 23
+                elide: Text.ElideRight
+                color: !label.cell ? Style.text : label.cell.lit ? Style.text : label.cell.dim ? "#70f0f0f0" : "#e8f0f0f0"
+            }
+            Text {
+                y: 40
+                width: parent.width
+                text: label.cell ? Style.clockOf(label.cell.start) : ""
+                font.family: Style.font
+                font.pixelSize: 18
+                elide: Text.ElideRight
+                color: !label.cell ? Style.dimText : label.cell.lit ? Style.text : label.cell.dim ? "#50f0f0f0" : Style.dimText
             }
         }
     }
