@@ -22,6 +22,8 @@ struct SBufferMemory;
 void* CreateEglImage(void* eglDisplay, const BufferInfo& info);
 //! A GL_TEXTURE_2D of the current context bound to \p eglImage; 0 on failure.
 unsigned int CreateImageTexture(void* eglImage);
+//! Makes and deletes a 2 MiB texture of the current context; see the caller in CQtUi.
+void FreeDriverBuffer();
 
 /*!
  * \brief The host's Vulkan-mode buffers as OpenGL ES textures of the caller's context, for

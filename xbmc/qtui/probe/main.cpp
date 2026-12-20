@@ -2632,6 +2632,16 @@ int main(int argc, char** argv)
   int64_t now = 1000;
   Check(host.Frame(now), "the first frame draws");
   Check(HostState::Get() == before, "host context, surface and GL state are untouched");
+  {
+    const auto start = std::chrono::steady_clock::now();
+    FreeDriverBuffer();
+    glFinish();
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    Check(ms < 5 && HostState::Get() == before,
+          "freeing a driver buffer takes under 5 ms and leaves the GL state as it was",
+          std::to_string(ms) + " ms");
+  }
 
   // The readback changes host state on purpose from here on.
   glDisable(GL_SCISSOR_TEST);

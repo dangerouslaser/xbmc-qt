@@ -196,6 +196,7 @@ private:
   std::shared_ptr<INFO::InfoBool> m_offCondition;
   std::shared_ptr<INFO::InfoBool> m_nativeOffCondition;
   bool m_nativeOff{false};
+  std::chrono::steady_clock::time_point m_freeDriverBufferAt{};
   int m_inputWindow{-1};
   int m_earlyKeysWindow{-1}; //!< the input window m_earlyKeys was read for
   bool m_earlyKeys{false}; //!< whether its early keys are observed

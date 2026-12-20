@@ -107,6 +107,18 @@ unsigned int KODI::QTUI::CreateImageTexture(void* eglImage)
   return texture;
 }
 
+void KODI::QTUI::FreeDriverBuffer()
+{
+  GLint bound = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+  GLuint texture = 0;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1024, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bound));
+  glDeleteTextures(1, &texture);
+}
+
 unsigned int CQtUiGlImport::Texture(const CQtUiBuffer& buffer)
 {
   auto stale = std::remove_if(m_entries.begin(), m_entries.end(), [this](SEntry& entry) {

@@ -15,6 +15,7 @@
 #include "ServiceBroker.h"
 #include "addons/Skin.h"
 #include "application/ApplicationComponents.h"
+#include "application/ApplicationPlayer.h"
 #include "application/ApplicationPowerHandling.h"
 #include "dialogs/GUIDialogKaiToast.h"
 #include "filesystem/SpecialProtocol.h"
@@ -865,6 +866,19 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
       return false;
     Reset();
     return true;
+  }
+
+  // A workaround: Mesa's amdgpu driver destroys the buffers its cache holds (the video
+  // decoder's, about 290 MB at 4K) only when it frees another one 0.5 s or more after them,
+  // and while Qt draws the menus Kodi's GL frees none. So it frees one, 5 s after video.
+  const auto now = std::chrono::steady_clock::now();
+  if (CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>()->IsPlayingVideo())
+    m_freeDriverBufferAt = now + std::chrono::seconds(5);
+  else if (m_freeDriverBufferAt != std::chrono::steady_clock::time_point{} &&
+           now >= m_freeDriverBufferAt)
+  {
+    FreeDriverBuffer();
+    m_freeDriverBufferAt = {};
   }
 
   bool changed = false;
