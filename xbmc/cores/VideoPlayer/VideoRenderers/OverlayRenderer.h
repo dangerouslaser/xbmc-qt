@@ -192,6 +192,8 @@ namespace OVERLAY {
     };
 
     void Render(COverlay* o);
+    //! Where \p o is drawn on screen, for the current video rect and settings.
+    SRenderState PlaceOverlay(const COverlay& o) const;
     std::shared_ptr<COverlay> Convert(SElement& e);
     // Build a COverlay (cached or freshly created) from the libass output
     // already produced by PrepareOverlays. Does not call ass_render_frame.

@@ -216,14 +216,20 @@ void CRenderer::RenderHDROverlays(int idx)
 
 void CRenderer::Render(COverlay* o)
 {
-  SRenderState state;
-  state.x = o->m_x;
-  state.y = o->m_y;
-  state.width = o->m_width;
-  state.height = o->m_height;
+  SRenderState state = PlaceOverlay(*o);
+  o->Render(state);
+}
 
-  COverlay::EPosition pos = o->m_pos;
-  COverlay::EAlign align = o->m_align;
+SRenderState CRenderer::PlaceOverlay(const COverlay& o) const
+{
+  SRenderState state;
+  state.x = o.m_x;
+  state.y = o.m_y;
+  state.width = o.m_width;
+  state.height = o.m_height;
+
+  COverlay::EPosition pos = o.m_pos;
+  COverlay::EAlign align = o.m_align;
 
   if (pos == COverlay::POSITION_RELATIVE)
   {
@@ -242,8 +248,8 @@ void CRenderer::Render(COverlay* o)
     else if (align == COverlay::ALIGN_SCREEN_AR)
     {
       // Align to screen by keeping aspect ratio to fit into the screen area
-      float source_width = o->m_source_width > 0 ? o->m_source_width : m_rs.Width();
-      float source_height = o->m_source_height > 0 ? o->m_source_height : m_rs.Height();
+      float source_width = o.m_source_width > 0 ? o.m_source_width : m_rs.Width();
+      float source_height = o.m_source_height > 0 ? o.m_source_height : m_rs.Height();
       float ratio = std::min<float>(m_rv.Width() / source_width, m_rv.Height() / source_height);
       scale_x = m_rv.Width();
       scale_y = m_rv.Height();
@@ -300,7 +306,7 @@ void CRenderer::Render(COverlay* o)
 
   state.x += GetStereoscopicDepth();
 
-  o->Render(state);
+  return state;
 }
 
 bool CRenderer::HasHDROverlay(int idx) const
