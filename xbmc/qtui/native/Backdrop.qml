@@ -3,7 +3,7 @@ import Kodi
 
 // The skin's background with the focused item's fanart crossfading over it,
 // whole and sharp in the hero area at the top right (backdrop.frag). A new
-// fanart eases in with a slow settle from a slight zoom; nothing moves once
+// fanart eases in with a short settle from a slight zoom; nothing moves once
 // it has settled. Around a fanart the background takes that fanart's
 // colour. Under the text drawn over it, a scrim in the fanart's own
 // darkest hue is as strong as that fanart needs for the text to read. glass
@@ -124,7 +124,17 @@ Item {
     property int front: 0
     property string pending
 
-    onFanartChanged: settle.restart()
+    onFanartChanged: {
+        // With none on screen, as when a window is shown, there is no
+        // moving focus to wait for.
+        const current = front === 0 ? a : b
+        if (fanart && !(current.url && current.weight > 0)) {
+            settle.stop()
+            show(fanart)
+        } else {
+            settle.restart()
+        }
+    }
 
     Delay {
         id: settle
@@ -219,7 +229,7 @@ Item {
                 property: "zoom"
                 from: 1.06
                 to: 1
-                duration: 2200
+                duration: 1000
                 easing.type: Easing.OutCubic
             }
         }
