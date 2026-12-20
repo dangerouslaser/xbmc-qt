@@ -112,6 +112,10 @@ protected:
   int Handle() const { return m_handle; }
   const ListState& State() const { return m_state; }
   const std::vector<ItemRow>& Rows() const { return m_rows; }
+  //! ApplyState() for a new generation whose rows were already fetched
+  void ApplyFetched(const ListState& state, std::vector<ItemRow>&& rows);
+  //! Whether \p rows are the model's rows, in the same order
+  bool SameRows(const std::vector<ItemRow>& rows) const;
   //! Called after the rows changed, before countChanged.
   virtual void RowsChanged() {}
   //! act() and the like do nothing while this is false.

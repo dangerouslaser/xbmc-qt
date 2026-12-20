@@ -846,6 +846,24 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
         "rows changed in the same directory signal rearranging, then rearranged",
         Join(Logs(backend, "rearranging")) + Join(Logs(backend, "rearranged")));
 
+  // The window shown again binds the same rows under a new generation: no rearranging, so the
+  // wall's tiles are not pooled; another sort keeps rearranging even when the order is the same.
+  backend.builtins.clear();
+  ++rows.generation;
+  frame();
+  check(Logs(backend, "rearranging").empty() && Logs(backend, "rearranged").empty() &&
+            Logs(backend, "change").empty() && Logs(backend, "navigating").empty(),
+        "the same rows under a new generation are no rearranging",
+        Join(Logs(backend, "rearranging")) + Join(Logs(backend, "change")));
+  backend.builtins.clear();
+  state.sort = 1;
+  ++rows.generation;
+  frame();
+  check(Logs(backend, "rearranging") == std::vector<std::string>{"3|Title12"} &&
+            Logs(backend, "rearranged") == std::vector<std::string>{"3|Title12"},
+        "another sort with the rows in the same order still rearranges",
+        Join(Logs(backend, "rearranging")) + Join(Logs(backend, "rearranged")));
+
   // Each directory has a level of its own: kept while Kodi's history can go back to it, its
   // rows a diff when it is live again; pooled, for a directory of its kind, once dropped.
   const auto levels = [&]

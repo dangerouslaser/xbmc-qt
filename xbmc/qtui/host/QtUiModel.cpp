@@ -12,6 +12,7 @@
 #include "QtUiState.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -170,6 +171,18 @@ void CItemListModel::ApplyState(const ListState& state)
     ForgetInfo();
   if (fetch && backend && m_handle >= 0)
     Apply(backend->GetListItems(m_handle));
+}
+
+void CItemListModel::ApplyFetched(const ListState& state, std::vector<ItemRow>&& rows)
+{
+  m_state = state;
+  ForgetInfo();
+  Apply(std::move(rows));
+}
+
+bool CItemListModel::SameRows(const std::vector<ItemRow>& rows) const
+{
+  return Keys(rows) == m_keys;
 }
 
 void CItemListModel::ApplyRow(const RowUpdate& update)
@@ -1037,8 +1050,13 @@ void CMediaWindow::Apply(const MediaWindowState& state)
   // another directory has a level of its own; its rows came with it
   const bool other =
       state.list.generation != 0 && (!m_live || m_live->m_directory != state.directory);
-  const bool rearrange = !other && state.list.generation != 0 &&
-                         state.list.generation != m_state.list.generation && count() > 0;
+  // the same rows again under a new generation keep their delegates where they are
+  IBackend* backend = Backend();
+  std::optional<std::vector<ItemRow>> rows;
+  if (!other && m_live && count() > 0 && state.list.generation != 0 &&
+      state.list.generation != m_live->State().generation && backend && m_handle >= 0)
+    rows = backend->GetListItems(m_handle);
+  const bool rearrange = rows && (view || options || !m_live->SameRows(*rows));
   if (other && count() > 0)
     Q_EMIT navigating(static_cast<Navigation>(state.navigation));
   if (rearrange)
@@ -1070,7 +1088,10 @@ void CMediaWindow::Apply(const MediaWindowState& state)
   {
     m_live->SetDirectory(state);
     Arrange(state.history);
-    m_live->ApplyState(state.list);
+    if (rows)
+      m_live->ApplyFetched(state.list, std::move(*rows));
+    else
+      m_live->ApplyState(state.list);
     const int row = m_live->m_currentIndex;
     if (selected && state.selected >= 0 && state.selected < m_live->count())
       m_live->m_currentIndex = state.selected;
