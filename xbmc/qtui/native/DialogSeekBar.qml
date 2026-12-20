@@ -87,6 +87,11 @@ FocusScope {
             y: parent.height - 80 - height
             width: parent.width
             following: dialog.visible && dialog.appear > 0
+            Binding {
+                target: SubtitleRoom
+                property: "seekBar"
+                value: dialog.shown ? panel.y + panel.coverTop - 16 : -1
+            }
         }
     }
 }

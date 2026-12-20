@@ -15,6 +15,8 @@ Item {
     // Something is open over the panel (a stream list): it steps back.
     property bool quiet: false
     readonly property alias bar: bar
+    // The top of what it shows, from its own top: the kicker rises above it.
+    readonly property real coverTop: kickerRow.visible ? kickerRow.y : 0
 
     readonly property var player: Kodi.player
     readonly property var item: player.item
@@ -67,6 +69,7 @@ Item {
 
     // Buffering, paused, or winding and how fast.
     Row {
+        id: kickerRow
         y: -height - 20
         spacing: 14
         visible: panel.kicker !== ""

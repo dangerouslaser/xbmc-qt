@@ -183,6 +183,12 @@ FocusScope {
         PlayerPanel {
             id: panel
             y: transportRow.y - 36 - height
+            // at rest, not where the arrival slide has it
+            Binding {
+                target: SubtitleRoom
+                property: "osd"
+                value: osd.open ? panel.y + panel.coverTop - 16 : -1
+            }
             width: parent.width
             following: osd.visible && osd.appear > 0
             scrubTarget: osd.scrub
