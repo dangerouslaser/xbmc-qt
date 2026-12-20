@@ -400,9 +400,12 @@ bar of its own. Both follow playback time only while shown, so neither
 costs a frame while closed. The OSD is native for all but a recording
 (`qtui-when`); for live TV it adds a strip of the playing channel's group
 over the bar, the programme and the timeshift buffer on one bar, and
-channel −/+ in place of previous/next. On live TV the seek bar and the
-skin's top bar are native only when they open with the OSD, else
-converted. A native window counts as processed, so a
+channel −/+ in place of previous/next. On live TV the seek bar is also
+the channel's information Kodi shows after a switch (`showInfo`) and the
+channel number being typed (`channelInput`); a switch from the strip shows
+the same in the OSD, for as long as Kodi's channel information setting
+says, then closes it. A recording keeps the converted seek bar and top
+bar. A native window counts as processed, so a
 dialog's auto-close (`SetAutoClose`, as the OSD opened by the mouse has)
 runs, and a key its QML takes restarts it, as `CGUIDialog::OnAction`
 does. `VideoFullScreen` stays converted: guilib

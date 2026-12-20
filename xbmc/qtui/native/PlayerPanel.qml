@@ -92,6 +92,40 @@ Item {
         spacing: 14
         visible: (panel.kicker !== "" || panel.live) && !panel.cleared
 
+        // The channel number being typed.
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: panel.live && panel.player.channelInput !== ""
+            width: inputRow.width + 24
+            height: 34
+            color: Style.dialog
+            border.color: Style.text
+            border.width: 2
+            Row {
+                id: inputRow
+                anchors.centerIn: parent
+                spacing: 12
+                Text {
+                    anchors.baseline: inputText.baseline
+                    text: Kodi.localize(19029)
+                    font.capitalization: Font.AllUppercase
+                    font.family: Style.boldFont
+                    font.bold: true
+                    font.pixelSize: 18
+                    font.letterSpacing: 2
+                    color: Style.dimText
+                }
+                Text {
+                    id: inputText
+                    text: panel.player.channelInput + "_"
+                    font.family: Style.boldFont
+                    font.bold: true
+                    font.pixelSize: 24
+                    font.letterSpacing: 2
+                    color: Style.text
+                }
+            }
+        }
         // At the live edge, or how far behind it.
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter

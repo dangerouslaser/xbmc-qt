@@ -1,4 +1,4 @@
-// qtui-when: !PVR.IsPlayingRecording + [!VideoPlayer.Content(LiveTV) | Window.IsActive(videoosd)]
+// qtui-when: !PVR.IsPlayingRecording
 import QtQuick
 import Kodi
 
@@ -6,8 +6,8 @@ import Kodi
 // controller: the skin's <visible> conditions open it while Kodi seeks,
 // is paused, winds or shows the time, and Kodi's seek handler does the
 // seeking; this shows where it will land. While the OSD is up, the OSD
-// draws the bar instead. Recordings keep the converted one, and live TV
-// keeps it unless it opens with the OSD.
+// draws the bar instead. On live TV it is also the channel's information
+// Kodi shows after a switch. Recordings keep the converted one.
 FocusScope {
     id: dialog
 

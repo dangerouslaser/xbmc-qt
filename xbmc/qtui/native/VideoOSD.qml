@@ -62,7 +62,7 @@ FocusScope {
     }
 
     // What has focus: "chapters" (or for live TV "channels"), "bar" or
-    // "buttons"; `button` is the focused button, `picker` the stream list
+    // "buttons", or nothing ("info") after a channel switch; `button` is the focused button, `picker` the stream list
     // open over one ("audio", "subtitle"), `chapterRow` the focused chapter,
     // `channelRow` the focused channel.
     property string region: "buttons"
@@ -87,6 +87,42 @@ FocusScope {
         channelRow = Math.max(strip.playingRow, 0)
         region = "channels"
     }
+    // A switch from the strip leaves the channel's information alone on screen,
+    // where the seek bar shows it after a switch made with the OSD closed, for
+    // as long as Kodi shows that (pvrmenu.displaychannelinfo); then the OSD
+    // closes.
+    readonly property int channelInfoSeconds: Kodi.settings.setting("pvrmenu.displaychannelinfo").value || 0
+    property bool infoShown: false
+    function switchChannel(row) {
+        channelStrip.channels.play(row)
+        if (channelInfoSeconds <= 0) {
+            Kodi.execute("Dialog.Close(VideoOSD)")
+            return
+        }
+        infoShown = player.showInfo
+        region = "info"
+        // in case Kodi's information never comes
+        switchGuard.interval = (channelInfoSeconds + 5) * 1000
+        switchGuard.restart()
+    }
+    function closeAfterSwitch() {
+        switchGuard.stop()
+        Kodi.execute("Dialog.Close(VideoOSD)")
+    }
+    Connections {
+        target: osd.player
+        function onShowInfoChanged() {
+            if (osd.player.showInfo)
+                osd.infoShown = true
+            else if (osd.region === "info" && osd.infoShown)
+                osd.closeAfterSwitch()
+        }
+    }
+    Delay {
+        id: switchGuard
+        onTriggered: if (osd.region === "info") osd.closeAfterSwitch()
+    }
+
     // Live TV can be paused and wound only in a timeshift buffer, or a stream that seeks.
     readonly property bool shifts: live && (player.canSeek || player.canPause)
     // The chapters have been shown since the OSD opened: kept to fade out.
@@ -235,7 +271,8 @@ FocusScope {
 
         PlayerPanel {
             id: panel
-            y: transportRow.y - 36 - height
+            y: (osd.region === "info" ? content.height - 80 : transportRow.y - 36) - height
+            Behavior on y { enabled: osd.region === "info"; NumberAnimation { duration: Style.move; easing.type: Easing.OutCubic } }
             // at rest, not where the arrival slide has it
             Binding {
                 target: SubtitleRoom
@@ -302,6 +339,8 @@ FocusScope {
             id: transportRow
             // the captions under the buttons end 48 px above the bottom
             y: parent.height - 48 - 30 - 10 - 84
+            opacity: osd.region === "info" ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Style.quick } }
             spacing: 18
             Repeater {
                 id: transportButtons
@@ -320,6 +359,7 @@ FocusScope {
             id: toolRow
             anchors.right: parent.right
             y: transportRow.y
+            opacity: transportRow.opacity
             spacing: 18
             Repeater {
                 id: toolButtons
@@ -485,7 +525,17 @@ FocusScope {
                          : region === "chapters" ? chapterKey(event.key)
                          : region === "channels" ? channelKey(event)
                          : region === "bar" ? barKey(event.key)
+                         : region === "info" ? infoKey(event.key)
                          : buttonKey(event.key)
+    }
+
+    // Back closes the OSD; any other key brings its controls back.
+    function infoKey(key) {
+        if (key === Qt.Key_Back)
+            return false
+        switchGuard.stop()
+        region = "buttons"
+        return true
     }
 
     function pickerKey(key) {
@@ -608,8 +658,10 @@ FocusScope {
             return true
         case Qt.Key_Return:
         case Qt.Key_Enter:
-            if (strip && channelRow !== strip.playingRow)
-                strip.channels.play(channelRow)
+            if (strip && channelRow !== strip.playingRow) {
+                switchChannel(channelRow)
+                return true
+            }
             region = player.canSeek && player.duration > 0 ? "bar" : "buttons"
             return true
         case Qt.Key_Down:
