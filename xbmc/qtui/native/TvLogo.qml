@@ -1,0 +1,38 @@
+import QtQuick
+import Kodi
+
+// A channel's logo fitted on a neutral ground: dark under a logo whose ink
+// is light (white wordmarks, most colour), light under a dark one. Its
+// initials while it has none.
+Rectangle {
+    id: logo
+
+    property string source
+    property string name
+    property real initialsSize: height * 0.38
+
+    readonly property bool shown: image.status === Image.Ready
+    // The ink's mean relative luminance (alpha weighted); past 0.19 a dark
+    // ground contrasts more than a light one.
+    readonly property bool light: !shown || (Kodi.imageTone(source, Qt.rect(0, 0, 1, 1)) || { luminance: 1 }).luminance > 0.19
+
+    color: light ? "#2a3439" : "#cfd5d8"
+
+    Image {
+        id: image
+        anchors.fill: parent
+        anchors.margins: Math.round(logo.height * 0.1)
+        fillMode: Image.PreserveAspectFit
+        sourceSize: Qt.size(width, height)
+        source: logo.source !== "" && width > 0 ? Kodi.image(logo.source) : ""
+    }
+    Text {
+        anchors.centerIn: parent
+        visible: !logo.shown
+        text: logo.name.split(/\s+/).filter(w => w).slice(0, 2).map(w => w[0]).join("").toUpperCase()
+        font.family: Style.boldFont
+        font.bold: true
+        font.pixelSize: logo.initialsSize
+        color: Style.text
+    }
+}

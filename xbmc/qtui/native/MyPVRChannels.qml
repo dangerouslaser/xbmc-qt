@@ -1,0 +1,571 @@
+import QtQuick
+import Kodi
+
+// TV channels (and radio's): the group's channels with what is on, the focused
+// one's programme and what comes after it. Left opens the groups; Up from the
+// first channel the header, which also goes to the guide.
+FocusScope {
+    id: win
+
+    property bool open
+
+    readonly property bool radio: kodiWindowId === 10705
+    readonly property real now: Kodi.clock.now.getTime()
+
+    // What the focused row shows, from its delegate.
+    readonly property Item row: list.currentItem
+    readonly property var programmes: row ? row.programmes : []
+    readonly property int nowIndex: programmeAt(programmes, now)
+    readonly property var current: nowIndex >= 0 ? programmes[nowIndex] : null
+
+    property int headerFocus: -1
+    property string digits: ""
+
+    function programmeAt(list, time) {
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].start <= time && time < list[i].end)
+                return i
+        return -1
+    }
+    function progress(p) {
+        return p ? Math.min(Math.max((now - p.start) / (p.end - p.start), 0), 1) : 0
+    }
+    function minutesLeft(p) {
+        return Math.ceil(Math.max(p.end - now, 0) / 60000) + " min left"
+    }
+
+    // The programmes of the rows on screen and a page around them, from now
+    // on: asked for once the list rests.
+    property real wantedFrom: 0
+    function wantGuide() {
+        const first = Math.floor(list.contentY / list.stride)
+        const rows = Math.ceil(list.height / list.stride)
+        wantedFrom = now
+        tv.want(first - rows, first + 2 * rows, now, now + 8 * 3600000)
+    }
+    Delay { id: wantLater; interval: 120; onTriggered: win.wantGuide() }
+    onNowChanged: if (now - wantedFrom > 30 * 60000) wantGuide()
+
+    TvModel {
+        id: tv
+        radio: win.radio
+        onChannelsReset: {
+            list.currentIndex = -1
+            list.contentY = 0
+            list.currentIndex = Math.max(tv.playing, 0)
+            win.wantGuide()
+        }
+    }
+
+    // Held Up/Down as the library's lists: from 10 rows a second to 30, or the
+    // list in 7 seconds, over 3 seconds held.
+    property bool fast: false
+    property int lastHold: 0
+    property real heldRows: 0
+    function stepsHeld(event) {
+        const hold = Kodi.holdTime
+        if (!event.isAutoRepeat || hold <= 100) {
+            lastHold = hold
+            heldRows = 0
+            return 1
+        }
+        fast = true
+        fastEnd.restart()
+        const speed = Math.min(1, (hold - 100) / 2900)
+        const duration = Math.min(Math.max(0, hold - lastHold), 50)
+        lastHold = hold
+        const most = Math.max(duration * 0.03, duration * 0.001 * tv.count / 7)
+        heldRows += Math.max(duration * 0.01, speed * most)
+        const steps = Math.floor(heldRows)
+        heldRows -= steps
+        return steps
+    }
+    Delay { id: fastEnd; interval: 250; onTriggered: { win.fast = false; wantLater.restart() } }
+
+    // A channel number typed: that channel, once the digits rest.
+    Delay {
+        id: digitsDone
+        interval: 1500
+        onTriggered: {
+            const i = tv.indexOfNumber(win.digits)
+            if (i >= 0)
+                list.currentIndex = i
+            win.digits = ""
+        }
+    }
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (!win.activeFocus || groups.open)
+                return
+            const id = action.id
+            // REMOTE_0..9; next and previous channel group
+            if (id >= 58 && id <= 67) {
+                win.digits = (win.digits + (id - 58)).slice(-5)
+                digitsDone.restart()
+                action.accepted = true
+            } else if (id === 186 || id === 187) {
+                const i = tv.groups.findIndex(g => g.id === tv.group)
+                const n = tv.groups.length
+                if (n > 0)
+                    tv.group = tv.groups[(i + (id === 186 ? 1 : n - 1)) % n].id
+                action.accepted = true
+            }
+        }
+    }
+
+    Keys.onPressed: event => {
+        if (groups.open) {
+            groups.key(event)
+            event.accepted = true
+            return
+        }
+        if (headerFocus >= 0) {
+            event.accepted = true
+            switch (event.key) {
+            case Qt.Key_Left: headerFocus = Math.max(headerFocus - 1, 0); break
+            case Qt.Key_Right: headerFocus = Math.min(headerFocus + 1, 2); break
+            case Qt.Key_Down: case Qt.Key_Back: headerFocus = -1; break
+            case Qt.Key_Return: case Qt.Key_Enter:
+                if (headerFocus === 2)
+                    groups.show()
+                else if (headerFocus === 1)
+                    Kodi.execute(win.radio ? "ActivateWindow(RadioGuide)" : "ActivateWindow(TVGuide)")
+                break
+            default: event.accepted = false
+            }
+            return
+        }
+        event.accepted = true
+        switch (event.key) {
+        case Qt.Key_Up:
+            if (list.currentIndex <= 0 && !event.isAutoRepeat) {
+                headerFocus = 2
+                break
+            }
+            // fall through
+        case Qt.Key_Down: {
+            const steps = stepsHeld(event) * (event.key === Qt.Key_Down ? 1 : -1)
+            list.currentIndex = Math.min(Math.max(list.currentIndex + steps, 0), tv.count - 1)
+            break
+        }
+        case Qt.Key_PageUp:
+        case Qt.Key_PageDown: {
+            const page = Math.floor(list.height / list.stride)
+            list.currentIndex = Math.min(Math.max(list.currentIndex + (event.key === Qt.Key_PageDown ? page : -page), 0), tv.count - 1)
+            break
+        }
+        case Qt.Key_Home: list.currentIndex = 0; break
+        case Qt.Key_End: list.currentIndex = tv.count - 1; break
+        case Qt.Key_Left: groups.show(); break
+        case Qt.Key_Return: case Qt.Key_Enter: tv.act(list.currentIndex, 0, "select"); break
+        case Qt.Key_Info: tv.act(list.currentIndex, 0, "info"); break
+        case Qt.Key_Menu: tv.act(list.currentIndex, 0, "menu"); break
+        default: event.accepted = false
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0; color: "#1b2a30" }
+            GradientStop { position: 1; color: "#0d1418" }
+        }
+    }
+
+    TvHeader {
+        x: 80
+        y: 14
+        visible: !groups.open
+        guide: false
+        groupName: tv.groupName
+        groupCount: tv.count
+        position: tv.count > 0 ? (list.currentIndex + 1) + " of " + tv.count : ""
+        focused: win.headerFocus
+    }
+    Text {
+        anchors.right: parent.right
+        anchors.rightMargin: 80
+        y: 6
+        text: Style.clockOf(win.now)
+        font.family: Style.thinFont
+        font.pixelSize: 64
+        color: Style.text
+    }
+
+    // The focused channel: what is on, how far, and what comes after.
+    Item {
+        id: details
+        x: 80
+        y: 150
+        width: 540
+        height: 890
+        visible: win.row !== null
+        opacity: win.fast ? 0.15 : 1
+        Behavior on opacity { NumberAnimation { duration: Style.quick } }
+
+        TvLogo {
+            width: 256
+            height: 160
+            source: win.row ? win.row.icon : ""
+            name: win.row ? win.row.name : ""
+        }
+        Row {
+            y: 188
+            spacing: 14
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: win.row ? win.row.number + "   " + win.row.name : ""
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 22
+                font.letterSpacing: 2
+                font.capitalization: Font.AllUppercase
+                color: Style.dimText
+            }
+            Badge {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: list.currentIndex === tv.playing
+                text: "PLAYING"
+            }
+        }
+        Text {
+            id: title
+            y: 226
+            width: parent.width
+            text: win.current ? win.current.title : win.row ? win.row.name : ""
+            font.family: Style.boldFont
+            font.bold: true
+            font.pixelSize: 46
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Style.text
+        }
+        Column {
+            id: facts
+            anchors.top: title.bottom
+            anchors.topMargin: 12
+            width: parent.width
+            spacing: 12
+            Row {
+                spacing: 18
+                Text {
+                    text: win.current ? Style.clockOf(win.current.start) + " \u2013 " + Style.clockOf(win.current.end) : ""
+                    font.family: Style.font
+                    font.pixelSize: 24
+                    color: Style.text
+                }
+                Text {
+                    text: win.current ? win.minutesLeft(win.current) : ""
+                    font.family: Style.font
+                    font.pixelSize: 24
+                    color: Style.accent
+                }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: win.row !== null && win.row.archive
+                    width: catchupText.width + 20
+                    height: 28
+                    color: "transparent"
+                    border.color: Style.dimText
+                    border.width: 2
+                    Text {
+                        id: catchupText
+                        anchors.centerIn: parent
+                        text: "CATCHUP"
+                        font.family: Style.boldFont
+                        font.bold: true
+                        font.pixelSize: 15
+                        font.letterSpacing: 1.5
+                        color: Style.dimText
+                    }
+                }
+            }
+            Rectangle {
+                visible: win.current !== null
+                width: 360
+                height: 5
+                color: "#38ffffff"
+                Rectangle {
+                    width: parent.width * win.progress(win.current)
+                    height: parent.height
+                    color: Style.accent
+                }
+            }
+            Text {
+                width: parent.width
+                text: win.current ? win.current.plot : ""
+                font.family: Style.font
+                font.pixelSize: 24
+                lineHeight: 1.15
+                wrapMode: Text.WordWrap
+                maximumLineCount: 4
+                elide: Text.ElideRight
+                color: "#d8f0f0f0"
+            }
+        }
+        Column {
+            anchors.top: facts.bottom
+            anchors.topMargin: 34
+            width: parent.width
+            spacing: 10
+            visible: next.count > 0
+            Text {
+                text: Kodi.localize(19031)
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 20
+                font.letterSpacing: 2
+                font.capitalization: Font.AllUppercase
+                color: Style.dimText
+            }
+            Repeater {
+                id: next
+                model: win.nowIndex >= 0 ? win.programmes.slice(win.nowIndex + 1, win.nowIndex + 5) : []
+                Row {
+                    required property var modelData
+                    Text {
+                        width: 150
+                        text: Style.clockOf(modelData.start)
+                        font.family: Style.font
+                        font.pixelSize: 24
+                        color: Style.dimText
+                    }
+                    Text {
+                        width: 390
+                        text: modelData.title
+                        font.family: Style.font
+                        font.pixelSize: 24
+                        elide: Text.ElideRight
+                        color: Style.text
+                    }
+                }
+            }
+        }
+    }
+
+    // The group's channels.
+    ListView {
+        id: list
+        x: 700
+        y: 150
+        width: 1140
+        height: 890
+        clip: true
+        spacing: 8
+        model: tv
+        highlightRangeMode: ListView.NoHighlightRange
+        highlightFollowsCurrentItem: false
+        boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 200
+        interactive: false
+
+        // The focused row stays two rows from the top and three from the
+        // bottom; scrolled there at once while a key is held or a page away.
+        readonly property real stride: 96
+        onCurrentIndexChanged: {
+            if (currentIndex < 0)
+                return
+            const top = currentIndex * stride
+            let to = contentY
+            if (top < contentY + 2 * stride)
+                to = top - 2 * stride
+            else if (top + stride > contentY + height - 3 * stride)
+                to = top + stride - height + 3 * stride
+            to = Math.max(0, Math.min(to, count * stride - spacing - height))
+            scroll.stop()
+            if (win.fast || Math.abs(to - contentY) > height) {
+                contentY = to
+            } else if (to !== contentY) {
+                scroll.to = to
+                scroll.start()
+            }
+            if (!win.fast)
+                wantLater.restart()
+        }
+        NumberAnimation { id: scroll; target: list; property: "contentY"; duration: 160; easing.type: Easing.OutCubic }
+
+        delegate: Item {
+            id: channel
+            required property int index
+            required property string number
+            required property string name
+            required property string icon
+            required property bool archive
+            required property bool recording
+            required property var programmes
+            readonly property bool lit: ListView.isCurrentItem && !groups.open && win.headerFocus < 0
+            readonly property var current: {
+                const i = win.programmeAt(programmes, win.now)
+                return i >= 0 ? programmes[i] : null
+            }
+            width: list.width
+            height: 88
+
+            Rectangle {
+                anchors.fill: parent
+                color: channel.lit ? Style.accent : "#b0182226"
+            }
+            // the channel that plays
+            Rectangle {
+                width: 6
+                height: parent.height
+                visible: channel.index === tv.playing
+                color: channel.lit ? Style.text : Style.accent
+            }
+            TvLogo {
+                x: 18
+                y: 8
+                width: 120
+                height: 72
+                source: channel.icon
+                name: channel.name
+                initialsSize: 26
+            }
+            Text {
+                x: 156
+                y: 14
+                width: 80
+                text: channel.number
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 26
+                color: channel.lit ? Style.text : Style.accent
+            }
+            Text {
+                x: 238
+                y: 12
+                width: 512
+                text: channel.name
+                font.family: Style.font
+                font.pixelSize: 28
+                elide: Text.ElideRight
+                color: Style.text
+            }
+            Text {
+                x: 238
+                y: 48
+                width: 592
+                text: channel.current ? channel.current.title : ""
+                font.family: Style.font
+                font.pixelSize: 23
+                elide: Text.ElideRight
+                color: channel.lit ? Style.text : "#c8f0f0f0"
+            }
+            Text {
+                anchors.right: parent.right
+                anchors.rightMargin: 24
+                y: 16
+                text: channel.current ? win.minutesLeft(channel.current) : ""
+                font.family: Style.font
+                font.pixelSize: 22
+                color: channel.lit ? Style.text : Style.dimText
+            }
+            Text {
+                anchors.right: parent.right
+                anchors.rightMargin: 24
+                y: 50
+                visible: channel.archive || channel.recording
+                text: channel.recording ? "REC" : "CATCHUP"
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 15
+                font.letterSpacing: 1.5
+                color: channel.lit ? Style.text : channel.recording ? "#ff4040" : Style.dimText
+            }
+            Rectangle {
+                visible: channel.current !== null
+                x: 238
+                y: parent.height - 5
+                width: 592
+                height: 3
+                color: channel.lit ? "#50ffffff" : "#26ffffff"
+                Rectangle {
+                    width: parent.width * win.progress(channel.current)
+                    height: parent.height
+                    color: channel.lit ? Style.text : Style.accent
+                }
+            }
+        }
+    }
+
+    // Where the list is, on its right edge.
+    Rectangle {
+        x: 1852
+        y: 150
+        width: 4
+        height: 890
+        visible: list.contentHeight > list.height
+        color: "#20ffffff"
+        Rectangle {
+            width: parent.width
+            height: Math.max(40, parent.height * list.height / Math.max(list.contentHeight, 1))
+            y: (parent.height - height) * Math.min(Math.max(list.contentY / Math.max(list.contentHeight - list.height, 1), 0), 1)
+            color: win.fast ? Style.accent : Style.dimText
+        }
+    }
+
+    // A held key: the number passing, by the focused row.
+    Rectangle {
+        visible: win.fast && win.row !== null
+        x: list.x - width - 24
+        y: win.row ? Math.min(Math.max(list.y + win.row.y - list.contentY + 44 - height / 2, list.y), list.y + list.height - height) : list.y
+        width: 220
+        height: 110
+        color: Style.dialog
+        border.color: Style.accent
+        border.width: 3
+        Text {
+            anchors.centerIn: parent
+            text: win.row ? win.row.number : ""
+            font.family: Style.boldFont
+            font.bold: true
+            font.pixelSize: 54
+            color: Style.text
+        }
+    }
+
+    // A channel number being typed.
+    Rectangle {
+        visible: win.digits !== ""
+        anchors.right: parent.right
+        anchors.rightMargin: 80
+        y: 96
+        width: digitsRow.width + 32
+        height: 48
+        color: Style.dialog
+        border.color: Style.text
+        border.width: 2
+        Row {
+            id: digitsRow
+            anchors.centerIn: parent
+            spacing: 14
+            Text {
+                anchors.baseline: digitsText.baseline
+                text: Kodi.localize(19029)
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 20
+                font.letterSpacing: 2
+                font.capitalization: Font.AllUppercase
+                color: Style.dimText
+            }
+            Text {
+                id: digitsText
+                text: win.digits + "_"
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 30
+                color: Style.text
+            }
+        }
+    }
+
+    TvGroups {
+        id: groups
+        groups: tv.groups
+        group: tv.group
+        onChosen: id => tv.group = id
+    }
+}
