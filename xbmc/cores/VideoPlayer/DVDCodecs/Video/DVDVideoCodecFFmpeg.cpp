@@ -1459,6 +1459,8 @@ void CDVDVideoCodecFFmpeg::AttachEngineVideo(VideoPicture* picture)
   const auto convert = DVHDR10PlusToDovi::SDRFunction();
   dvvk_sdr_video video{};
   const char* refused = DVBRIDGE::EngineVideoRefuses(m_processInfo.GetVideoSettings());
+  if (!refused && !m_pHardware)
+    refused = "it is decoded in software";
   if (!refused && (picture->iFlags & DVP_FLAG_INTERLACED))
     refused = "its pictures are interlaced";
   if (!refused && m_dvEngineSDR)
@@ -1934,7 +1936,7 @@ bool CDVDVideoCodecFFmpeg::GetPictureCommon(VideoPicture* pVideoPicture)
   }
   // The SDR output's static metadata for an HDR10 or HLG picture, and for an HDR10+ one whose
   // title could not be converted; an HDR10 one's as Dolby Vision.
-  if ((m_dvPlainPQ || m_dvPlainHLG || m_dvStaticDV || m_dvEngineHDR10) &&
+  if ((m_dvPlainPQ || m_dvPlainHLG || m_dvStaticDV || (m_dvEngineHDR10 && m_pHardware)) &&
       !pVideoPicture->doviMetadata.Data() &&
       (pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10 ||
        pVideoPicture->hdrType == StreamHdrType::HDR_TYPE_HDR10PLUS ||
