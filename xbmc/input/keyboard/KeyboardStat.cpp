@@ -100,10 +100,11 @@ CKey CKeyboardStat::TranslateKey(XBMC_keysym& keysym,
   if (keysym.mod & XBMCKMOD_MODE)
     lockingModifiers |= CKey::MODIFIER_SCROLLLOCK;
 
-  CLog::Log(LOGDEBUG,
-            "Keyboard: scancode: {:#02x}, sym: {:#04x} ({}), unicode: {:#04x}, modifier: 0x{:x}",
-            keysym.scancode, keysym.sym, CKeyboardTranslator::TranslateKeycode(keysym.sym),
-            keysym.unicode, keysym.mod);
+  if (!m_quiet)
+    CLog::Log(LOGDEBUG,
+              "Keyboard: scancode: {:#02x}, sym: {:#04x} ({}), unicode: {:#04x}, modifier: 0x{:x}",
+              keysym.scancode, keysym.sym, CKeyboardTranslator::TranslateKeycode(keysym.sym),
+              keysym.unicode, keysym.mod);
 
   // The keysym.unicode is usually valid, even if it is zero. A zero
   // unicode just means this is a non-printing keypress. The ascii and
@@ -117,7 +118,8 @@ CKey CKeyboardStat::TranslateKey(XBMC_keysym& keysym,
   // Start by check whether any of the HID peripherals wants to translate this keypress
   if (LookupSymAndUnicodePeripherals(keysym, &vkey, &ascii))
   {
-    CLog::Log(LOGDEBUG, "{} - keypress translated by a HID peripheral", __FUNCTION__);
+    if (!m_quiet)
+      CLog::Log(LOGDEBUG, "{} - keypress translated by a HID peripheral", __FUNCTION__);
   }
 
   // Continue by trying to match both the sym and unicode. This will identify

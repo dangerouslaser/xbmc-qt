@@ -135,6 +135,7 @@ std::unordered_map<uint32_t, CEarlyKeys::SEntry> CEarlyKeys::Prefill(int window)
 {
   std::vector<CKey> keys;
   KODI::KEYBOARD::CKeyboardStat keyboard;
+  keyboard.SetQuiet();
   for (const XBMCKey sym : {XBMCK_LEFT, XBMCK_RIGHT, XBMCK_UP, XBMCK_DOWN, XBMCK_PAGEUP,
                             XBMCK_PAGEDOWN, XBMCK_HOME, XBMCK_END})
   {

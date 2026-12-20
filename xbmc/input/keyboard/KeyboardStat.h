@@ -54,6 +54,9 @@ public:
   void ProcessKeyDown(XBMC_keysym& keysym, std::chrono::steady_clock::time_point now);
   void ProcessKeyUp(void);
 
+  //! A second state for keys the main one translates as well: it does not log them.
+  void SetQuiet() { m_quiet = true; }
+
   std::string GetKeyName(uint32_t keyId);
 
 private:
@@ -61,6 +64,7 @@ private:
 
   XBMC_keysym m_lastKeysym;
   std::chrono::time_point<std::chrono::steady_clock> m_lastKeyTime;
+  bool m_quiet{false};
 };
 } // namespace KEYBOARD
 } // namespace KODI

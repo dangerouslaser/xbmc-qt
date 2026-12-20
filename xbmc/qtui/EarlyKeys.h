@@ -50,6 +50,8 @@ public:
     Release, //!< a key's release
   };
 
+  CEarlyKeys() { m_keyboard.SetQuiet(); }
+
   // IEarlyInput
   void OnPortKey(uint64_t seq, const XBMC_Event& event) override;
   void OnCecKey(uint64_t seq, const CKey& key) override;
