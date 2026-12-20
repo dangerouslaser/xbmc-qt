@@ -17,7 +17,13 @@ FocusScope {
     id: nav
 
     property bool open
-    property bool busy
+    property bool revealing
+    // Opening, closing, or changing level while open (Kodi.settling). Kodi
+    // waits for a closing window while it is busy: a level change does not
+    // hold the close.
+    readonly property bool busy: revealing
+                                 || open && (departed || arrival.running || fadeThrough.running
+                                             || flipAnimation.running)
     // Its key handler answers moves ahead of Kodi's main loop.
     readonly property bool earlyKeys: true
     // Open and close transition, 0..1.
@@ -60,7 +66,7 @@ FocusScope {
     focus: true
 
     onOpenChanged: {
-        busy = true
+        revealing = true
         revealAnimation.stop()
         revealAnimation.to = open ? 1 : 0
         revealAnimation.duration = open ? 480 : 240
@@ -75,10 +81,7 @@ FocusScope {
         if (!visible) {
             stale = true
             options.open = false
-            release.interval = 4000
-            release.restart()
         } else {
-            release.stop()
             released = 0
             releasedTiles = 0
         }
@@ -91,15 +94,9 @@ FocusScope {
     // Tiles of each wall, in reading order, that have let go of their images.
     property int releasedTiles: 0
     Component.onCompleted: if (visible) released = 0
-    Timer {
-        id: release
-        repeat: true
-        onTriggered: {
-            interval = 100
-            nav.releaseStep()
-            if (nav.released >= 3)
-                stop()
-        }
+    Release {
+        pending: !nav.visible && nav.released < 3
+        onStep: nav.releaseStep()
     }
 
     function releaseStep() {
@@ -118,7 +115,7 @@ FocusScope {
         id: revealAnimation
         target: nav
         property: "reveal"
-        onFinished: nav.busy = false
+        onFinished: nav.revealing = false
     }
 
     MediaWindow {

@@ -701,8 +701,8 @@ void Run(SProbe& probe)
   check(!host.IsWindowBusy(10000), "and done after its transition", "");
 
   // Kept hidden, Home lets go of its rows a while later, a step at a time, a page at most for
-  // each step (steps are 100 ms apart, 6 frames are 96 ms). Its Timer runs on the wall clock, so
-  // frames come 16 ms apart, as from Kodi's main loop.
+  // each step (steps are 100 ms apart, 6 frames are 96 ms), none for 500 ms after a key. Its
+  // Timers run on the wall clock, so frames come 16 ms apart, as from Kodi's main loop.
   const auto paced = [&probe](int frames)
   {
     int draws = 0;
@@ -716,6 +716,10 @@ void Run(SProbe& probe)
   host.DestroyWindow(10000);
   paced(3800 / 16);
   const bool kept = backend.HandleOf(inProgress) >= 0 && backend.HandleOf(recent) >= 0;
+  paced(320 / 16);
+  host.KeyArrived(); // as for a key to another window
+  const int held = paced(400 / 16);
+  const bool keptOver = backend.HandleOf(inProgress) >= 0 || backend.HandleOf(recent) >= 0;
   int steps = 0;
   int most = 0;
   for (; steps < 100 && (backend.HandleOf(inProgress) >= 0 || backend.HandleOf(recent) >= 0);
@@ -725,6 +729,8 @@ void Run(SProbe& probe)
         "a hidden Home lets go of its lists after a while, a step at a time, drawing little",
         std::string(kept ? "" : "let go too soon; ") + std::to_string(steps * 96) +
             " ms, at most " + std::to_string(most) + " pages in 96 ms");
+  check(keptOver && held == 0, "a key holds the steps for a while",
+        std::to_string(held) + " pages in 400 ms after a key");
   host.OpenWindow(10000, "Home");
   probe.settle();
   check(backend.HandleOf(inProgress) >= 0 && backend.HandleOf(recent) >= 0,

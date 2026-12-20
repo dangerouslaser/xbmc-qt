@@ -27,23 +27,13 @@ FocusScope {
     Component.onCompleted: if (visible) released = 0
     onVisibleChanged: {
         if (visible) {
-            release.stop()
             released = 0
             releasedTiles = 0
-        } else {
-            release.interval = 4000
-            release.restart()
         }
     }
-    Timer {
-        id: release
-        repeat: true
-        onTriggered: {
-            interval = 100
-            home.releaseStep()
-            if (home.released >= home.rowsMost)
-                stop()
-        }
+    Release {
+        pending: !home.visible && home.released < home.rowsMost
+        onStep: home.releaseStep()
     }
 
     function releaseStep() {
