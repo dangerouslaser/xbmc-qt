@@ -602,7 +602,10 @@ FocusScope {
                             width: Math.max((end - start) * win.pxPerMs - 4, 0)
                             height: parent.height
                             color: lit ? Style.accent : past ? "#90141c20" : "#c01c2a30"
+                            // too narrow for a title: no text at all, rather than a row of ellipses
+                            readonly property bool labelled: width - inset > 48
                             Text {
+                                visible: cell.labelled
                                 x: cell.inset
                                 y: 9
                                 width: cell.width - cell.inset - 10 - (cell.timer ? 22 : 0)
@@ -613,6 +616,7 @@ FocusScope {
                                 color: cell.lit ? Style.text : cell.dim ? "#70f0f0f0" : "#e8f0f0f0"
                             }
                             Text {
+                                visible: cell.labelled
                                 x: cell.inset
                                 y: 40
                                 width: cell.width - cell.inset - 10
@@ -648,13 +652,13 @@ FocusScope {
         }
     }
 
-    // Now, in the times; in the rows the cells' progress bars carry it.
+    // Now, a mark under the times; in the rows the cells' progress bars carry it.
     Rectangle {
         visible: win.nowX >= win.x0 && win.nowX <= win.x0 + win.gridWidth
         x: win.nowX - 1
-        y: 362
+        y: 398
         width: 3
-        height: 48
+        height: 16
         color: Style.accent
     }
     // Now, when it is out of view: where it is.
