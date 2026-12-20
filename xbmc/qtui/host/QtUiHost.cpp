@@ -206,6 +206,11 @@ constexpr qreal NATIVE_HEIGHT = 1080;
 // After a failed device reset, the next attempt is this much later on the host's clock.
 constexpr int64_t DEVICE_RETRY_MS = 1000;
 
+// After a still scene the GPU's clocks are down and the presenter is waiting: a page begun closer
+// to its presentation than this is shown a refresh later (measured at 4K).
+constexpr int64_t STILL_NS = 100'000'000;
+constexpr int64_t PAGE_LEAD_NS = 7'000'000;
+
 int QtKey(NavKey key)
 {
   switch (key)
@@ -1540,6 +1545,8 @@ void CQtUiHost::Impl::Present()
     presenter->NextPresentation(timeNs, periodNs);
     if (const int64_t lastNs = LastPageShownNs(periodNs); timeNs < lastNs + periodNs / 2)
       timeNs = lastNs + periodNs;
+    else if (timeNs - lastNs > STILL_NS && timeNs - SteadyNs() < PAGE_LEAD_NS)
+      timeNs += periodNs;
     const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
     if (nowMs > pageMs)
     {
