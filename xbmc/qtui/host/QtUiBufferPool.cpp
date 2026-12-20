@@ -10,8 +10,11 @@
 
 #include <algorithm>
 #include <tuple>
+#include <vector>
 
 #include <fcntl.h>
+#include <linux/sync_file.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 using namespace KODI::QTUI;
@@ -211,4 +214,20 @@ int CQtUiBuffer::DupFence() const
 void CQtUiBuffer::Reset()
 {
   m_hold.reset();
+}
+
+int64_t KODI::QTUI::SignalledAtNs(int syncFile)
+{
+  sync_file_info info{};
+  if (syncFile < 0 || ioctl(syncFile, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1 ||
+      info.num_fences == 0)
+    return 0;
+  std::vector<sync_fence_info> fences(info.num_fences);
+  info.sync_fence_info = reinterpret_cast<uint64_t>(fences.data());
+  if (ioctl(syncFile, SYNC_IOC_FILE_INFO, &info) != 0)
+    return 0;
+  uint64_t last = 0;
+  for (const sync_fence_info& fence : fences)
+    last = std::max<uint64_t>(last, fence.timestamp_ns);
+  return static_cast<int64_t>(last);
 }

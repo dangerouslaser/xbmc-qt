@@ -267,6 +267,8 @@ public:
     times->key = m_keyNs.exchange(0);
     times->start = startNs;
     times->published = SteadyNs();
+    if (CFrameStats::Enabled())
+      times->fence = static_cast<CQtUiBuffer*>(page.hold.get())->DupFence();
     page.taken = [this, times]
     {
       times->taken = SteadyNs();
@@ -284,6 +286,17 @@ public:
         m_host.PageTaken();
       const bool late = shown && shownNs - timeNs > periodNs / 2;
       m_host.PageShown(shown, late, timeNs, shownNs);
+      if (CFrameStats::Enabled())
+      {
+        // relative to the presentation the page was drawn for
+        const int64_t drawnNs = times->fence < 0 ? times->published : SignalledAtNs(times->fence);
+        CLog::Log(LOGINFO, "QtUi: page for {:.3f} ms: begun {:.1f}, published {:.1f}, drawn {}, {}",
+                  timeNs / 1e6, (times->start - timeNs) / 1e6, (times->published - timeNs) / 1e6,
+                  drawnNs ? StringUtils::Format("{:.1f}", (drawnNs - timeNs) / 1e6)
+                          : std::string("not yet"),
+                  shown ? StringUtils::Format("shown {:.1f}", (shownNs - timeNs) / 1e6)
+                        : std::string("dropped"));
+      }
       if ((late || !shown) && CFrameStats::Enabled())
         CLog::Log(LOGINFO,
                   "QtUi: page for {:.3f} ms {}: drawn from {:.1f} ms before it, published {:.1f}",
@@ -325,10 +338,16 @@ private:
   //! Of a page, from SteadyNs()
   struct STimes
   {
+    ~STimes()
+    {
+      if (fence >= 0)
+        close(fence);
+    }
     int64_t key{0}; //!< of the key it shows first, if any
     int64_t start{0};
     int64_t published{0};
     std::atomic<int64_t> taken{0};
+    int fence{-1}; //!< KODI_FRAME_STATS: render-done
   };
 
   CQtUiHost& m_host;
@@ -1293,7 +1312,10 @@ void CQtUi::LogStatistics()
       first += StringUtils::Format(" {}/{}({})/{}", onTime, late, nextLate, dropped);
     }
     CLog::Log(LOGINFO, "QtUi: first pages after a still scene by lead in ms, on time/late (the "
-              "next page late too)/dropped:{}", first);
+              "next page late too)/dropped:{}; aimed {}, from {} measured", first,
+              info.firstLeadNs ? StringUtils::Format("{:.1f} ms ahead", info.firstLeadNs / 1e6)
+                               : std::string("by the fixed lead"),
+              info.firstMeasured);
     if (const std::string early = EarlyKeys().TakeStatistics(); !early.empty())
       CLog::Log(LOGINFO, "QtUi: early keys {}", early);
   }

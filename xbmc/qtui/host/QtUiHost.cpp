@@ -29,11 +29,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <unistd.h>
 
@@ -232,10 +234,21 @@ constexpr qreal NATIVE_HEIGHT = 1080;
 // After a failed device reset, the next attempt is this much later on the host's clock.
 constexpr int64_t DEVICE_RETRY_MS = 1000;
 
-// After a still scene the GPU's clocks are down and the presenter is waiting: a page begun closer
-// to its presentation than this is shown a refresh later (measured at 4K).
+// A first page after a still scene: one drawn for a presentation more than STILL_NS after the
+// last page shown. By then the GPU has clocked down and draws the page slower than pages in an
+// animation do, so such pages are aimed by the GPU times of the last FIRST_COSTS of them (the
+// second longest, plus COMMIT_NS), at most FIRST_LEAD_MAX refreshes ahead; until MIN_MEASURED are
+// measured, at the next presentation PAGE_LEAD_NS or more away (measured at 4K on the AMD box).
+// The pages after one are aimed no earlier than their expected end on the GPU, from the times of
+// the last PAGE_COSTS of them since it.
 constexpr int64_t STILL_NS = 100'000'000;
 constexpr int64_t PAGE_LEAD_NS = 9'000'000;
+constexpr size_t FIRST_COSTS = 8;
+constexpr size_t MIN_MEASURED = 3;
+constexpr size_t PAGE_COSTS = 3;
+constexpr int64_t COMMIT_NS = 1'000'000;
+constexpr int FIRST_LEAD_MAX = 3;
+constexpr size_t MAX_DRAWING = 8;
 
 int QtKey(NavKey key)
 {
@@ -368,6 +381,20 @@ struct CQtUiHost::Impl
   decltype(PresentInfo::firstAfterStill) firstAfterStill{};
   //! Render-done fences of the last two pages published, the older first.
   int pageFences[2]{-1, -1};
+  struct SDrawing
+  {
+    int fence; //!< render-done
+    int64_t startNs;
+    int64_t publishedNs;
+    bool first; //!< after a still scene
+  };
+  std::deque<SDrawing> drawing; //!< pages published whose GPU time is not measured yet, in order
+  int64_t lastDrawnNs{0}; //!< when the GPU finished the last page measured
+  int64_t expectedEndNs{0}; //!< when the GPU is expected to finish the last page published
+  std::deque<int64_t> firstCosts; //!< GPU times of first pages after a still scene, the last first
+  std::deque<int64_t> pageCosts; //!< GPU times of the pages after the last first page
+  std::atomic<int64_t> firstLeadEstimateNs{0}; //!< PresentInfo::firstLeadNs
+  std::atomic<int> firstMeasured{0};
   std::unique_ptr<QSocketNotifier> gpuWait;
   std::atomic<bool> pagesSinceFrame{false};
   std::atomic<uint64_t> published{0};
@@ -406,6 +433,12 @@ struct CQtUiHost::Impl
   bool Draw(int64_t nowMs, SFrameTimes& t);
   void Present();
   bool GpuCaughtUp();
+  //! The GPU times of the pages it has finished, in the order drawn.
+  void MeasureGpu();
+  //! A first page's lead: from firstCosts, or PAGE_LEAD_NS while too few are measured.
+  int64_t FirstLeadNs(int64_t periodNs) const;
+  //! The expected GPU time of a page after a first one; 0 if nothing is known.
+  int64_t PageCostNs() const;
   bool SceneEmpty() const;
   void EndPresenting();
   void RecoverDevice(int64_t nowMs);
@@ -1584,6 +1617,13 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
   d.pageMs = d.lastMs;
   d.pageTargetNs = 0;
   d.untaken = 0;
+  // A presenter commits on its own path and timing: its estimates start again.
+  d.firstCosts.clear();
+  d.pageCosts.clear();
+  d.lastDrawnNs = 0;
+  d.expectedEndNs = 0;
+  d.firstLeadEstimateNs = 0;
+  d.firstMeasured = 0;
   {
     std::lock_guard lock(d.undecidedLock);
     d.undecided.clear();
@@ -1625,6 +1665,17 @@ void CQtUiHost::Impl::EndPresenting()
     if (fence >= 0)
       close(std::exchange(fence, -1));
   }
+  for (const SDrawing& page : drawing)
+  {
+    if (page.fence >= 0)
+      close(page.fence);
+  }
+  drawing.clear();
+}
+
+int64_t IPagePresenter::DrawnAtNs(int fence, int64_t /*startNs*/, int64_t publishedNs)
+{
+  return fence < 0 ? publishedNs : SignalledAtNs(fence);
 }
 
 void CQtUiHost::PageTaken()
@@ -1686,6 +1737,8 @@ PresentInfo CQtUiHost::GetPresentInfo() const
     info.unscheduledByName = m_thread->UnscheduledByName();
   std::lock_guard lock(m_impl->undecidedLock);
   info.firstAfterStill = m_impl->firstAfterStill;
+  info.firstLeadNs = m_impl->firstLeadEstimateNs;
+  info.firstMeasured = m_impl->firstMeasured;
   return info;
 }
 
@@ -1717,13 +1770,25 @@ void CQtUiHost::Impl::Present()
     int64_t timeNs = 0;
     int64_t periodNs = 0;
     presenter->NextPresentation(timeNs, periodNs);
+    MeasureGpu();
+    const int64_t nowNs = SteadyNs();
     std::optional<int64_t> firstLeadNs;
+    int64_t costNs = 0;
     if (const int64_t lastNs = LastPageShownNs(periodNs); timeNs < lastNs + periodNs / 2)
       timeNs = lastNs + periodNs;
     else if (timeNs - lastNs > STILL_NS)
     {
-      firstLeadNs = timeNs - SteadyNs();
-      if (*firstLeadNs < PAGE_LEAD_NS)
+      firstLeadNs = timeNs - nowNs;
+      const int64_t leadNs = FirstLeadNs(periodNs);
+      while (timeNs - nowNs < leadNs)
+        timeNs += periodNs;
+      costNs = firstLeadEstimateNs ? leadNs - COMMIT_NS : 0;
+    }
+    if (!firstLeadNs)
+    {
+      costNs = PageCostNs();
+      const int64_t endNs = std::max(nowNs, expectedEndNs) + costNs;
+      while (costNs && timeNs < endNs + COMMIT_NS && timeNs < nowNs + FIRST_LEAD_MAX * periodNs)
         timeNs += periodNs;
     }
     const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
@@ -1756,6 +1821,12 @@ void CQtUiHost::Impl::Present()
         if (pageFences[0] >= 0)
           close(pageFences[0]);
         pageFences[0] = std::exchange(pageFences[1], page.DupFence());
+        drawing.push_back({page.DupFence(), startNs, SteadyNs(), firstLeadNs.has_value()});
+        // Looked at once, a fence is stamped when it signals, not when it is next looked at.
+        Signalled(drawing.back().fence);
+        if (firstLeadNs)
+          pageCosts.clear();
+        expectedEndNs = std::max(startNs, expectedEndNs) + costNs;
         presenter->Publish(std::move(page), timeNs, startNs, SceneEmpty());
         return;
       }
@@ -1768,6 +1839,60 @@ void CQtUiHost::Impl::Present()
     }
   }
   QAbstractEventDispatcher::instance()->processEvents(QEventLoop::WaitForMoreEvents);
+}
+
+void CQtUiHost::Impl::MeasureGpu()
+{
+  while (!drawing.empty())
+  {
+    const SDrawing& page = drawing.front();
+    const int64_t drawnNs = presenter->DrawnAtNs(page.fence, page.startNs, page.publishedNs);
+    if (!drawnNs && drawing.size() <= MAX_DRAWING)
+      return;
+    if (!drawnNs)
+    {
+      // a fence that tells no time
+      if (page.fence >= 0)
+        close(page.fence);
+      drawing.pop_front();
+      continue;
+    }
+    // The GPU draws pages in order: a page's time starts when the one before it is done.
+    const int64_t costNs = drawnNs - std::max(page.startNs, lastDrawnNs);
+    lastDrawnNs = std::max(lastDrawnNs, drawnNs);
+    std::deque<int64_t>& costs = page.first ? firstCosts : pageCosts;
+    costs.push_back(costNs);
+    if (costs.size() > (page.first ? FIRST_COSTS : PAGE_COSTS))
+      costs.pop_front();
+    if (page.first && firstCosts.size() >= MIN_MEASURED)
+    {
+      std::vector<int64_t> sorted(firstCosts.begin(), firstCosts.end());
+      std::ranges::sort(sorted, std::greater<>());
+      firstLeadEstimateNs = sorted[1] + COMMIT_NS;
+    }
+    firstMeasured = static_cast<int>(firstCosts.size());
+    if (page.fence >= 0)
+      close(page.fence);
+    drawing.pop_front();
+  }
+}
+
+int64_t CQtUiHost::Impl::FirstLeadNs(int64_t periodNs) const
+{
+  const int64_t estimateNs = firstLeadEstimateNs;
+  return estimateNs ? std::min(estimateNs, FIRST_LEAD_MAX * periodNs) : PAGE_LEAD_NS;
+}
+
+int64_t CQtUiHost::Impl::PageCostNs() const
+{
+  if (pageCosts.empty())
+  {
+    const int64_t estimateNs = firstLeadEstimateNs;
+    return estimateNs ? estimateNs - COMMIT_NS : 0;
+  }
+  std::vector<int64_t> sorted(pageCosts.begin(), pageCosts.end());
+  std::ranges::sort(sorted);
+  return sorted[sorted.size() / 2];
 }
 
 // Whether the GPU has drawn the page before last. A frame begun before would wait for it in Qt

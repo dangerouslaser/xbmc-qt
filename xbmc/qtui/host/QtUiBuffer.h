@@ -97,4 +97,7 @@ private:
   std::shared_ptr<SBufferHold> m_hold;
 };
 
+//! When a sync file signalled (CLOCK_MONOTONIC, ns): its last fence's time; 0 while it has not.
+int64_t SignalledAtNs(int syncFile);
+
 } // namespace KODI::QTUI

@@ -1982,7 +1982,9 @@ int64_t SteadyNs()
 /*!
  * \brief Shows pages at 60 Hz as a display would: at each refresh it takes the next page queued
  * for it, dropping one it is late for when the next is due, waits for its fence and keeps it on
- * screen until the next one replaces it.
+ * screen until the next one replaces it. With gpuCostNs set, the pages published meanwhile are
+ * drawn by a GPU that takes that long for each, in order: a page is shown at the first refresh
+ * after it is drawn, as a display waits for its fence.
  */
 class CFakePresenter : public IPagePresenter
 {
@@ -1996,6 +1998,7 @@ public:
     bool empty;
     int64_t shownNs{0};
     int64_t startNs{0};
+    int64_t drawnNs{0}; //!< with gpuCostNs: when the GPU is done with it
   };
 
   explicit CFakePresenter(CQtUiHost& host) : m_host(host), m_start(SteadyNs())
@@ -2029,7 +2032,10 @@ public:
       held = held || queued.page.Info().id == id;
     if (held)
       ++drawnOverHeld;
-    pages.push_back({page.Serial(), id, timeNs, SteadyNs(), empty, 0, startNs});
+    int64_t drawnNs = 0;
+    if (const int64_t costNs = gpuCostNs; costNs > 0)
+      drawnNs = m_lastDrawnNs = std::max(startNs, m_lastDrawnNs) + costNs;
+    pages.push_back({page.Serial(), id, timeNs, SteadyNs(), empty, 0, startNs, drawnNs});
     m_queue.push_back({std::move(page), timeNs, pages.size() - 1});
     maxQueued = std::max(maxQueued.load(), static_cast<int>(m_queue.size()));
   }
@@ -2040,6 +2046,28 @@ public:
     return pages;
   }
 
+  int64_t DrawnAtNs(int fence, int64_t startNs, int64_t publishedNs) override
+  {
+    {
+      std::lock_guard lock(m_mutex);
+      for (auto page = pages.rbegin(); page != pages.rend(); ++page)
+      {
+        if (page->startNs == startNs && page->drawnNs)
+          return SteadyNs() >= page->drawnNs ? page->drawnNs : 0;
+      }
+    }
+    return IPagePresenter::DrawnAtNs(fence, startNs, publishedNs);
+  }
+
+  //! Let go of the pages held, as a presenter the host stops presenting to does.
+  void Forget()
+  {
+    std::lock_guard lock(m_mutex);
+    m_shown.Reset();
+    m_queue.clear();
+  }
+
+  std::atomic<int64_t> gpuCostNs{0};
   std::atomic<int> drawnOverHeld{0};
   std::atomic<int> fenceTimeouts{0};
   std::atomic<int> maxQueued{0};
@@ -2064,12 +2092,13 @@ private:
         std::lock_guard lock(m_mutex);
         const auto due = [&](const SQueued& queued)
         { return queued.targetNs <= vblank + PERIOD_NS / 2; };
-        while (m_queue.size() > 1 && due(m_queue[1]))
+        const auto drawn = [&](const SQueued& queued) { return pages[queued.index].drawnNs <= vblank; };
+        while (m_queue.size() > 1 && due(m_queue[1]) && drawn(m_queue[1]))
         {
           m_queue.pop_front();
           ++late;
         }
-        if (m_queue.empty() || !due(m_queue.front()))
+        if (m_queue.empty() || !due(m_queue.front()) || !drawn(m_queue.front()))
           next.page.Reset();
         else
         {
@@ -2105,6 +2134,7 @@ private:
   std::atomic<bool> m_stop{false};
   std::mutex m_mutex;
   CQtUiBuffer m_shown;
+  int64_t m_lastDrawnNs{0};
   std::deque<SQueued> m_queue;
   std::vector<SPage> pages;
   std::thread m_thread;
@@ -2377,57 +2407,156 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   Check(drawn == 0 && presenter.Pages().size() == published,
         "idle Frame() calls while presenting publish nothing");
 
-  // The first page after a still scene, begun less than 9 ms before the next refresh, is drawn
-  // for the one after it. Changes are timed for pages begun 1.5-14 ms ahead, a third of them 7-8
-  // ms, by the delay from a change to its page seen so far. The host decides just before the
-  // page is begun, so pages begun 8-9 ms ahead, or so close to a refresh that it may have passed
-  // meanwhile, are not judged.
-  TimedCheck("the first page after a still scene is drawn for the refresh after the next when "
-             "begun under 9 ms before it", [&]
+  // First pages after a still scene, aimed by the GPU times of recent ones. Each check presents
+  // to a presenter of its own, which starts the host's estimate again. A change is timed for
+  // its page to be begun wantNs before a refresh, by the delay from a change to its page so far.
+  int64_t delayNs = 500000;
+  bool shownNow = true;
+  size_t aimPages = 0; //!< published to those presenters
+  const auto firstPage = [&](CFakePresenter& to, int64_t wantNs)
+  {
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    int64_t at = to.NextRefresh(SteadyNs() + 2 * PERIOD_NS) - wantNs - delayNs;
+    std::this_thread::sleep_for(std::chrono::nanoseconds(at - SteadyNs()));
+    at = SteadyNs();
+    const size_t before = to.Pages().size();
+    host.SetRootProperty("shown", shownNow = !shownNow);
+    if (!WaitFor([&] { return to.Pages().size() > before; }))
+      return CFakePresenter::SPage{};
+    delayNs = (delayNs + to.Pages()[before].startNs - at) / 2;
+    WaitFor([&] { return to.Pages()[before].shownNs != 0; });
+    return to.Pages()[before];
+  };
+  // Presenting moves from one presenter to the other, which takes the next page.
+  const auto present = [&](CFakePresenter& to, CFakePresenter& from)
+  {
+    host.SetRootProperty("shown", shownNow = true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    host.StartPresenting(&to);
+    from.Forget();
+    if (&from != &presenter)
+      aimPages += from.Pages().size();
+    host.Frame(now += 16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  };
+  const auto ms = [](int64_t ns)
+  {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.1f", ns / 1e6);
+    return std::string(text);
+  };
+
+  TimedCheck("a fast GPU's first pages after a still scene are drawn for the next refresh when "
+             "begun past the measured GPU time, under 9 ms ahead too", [&]
   {
     const CCpuWait waited;
-    int nextOk = 0;
-    int nextWrong = 0;
-    int nearOk = 0;
-    int nearWrong = 0;
-    int moved = 0; //!< begun 7-8 ms ahead, which the rule now covers
-    int64_t delayNs = 500000;
-    bool shown = true;
-    for (int i = 0; i < 30; ++i)
+    CFakePresenter fast(host);
+    fast.gpuCostNs = 2000000;
+    present(fast, presenter);
+    for (int i = 0; i < 3; ++i)
+      firstPage(fast, 12000000);
+    const int64_t estimateNs = host.GetPresentInfo().firstLeadNs;
+    int next = 0;
+    int wrong = 0;
+    int under9 = 0;
+    for (int i = 0; i < 12; ++i)
     {
-      const int64_t wantNs = i % 3 == 0   ? 1500000 + (i / 3) * 500000
-                             : i % 3 == 1 ? 7100000 + (i / 3) * 80000
-                                          : 9500000 + (i / 3) * 450000;
-      std::this_thread::sleep_for(std::chrono::milliseconds(150));
-      int64_t at = presenter.NextRefresh(SteadyNs() + 2 * PERIOD_NS) - wantNs - delayNs;
-      std::this_thread::sleep_for(std::chrono::nanoseconds(at - SteadyNs()));
-      at = SteadyNs();
-      const size_t before = presenter.Pages().size();
-      host.SetRootProperty("shown", shown = !shown);
-      if (!WaitFor([&] { return presenter.Pages().size() > before; }))
-        break;
-      const CFakePresenter::SPage page = presenter.Pages()[before];
-      delayNs = (delayNs + page.startNs - at) / 2;
-      const int64_t next = presenter.NextRefresh(page.startNs);
-      const int64_t leadNs = next - page.startNs;
-      if (leadNs > PERIOD_NS - 1000000)
+      const CFakePresenter::SPage page = firstPage(fast, estimateNs + 1500000 + i * 500000);
+      const int64_t refreshNs = fast.NextRefresh(page.startNs);
+      const int64_t leadNs = refreshNs - page.startNs;
+      if (!page.startNs || leadNs > PERIOD_NS - 1000000 || leadNs < estimateNs + 1000000)
         continue;
-      if (leadNs < 8000000)
-      {
-        ++(page.targetNs == next + PERIOD_NS ? nextOk : nextWrong);
-        moved += leadNs >= 7000000;
-      }
-      else if (leadNs >= 9000000)
-        ++(page.targetNs == next ? nearOk : nearWrong);
+      ++(page.targetNs == refreshNs ? next : wrong);
+      under9 += page.targetNs == refreshNs && leadNs < 9000000;
     }
-    host.SetRootProperty("shown", true);
-    WaitFor([&] { return !presenter.Pages().back().empty; });
-    return STimedResult{nextOk >= 3 && moved >= 3 && nearOk >= 3 && nextWrong == 0 &&
-                            nearWrong == 0,
-                        "under 8 ms: " + std::to_string(nextOk) + " for the refresh after, " +
-                            std::to_string(nextWrong) + " not (" + std::to_string(moved) +
-                            " of them 7-8 ms); 9 ms or more: " + std::to_string(nearOk) +
-                            " for the next, " + std::to_string(nearWrong) + " not",
+    present(presenter, fast);
+    return STimedResult{estimateNs > 0 && next >= 6 && wrong == 0 && under9 >= 3,
+                        "estimate " + ms(estimateNs) + " ms; " + std::to_string(next) +
+                            " for the next refresh (" + std::to_string(under9) +
+                            " under 9 ms ahead), " + std::to_string(wrong) + " not",
+                        waited.Ms()};
+  });
+
+  TimedCheck("a GPU taking 25 ms a page: first pages after a still scene are drawn for a "
+             "refresh 25 ms or more ahead and shown then, and an animation's pages 25 ms apart "
+             "or more on average, none late", [&]
+  {
+    const CCpuWait waited;
+    CFakePresenter slow(host);
+    slow.gpuCostNs = 25000000;
+    present(slow, presenter);
+    for (int i = 0; i < 3; ++i)
+      firstPage(slow, 12000000);
+    const int64_t estimateNs = host.GetPresentInfo().firstLeadNs;
+    int onTime = 0;
+    int wrong = 0;
+    for (int i = 0; i < 6; ++i)
+    {
+      const CFakePresenter::SPage page = firstPage(slow, 2000000 + i * 2500000);
+      const int64_t aheadNs = page.targetNs - page.startNs;
+      ++(page.startNs && aheadNs >= 25000000 && aheadNs < 27000000 + PERIOD_NS &&
+                 page.shownNs == page.targetNs
+             ? onTime
+             : wrong);
+    }
+    host.SetRootProperty("shown", shownNow = true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const size_t before = slow.Pages().size();
+    host.SetRootProperty("moving", true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    host.SetRootProperty("moving", false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const std::vector<CFakePresenter::SPage> pages = slow.Pages();
+    int moving = 0;
+    int late = 0;
+    for (size_t i = before + 1; i < pages.size(); ++i)
+    {
+      ++moving;
+      late += pages[i].shownNs - pages[i].targetNs > PERIOD_NS / 2;
+    }
+    const int64_t apartNs =
+        moving > 1 ? (pages.back().targetNs - pages[before + 1].targetNs) / (moving - 1) : 0;
+    present(presenter, slow);
+    return STimedResult{estimateNs >= 25000000 && onTime == 6 && moving >= 10 && late == 0 &&
+                            apartNs >= 24000000,
+                        "estimate " + ms(estimateNs) + " ms; first pages " +
+                            std::to_string(onTime) + " on time, " + std::to_string(wrong) +
+                            " not; animating " + std::to_string(moving) + " pages, " +
+                            std::to_string(late) + " late, " + ms(apartNs) +
+                            " ms apart on average",
+                        waited.Ms()};
+  });
+
+  TimedCheck("one slow first page does not move a fast GPU's aim", [&]
+  {
+    const CCpuWait waited;
+    CFakePresenter fast(host);
+    fast.gpuCostNs = 2000000;
+    present(fast, presenter);
+    for (int i = 0; i < 4; ++i)
+      firstPage(fast, 12000000);
+    const int64_t beforeNs = host.GetPresentInfo().firstLeadNs;
+    fast.gpuCostNs = 30000000;
+    firstPage(fast, 12000000);
+    fast.gpuCostNs = 2000000;
+    int next = 0;
+    int wrong = 0;
+    for (int i = 0; i < 6; ++i)
+    {
+      const CFakePresenter::SPage page = firstPage(fast, beforeNs + 2000000 + i * 500000);
+      const int64_t refreshNs = fast.NextRefresh(page.startNs);
+      const int64_t leadNs = refreshNs - page.startNs;
+      if (!page.startNs || leadNs > PERIOD_NS - 1000000 || leadNs < beforeNs + 1000000)
+        continue;
+      ++(page.targetNs == refreshNs ? next : wrong);
+    }
+    const int64_t afterNs = host.GetPresentInfo().firstLeadNs;
+    present(presenter, fast);
+    return STimedResult{beforeNs > 0 && afterNs <= beforeNs + 1000000 && next >= 3 &&
+                            wrong == 0,
+                        "estimate " + ms(beforeNs) + " ms before it, " + ms(afterNs) +
+                            " ms after; " + std::to_string(next) + " for the next refresh, " +
+                            std::to_string(wrong) + " not",
                         waited.Ms()};
   });
   host.Frame(now += 16);
@@ -2638,7 +2767,8 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
       static_cast<unsigned long long>(info.published), static_cast<unsigned long long>(info.shown),
       static_cast<unsigned long long>(info.late), static_cast<unsigned long long>(info.dropped),
       static_cast<unsigned long long>(info.unscheduled));
-  Check(info.published == presenter.Pages().size() && info.shown + info.dropped <= info.published,
+  Check(info.published == presenter.Pages().size() + aimPages &&
+            info.shown + info.dropped <= info.published,
         "the host counts the pages and their fates");
   Check(backend.offThread == 0, "every backend call came on the driver thread",
         std::to_string(backend.offThread) + " did not");

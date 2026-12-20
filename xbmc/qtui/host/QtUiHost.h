@@ -113,6 +113,13 @@ public:
    * later presentation than the one before. An \p empty page is transparent everywhere.
    */
   virtual void Publish(CQtUiBuffer page, int64_t timeNs, int64_t startNs, bool empty) = 0;
+
+  /*!
+   * \brief When the GPU finished drawing a page begun at \p startNs and published at
+   * \p publishedNs, whose render-done sync file is \p fence (-1: drawn when published); 0 while
+   * it draws.
+   */
+  virtual int64_t DrawnAtNs(int fence, int64_t startNs, int64_t publishedNs);
 };
 
 //! Counters of a threaded host since initialisation.
@@ -129,10 +136,14 @@ struct PresentInfo
   uint64_t unscheduled{0};
   std::map<std::string, uint64_t> unscheduledByName; //!< by IBackend method
   //! The first pages after a still scene by how long before their presentation they were begun,
-  //! split at FIRST_LEAD_EDGES_MS (those begun under 9 ms before are drawn for the next one),
-  //! then shown on time, late, dropped, and late with the page after them late too.
+  //! split at FIRST_LEAD_EDGES_MS, then shown on time, late, dropped, and late with the page
+  //! after them late too.
   static constexpr std::array<int, 5> FIRST_LEAD_EDGES_MS{3, 5, 7, 9, 12};
   std::array<std::array<uint64_t, 4>, FIRST_LEAD_EDGES_MS.size() + 1> firstAfterStill{};
+  //! How long before its presentation a first page after a still scene is begun, from the GPU
+  //! times of recent ones; 0 while too few are measured (then the fixed lead is used).
+  int64_t firstLeadNs{0};
+  int firstMeasured{0}; //!< the first pages it is from
 };
 
 //! The scene's texture cache (CTextureCache).
