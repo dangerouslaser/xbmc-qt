@@ -1611,8 +1611,11 @@ FocusScope {
                         width: wall.shape.tileSize.width
                         height: wall.shape.tileSize.height
                         lit: index === wall.level.currentIndex && levelView.focused
-                        opacity: nav.drillKey === key || nav.liftedKey === key || Handoff.taken && Handoff.key === key ? 0
-                                 : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
+                        // Not in the opacity, which the moving wall evaluates every frame:
+                        // each key read there is a new string for the collector.
+                        readonly property bool away: nav.drillKey === key || nav.liftedKey === key
+                                                     || Handoff.taken && Handoff.key === key
+                        opacity: away ? 0 : wall.fade(tile) * (flipping && fresh ? nav.flip : 1)
                         visible: opacity > 0
                         transform: Translate {
                             x: tile.flipping ? tile.flipX * (1 - nav.flip) : 0
