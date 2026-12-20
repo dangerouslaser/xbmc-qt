@@ -65,6 +65,12 @@ bool CKeyboardStat::LookupSymAndUnicodePeripherals(XBMC_keysym& keysym,
 
 CKey CKeyboardStat::TranslateKey(XBMC_keysym& keysym) const
 {
+  return TranslateKey(keysym, std::chrono::steady_clock::now());
+}
+
+CKey CKeyboardStat::TranslateKey(XBMC_keysym& keysym,
+                                 std::chrono::steady_clock::time_point now) const
+{
   uint32_t keycode;
   uint16_t vkey;
   wchar_t unicode;
@@ -171,8 +177,6 @@ CKey CKeyboardStat::TranslateKey(XBMC_keysym& keysym) const
 
   if (keysym == m_lastKeysym)
   {
-    auto now = std::chrono::steady_clock::now();
-
     held = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastKeyTime);
     if (held.count() > KEY_HOLD_TRESHOLD)
       modifiers |= CKey::MODIFIER_LONG;
@@ -198,10 +202,15 @@ CKey CKeyboardStat::TranslateKey(XBMC_keysym& keysym) const
 
 void CKeyboardStat::ProcessKeyDown(XBMC_keysym& keysym)
 {
+  ProcessKeyDown(keysym, std::chrono::steady_clock::now());
+}
+
+void CKeyboardStat::ProcessKeyDown(XBMC_keysym& keysym, std::chrono::steady_clock::time_point now)
+{
   if (!(m_lastKeysym == keysym))
   {
     m_lastKeysym = keysym;
-    m_lastKeyTime = std::chrono::steady_clock::now();
+    m_lastKeyTime = now;
   }
 }
 

@@ -46,8 +46,12 @@ public:
   void Initialize();
 
   CKey TranslateKey(XBMC_keysym& keysym) const;
+  //! The hold time measured at \p now.
+  CKey TranslateKey(XBMC_keysym& keysym, std::chrono::steady_clock::time_point now) const;
 
   void ProcessKeyDown(XBMC_keysym& keysym);
+  //! A new key's hold time counted from \p now.
+  void ProcessKeyDown(XBMC_keysym& keysym, std::chrono::steady_clock::time_point now);
   void ProcessKeyUp(void);
 
   std::string GetKeyName(uint32_t keyId);
