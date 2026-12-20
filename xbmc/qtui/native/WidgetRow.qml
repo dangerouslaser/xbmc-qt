@@ -11,6 +11,13 @@ FocusScope {
     property DirectoryModel items
     // Its tiles load their images.
     property bool live: true
+    // Tiles made, counted from the left, that have let go of their images:
+    // a hidden Home lets go of a row a few tiles at a time.
+    property int dropped: 0
+    // Every tile made has let go.
+    readonly property bool bare: !live || list.count === 0
+                                 || (dropped - 1) * stride > list.width + 2 * list.cacheBuffer
+    readonly property real stride: tileSize.width + Style.gap
     // Entrance, 0..1, played when the section is shown.
     property real enter: 1
     readonly property alias list: list
@@ -51,6 +58,12 @@ FocusScope {
             item.progress = Number(items.infoLater(index, "ListItem.Progress")) || 0
         }
         return item
+    }
+
+    // Whether a tile keeps its image.
+    function holds(tile) {
+        return live && (dropped === 0
+                        || tile.x >= list.contentX - list.cacheBuffer + (dropped - 1) * stride)
     }
 
     // Entrance of the tile at visible position i, 0..1.

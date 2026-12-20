@@ -48,7 +48,7 @@ Item {
             fillMode: Image.PreserveAspectFit
             horizontalAlignment: Image.AlignLeft
             sourceSize: Qt.size(width, height)
-            source: tile.row && !tile.row.live ? "" : Kodi.image(tile.art.icon || tile.art.thumb || "")
+            source: tile.row && !tile.row.holds(tile) ? "" : Kodi.image(tile.art.icon || tile.art.thumb || "")
         }
 
         Column {

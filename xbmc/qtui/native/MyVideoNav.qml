@@ -80,22 +80,38 @@ FocusScope {
         } else {
             release.stop()
             released = 0
+            releasedTiles = 0
         }
     }
     // What the window holds for showing goes a while after it is hidden,
-    // not in the switch, one part at a time: 1 its levels' images, 2 the
-    // backdrop, 3 the hero. Back before then, nothing was let go. Nothing is
-    // taken before it is first shown.
+    // not in the switch, one part at a time: 1 its levels' images, a few
+    // tiles at a time, 2 the backdrop, 3 the hero. Back before then, nothing
+    // was let go. Nothing is taken before it is first shown.
     property int released: 3
+    // Tiles of each wall, in reading order, that have let go of their images.
+    property int releasedTiles: 0
     Component.onCompleted: if (visible) released = 0
     Timer {
         id: release
         repeat: true
         onTriggered: {
             interval = 100
-            if (++nav.released >= 3)
+            nav.releaseStep()
+            if (nav.released >= 3)
                 stop()
         }
+    }
+
+    function releaseStep() {
+        for (let i = 0; released === 0 && i < levelViews.count; ++i) {
+            const view = levelViews.itemAt(i)
+            if (view && !view.wall.bare) {
+                releasedTiles += 3
+                return
+            }
+        }
+        releasedTiles = 0
+        ++released
     }
 
     NumberAnimation {
@@ -1045,6 +1061,7 @@ FocusScope {
     // given its images while hidden uploads them all in the frame it shows);
     // the others keep their delegates.
     Repeater {
+        id: levelViews
         model: media.levels
         delegate: Item {
             id: levelView
@@ -1505,6 +1522,17 @@ FocusScope {
                     }
                 }
 
+                // Whether a tile keeps its image; counted in reading order from the
+                // first row made.
+                function holds(tile) {
+                    return levelView.imaged && (nav.releasedTiles === 0
+                        || Math.floor((tile.y - contentY + cacheBuffer) / cellHeight) * shape.columns
+                           + tile.index % shape.columns >= nav.releasedTiles)
+                }
+                // Every tile made has let go.
+                readonly property bool bare: !levelView.imaged || count === 0
+                    || nav.releasedTiles >= shape.columns * (Math.ceil((height + 2 * cacheBuffer) / cellHeight) + 1)
+
                 // Up to the hero's edge a row shows whole; beneath it, it fades. The
                 // dense wall's and the episodes' top row fades as it leaves.
                 function fade(item) {
@@ -1527,7 +1555,7 @@ FocusScope {
                         // the nearest; one shown when the wall starts moving fast is
                         // kept, and none start while it does.
                         property bool taken: false
-                        readonly property bool wanted: levelView.imaged && (taken || !nav.fast)
+                        readonly property bool wanted: wall.holds(tile) && (taken || !nav.fast)
                         readonly property real priority: {
                             const at = wall.level.currentIndex
                             const columns = wall.shape.columns
@@ -1582,7 +1610,7 @@ FocusScope {
 
                         // as the posters'
                         property bool taken: false
-                        readonly property bool wanted: levelView.imaged && (taken || !nav.fast)
+                        readonly property bool wanted: wall.holds(episodeTile) && (taken || !nav.fast)
                         readonly property real priority: Math.abs(index - wall.level.currentIndex)
                         admitted: false
                         onWantedChanged: wanted ? images.request(episodeTile) : images.release(episodeTile)

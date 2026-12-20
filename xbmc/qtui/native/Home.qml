@@ -18,15 +18,18 @@ FocusScope {
     property bool keepAlive: true
     // How many of each section's rows have let go of their lists and
     // images, from the top. Not in the switch: a while after Home is hidden,
-    // one row at a time; back before then, nothing was let go. Nothing is
-    // taken before Home is first shown.
+    // a few tiles at a time, then the row's list; back before then, nothing
+    // was let go. Nothing is taken before Home is first shown.
     property int released: rowsMost
+    // Tiles of row `released`, from the left, that have let go.
+    property int releasedTiles: 0
     readonly property int rowsMost: Math.max(...Object.values(Data.sections).map(s => s.rows ? s.rows.length : 0))
     Component.onCompleted: if (visible) released = 0
     onVisibleChanged: {
         if (visible) {
             release.stop()
             released = 0
+            releasedTiles = 0
         } else {
             release.interval = 4000
             release.restart()
@@ -37,9 +40,22 @@ FocusScope {
         repeat: true
         onTriggered: {
             interval = 100
-            if (++home.released >= home.rowsMost)
+            home.releaseStep()
+            if (home.released >= home.rowsMost)
                 stop()
         }
+    }
+
+    function releaseStep() {
+        for (let i = 0; i < sections.count; ++i) {
+            const loader = sections.itemAt(i)
+            if (loader && loader.item && !loader.item.bare(released)) {
+                releasedTiles += 3
+                return
+            }
+        }
+        releasedTiles = 0
+        ++released
     }
 
     // The section shown; follows the menu once it rests.
@@ -266,6 +282,7 @@ FocusScope {
                     current: home.sectionId === sectionId
                     preparing: home.preparing === sectionId
                     released: home.released
+                    releasedTiles: home.releasedTiles
                 }
             }
         }
