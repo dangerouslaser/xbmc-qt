@@ -8,6 +8,8 @@ FocusScope {
     id: win
 
     property bool open
+    // Opened, or shown again: on the channel playing.
+    onOpenChanged: if (open && tv.count > 0) list.currentIndex = Math.max(tv.playing, 0)
 
     readonly property bool radio: kodiWindowId === 10705
     readonly property real now: Kodi.clock.now.getTime()
