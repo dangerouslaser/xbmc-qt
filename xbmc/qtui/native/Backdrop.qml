@@ -8,9 +8,21 @@ import Kodi
 // colour. Under the text drawn over it, a scrim in the fanart's own
 // darkest hue is as strong as that fanart needs for the text to read. glass
 // is a small copy of the result for frosted panels, redrawn only when the
-// backdrop changes.
+// backdrop changes. While a video plays, it is that video, the whole item,
+// under a flat dim: no background or fanart, and nothing to frost.
 Item {
     id: root
+
+    readonly property bool video: Kodi.player.hasVideo
+    // Back at once, with the fanart wanted by then.
+    onVideoChanged: {
+        if (video)
+            return
+        settle.stop()
+        show(fanart)
+        a.finish()
+        b.finish()
+    }
 
     // The fanart to show, as LoadImage() takes it; empty for none.
     property string fanart
@@ -139,6 +151,8 @@ Item {
     property string pending
 
     onFanartChanged: {
+        if (video)
+            return
         // With none on screen, as when a window is shown, there is no
         // moving focus to wait for; hidden, nothing to show.
         const current = front === 0 ? a : b
@@ -269,9 +283,20 @@ Item {
         sourceSize.height: root.height / 2
     }
 
+    VideoArea {
+        anchors.fill: parent
+        active: root.video
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: root.video
+        color: Style.videoDim
+    }
+
     ShaderEffect {
         id: scene
         anchors.fill: parent
+        visible: !root.video
         // Opaque: nothing behind it needs reading unless it is fading.
         blending: root.opacity < 1
 
@@ -310,6 +335,7 @@ Item {
         sourceItem: scene
         textureSize: Qt.size(256, 144)
         smooth: true
+        live: !root.video
         visible: false
     }
 }
