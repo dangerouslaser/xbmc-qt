@@ -1878,6 +1878,11 @@ Item {
         running: root.tvAsk; interval: 50
         onTriggered: { tv.want(0, 0, 0, 1000); tv.act(0, 0, "switch"); tv.group = 9 }
     }
+    // A window's list a timer activates
+    property bool itemsAsk: false
+    property bool itemsActive: false
+    WindowItems { control: 50; active: root.itemsActive }
+    Timer { running: root.itemsAsk; interval: 50; onTriggered: root.itemsActive = true }
     property bool report: false
     onReportChanged: Kodi.execute("report " + root.madeValue + " " + (made.object ? made.object.value : null)
                                   + " [" + root.askedPlot + "] [" + root.plot + "]")
@@ -2416,6 +2421,15 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "next call, the Qt thread not waiting for it",
         std::to_string(tvEarly) + " before it, " + std::to_string(tvAsked) + " after; " +
             std::to_string(tvWaits) + " calls waited");
+
+  backend.native.lists["window://50"].items = {laterMovie};
+  const auto [itemsEarly, itemsOpened, itemsWaits] =
+      between("itemsAsk", [&] { return backend.native.opened; });
+  Check(itemsEarly == 0 && itemsOpened == 1 && itemsWaits == 0,
+        "a window's list a timer activates opens at the driver's next call, the Qt thread not "
+        "waiting for it",
+        std::to_string(itemsEarly) + " opened before it, " + std::to_string(itemsOpened) +
+            " after; " + std::to_string(itemsWaits) + " calls waited");
 
   const auto [closedEarly, closed, closeWaits] =
       between("leave", [&] { return backend.native.closed; });

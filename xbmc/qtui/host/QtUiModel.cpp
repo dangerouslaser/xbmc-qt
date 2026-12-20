@@ -1187,6 +1187,12 @@ void CWindowItems::Open()
   IBackend* backend = Backend();
   if (Handle() >= 0 || !m_active || !backend)
     return;
+  // between rendezvous (made active on a frame) the list opens at the next one
+  if (backend->Later([items = QPointer<CWindowItems>(this)] {
+        if (items)
+          items->Open();
+      }))
+    return;
   if (const int handle = backend->OpenWindowItems(m_windowId, m_control); handle >= 0)
     Attach(handle);
 }
