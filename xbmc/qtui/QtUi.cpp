@@ -16,6 +16,7 @@
 #include "addons/Skin.h"
 #include "application/ApplicationComponents.h"
 #include "application/ApplicationPowerHandling.h"
+#include "dialogs/GUIDialogKaiToast.h"
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIControl.h"
@@ -176,6 +177,28 @@ std::string NativeCondition(const std::filesystem::path& file)
       return StringUtils::Trim(line.erase(0, PREFIX.size()));
   }
   return {};
+}
+
+// A native window that did not load is drawn by Kodi's skin instead: say so in the log with the
+// QML's file and line and, in a debug build or with debug logging on, on screen.
+void ReportNativeFailure(const std::string& name, std::string error)
+{
+  StringUtils::Replace(error, "\n", " | ");
+  CLog::Log(LOGERROR, "QtUi: the native window {} did not load, Kodi's skin draws it: {}", name,
+            error);
+#ifdef NDEBUG
+  if (!CServiceBroker::GetLogging().IsLogLevelLogged(LOGDEBUG))
+    return;
+#endif
+  // the first error, from its file's name: "Home.qml:12 Expected ...", where as the heading
+  std::string first = error.substr(0, error.find(" | "));
+  if (const size_t slash = first.rfind('/', first.find(".qml:")); slash != std::string::npos)
+    first.erase(0, slash + 1);
+  const size_t space = first.find(' ');
+  std::string where = first.substr(0, space);
+  StringUtils::TrimRight(where, ":");
+  const std::string what = space == std::string::npos ? std::string() : first.substr(space + 1);
+  CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, where, what, 15000, false);
 }
 } // namespace
 
@@ -966,7 +989,10 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
       }
       if (!m_host->OpenWindow(entry.id, entry.name, entry.native))
       {
-        CLog::Log(LOGERROR, "QtUi: {}: {}", entry.name, m_host->GetError());
+        if (entry.native && m_host->IsNativeWindow(entry.name))
+          ReportNativeFailure(entry.name, m_host->GetError());
+        else
+          CLog::Log(LOGERROR, "QtUi: {}: {}", entry.name, m_host->GetError());
         m_failedNames.insert(entry.name);
         entry.name.clear();
         continue;
