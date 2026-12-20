@@ -1317,6 +1317,8 @@ bool CQtUi::DrawShownPage()
   m_drawnTexture = m_drawn ? m_import->Texture(m_drawn) : 0;
   if (!m_drawnTexture)
     return false;
+  // The target still holds an older frame; on the TV the page is shown over black.
+  CServiceBroker::GetRenderSystem()->ClearBuffers(0);
   DrawScene();
   return true;
 }
