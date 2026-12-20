@@ -1995,6 +1995,7 @@ public:
     int64_t publishedNs;
     bool empty;
     int64_t shownNs{0};
+    int64_t startNs{0};
   };
 
   explicit CFakePresenter(CQtUiHost& host) : m_host(host), m_start(SteadyNs())
@@ -2013,7 +2014,13 @@ public:
     timeNs = m_start + ((SteadyNs() - m_start) / PERIOD_NS + 1) * PERIOD_NS;
   }
 
-  void Publish(CQtUiBuffer page, int64_t timeNs, int64_t /*startNs*/, bool empty) override
+  //! The refresh after \p ns.
+  int64_t NextRefresh(int64_t ns) const
+  {
+    return m_start + ((ns - m_start) / PERIOD_NS + 1) * PERIOD_NS;
+  }
+
+  void Publish(CQtUiBuffer page, int64_t timeNs, int64_t startNs, bool empty) override
   {
     std::lock_guard lock(m_mutex);
     const uint64_t id = page.Info().id;
@@ -2022,7 +2029,7 @@ public:
       held = held || queued.page.Info().id == id;
     if (held)
       ++drawnOverHeld;
-    pages.push_back({page.Serial(), id, timeNs, SteadyNs(), empty});
+    pages.push_back({page.Serial(), id, timeNs, SteadyNs(), empty, 0, startNs});
     m_queue.push_back({std::move(page), timeNs, pages.size() - 1});
     maxQueued = std::max(maxQueued.load(), static_cast<int>(m_queue.size()));
   }
@@ -2369,6 +2376,61 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
               QtThreadSwitches() - switches);
   Check(drawn == 0 && presenter.Pages().size() == published,
         "idle Frame() calls while presenting publish nothing");
+
+  // The first page after a still scene, begun less than 9 ms before the next refresh, is drawn
+  // for the one after it. Changes are timed for pages begun 1.5-14 ms ahead, a third of them 7-8
+  // ms, by the delay from a change to its page seen so far. The host decides just before the
+  // page is begun, so pages begun 8-9 ms ahead, or so close to a refresh that it may have passed
+  // meanwhile, are not judged.
+  TimedCheck("the first page after a still scene is drawn for the refresh after the next when "
+             "begun under 9 ms before it", [&]
+  {
+    const CCpuWait waited;
+    int nextOk = 0;
+    int nextWrong = 0;
+    int nearOk = 0;
+    int nearWrong = 0;
+    int moved = 0; //!< begun 7-8 ms ahead, which the rule now covers
+    int64_t delayNs = 500000;
+    bool shown = true;
+    for (int i = 0; i < 30; ++i)
+    {
+      const int64_t wantNs = i % 3 == 0   ? 1500000 + (i / 3) * 500000
+                             : i % 3 == 1 ? 7100000 + (i / 3) * 80000
+                                          : 9500000 + (i / 3) * 450000;
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+      int64_t at = presenter.NextRefresh(SteadyNs() + 2 * PERIOD_NS) - wantNs - delayNs;
+      std::this_thread::sleep_for(std::chrono::nanoseconds(at - SteadyNs()));
+      at = SteadyNs();
+      const size_t before = presenter.Pages().size();
+      host.SetRootProperty("shown", shown = !shown);
+      if (!WaitFor([&] { return presenter.Pages().size() > before; }))
+        break;
+      const CFakePresenter::SPage page = presenter.Pages()[before];
+      delayNs = (delayNs + page.startNs - at) / 2;
+      const int64_t next = presenter.NextRefresh(page.startNs);
+      const int64_t leadNs = next - page.startNs;
+      if (leadNs > PERIOD_NS - 1000000)
+        continue;
+      if (leadNs < 8000000)
+      {
+        ++(page.targetNs == next + PERIOD_NS ? nextOk : nextWrong);
+        moved += leadNs >= 7000000;
+      }
+      else if (leadNs >= 9000000)
+        ++(page.targetNs == next ? nearOk : nearWrong);
+    }
+    host.SetRootProperty("shown", true);
+    WaitFor([&] { return !presenter.Pages().back().empty; });
+    return STimedResult{nextOk >= 3 && moved >= 3 && nearOk >= 3 && nextWrong == 0 &&
+                            nearWrong == 0,
+                        "under 8 ms: " + std::to_string(nextOk) + " for the refresh after, " +
+                            std::to_string(nextWrong) + " not (" + std::to_string(moved) +
+                            " of them 7-8 ms); 9 ms or more: " + std::to_string(nearOk) +
+                            " for the next, " + std::to_string(nearWrong) + " not",
+                        waited.Ms()};
+  });
+  host.Frame(now += 16);
 
   TimerChecks(host, backend, now, [&] { return presenter.Pages().size(); },
               "while presenting, with no frame asked for");
