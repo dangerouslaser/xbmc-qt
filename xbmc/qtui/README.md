@@ -396,8 +396,12 @@ own (stepped, held keys stepping further, made once the keys rest); Kodi's
 own seeking (keys in full screen) is drawn by the seek bar from
 `seekTarget`. The seek bar is empty while the OSD is up, as the OSD has a
 bar of its own. Both follow playback time only while shown, so neither
-costs a frame while closed. Both are native only for what is not live TV
-or a recording (`qtui-when`). A native window counts as processed, so a
+costs a frame while closed. The OSD is native for all but a recording
+(`qtui-when`); for live TV it adds a strip of the playing channel's group
+over the bar, the programme and the timeshift buffer on one bar, and
+channel −/+ in place of previous/next. On live TV the seek bar and the
+skin's top bar are native only when they open with the OSD, else
+converted. A native window counts as processed, so a
 dialog's auto-close (`SetAutoClose`, as the OSD opened by the mouse has)
 runs, and a key its QML takes restarts it, as `CGUIDialog::OnAction`
 does. `VideoFullScreen` stays converted: guilib
@@ -482,7 +486,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
 | `addons` | | `status(id)` |
 | `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
-| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters` (`{name, start, end, thumb}`), `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSubtitleLimit(y)`, `setSpeed(speed)`, `next()`, `previous()` |
+| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`, `liveOrigin` (ms since the epoch of position 0, 0 if the stream has no clock), `bufferStart` (ms, where a live stream's buffer begins); `chapters` (`{name, start, end, thumb}`), `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSubtitleLimit(y)`, `setSpeed(speed)`, `next()`, `previous()` |
 | `player.item` | a `MediaItem`: the item field table, `key`, `art` (map) | `loadDetails()` |
 | `settings` | | `setting(id)`, `set(id, value)` |
 
@@ -526,8 +530,10 @@ language, codec, channels, forced, external}`, in Kodi's order; `id` is
 what the setters take), `video` (`width`, `height`, `codec`, `hdrType`,
 `aspect`, `audioCodec`, `audioChannels`, `audioLanguage`), and for live TV
 `live` (`channelName`, `channelNumber`, `channelIcon`, `title`, `start`,
-`end` in ms since the epoch, `nextTitle`, `recording`, `canRecord`,
-`timeshift`; read again every 30 s). `Style.streamBadges()` makes badges
+`end` in ms since the epoch, `nextTitle`, `nextStart`, `nextEnd`,
+`channelPath` (the channel in the group it plays from), `recording`,
+`canRecord`, `timeshift`, `hasTeletext`; read again when the programme
+ends, else every 30 s). `Style.streamBadges()` makes badges
 of `video`.
 
 The player's methods are commands (`PlayerCommand`), queued and applied on

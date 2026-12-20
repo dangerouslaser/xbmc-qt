@@ -1,9 +1,9 @@
-// qtui-when: !VideoPlayer.Content(LiveTV) + !PVR.IsPlayingRecording
+// qtui-when: !PVR.IsPlayingRecording
 import QtQuick
 import Kodi
 
-// The video OSD, but for live TV and recordings, which keep the converted
-// one. CGUIDialogVideoOSD stays its controller: Kodi opens and
+// The video OSD, for films, episodes and live TV, but for recordings,
+// which keep the converted one. CGUIDialogVideoOSD stays its controller: Kodi opens and
 // closes it (Back, the OSD key, the DVD menu) and closes its settings
 // dialogs with it. This draws it and plays the player through Kodi.player,
 // whose commands Kodi applies on its main loop; the dialogs it opens (audio,
@@ -31,7 +31,7 @@ FocusScope {
         busy = true
         if (open) {
             region = "buttons"
-            button = buttons.indexOf(player.canPause ? "play" : "stop")
+            button = buttons.indexOf(buttons.includes("play") && (live || player.canPause) ? "play" : "stop")
             picker = ""
             scrub = -1
             chaptersShown = false
@@ -61,14 +61,34 @@ FocusScope {
         onFinished: osd.busy = false
     }
 
-    // What has focus: "chapters", "bar" or "buttons"; `button` is the
-    // focused button, `picker` the stream list open over one ("audio",
-    // "subtitle"), `chapterRow` the focused chapter.
+    // What has focus: "chapters" (or for live TV "channels"), "bar" or
+    // "buttons"; `button` is the focused button, `picker` the stream list
+    // open over one ("audio", "subtitle"), `chapterRow` the focused chapter,
+    // `channelRow` the focused channel.
     property string region: "buttons"
     property int button: 0
     property string picker: ""
     property int pickerRow: 0
     property int chapterRow: 0
+    property int channelRow: 0
+    readonly property bool live: panel.live
+    // The group the playing channel plays from: its directory.
+    readonly property string channelGroup: {
+        const path = player.live.channelPath || ""
+        return path.substring(0, path.lastIndexOf("/") + 1)
+    }
+    readonly property Item channelStrip: channelLoader.item
+    property bool channelsFast: false
+    function openChannels() {
+        const strip = channelStrip
+        if (!strip || strip.channels.count === 0)
+            return
+        commitScrub()
+        channelRow = Math.max(strip.playingRow, 0)
+        region = "channels"
+    }
+    // Live TV can be paused and wound only in a timeshift buffer, or a stream that seeks.
+    readonly property bool shifts: live && (player.canSeek || player.canPause)
     // The chapters have been shown since the OSD opened: kept to fade out.
     property bool chaptersShown: false
 
@@ -85,7 +105,9 @@ FocusScope {
         const hold = Kodi.holdTime
         const cap = Math.max(60000, duration / 40)
         const step = hold > 0 ? Math.min(cap, 10000 * Math.pow(1.6, hold / 1000)) : 10000
-        scrub = Math.min(Math.max(scrub + direction * step, 0), duration > 0 ? duration : scrub + step)
+        // live TV: within the timeshift buffer
+        const first = live ? player.bufferStart : 0
+        scrub = Math.min(Math.max(scrub + direction * step, first), duration > 0 ? duration : scrub + step)
         commit.restart()
     }
     function commitScrub() {
@@ -121,10 +143,18 @@ FocusScope {
         player.setSpeed(direction * (next || 1))
     }
 
-    // The buttons by key; what they show and do is below.
-    readonly property var transport: ["previous", "rewind", "play", "stop", "forward", "next"]
-    readonly property var tools: ["subtitle", "audio", "bookmarks", "settings", "info"]
+    // The buttons by key; what they show and do is below. Live TV's
+    // previous and next change the channel, and it has only the buttons the
+    // stream and the client can do.
+    readonly property var transport: !live ? ["previous", "rewind", "play", "stop", "forward", "next"]
+                                           : ["channeldown"].concat(shifts ? ["rewind", "play"] : [], ["stop"],
+                                                                    shifts ? ["forward"] : [], ["channelup"],
+                                                                    player.live.canRecord ? ["record"] : [])
+    readonly property var tools: !live ? ["subtitle", "audio", "bookmarks", "settings", "info"]
+                                       : ["channels", "guide"].concat(player.live.hasTeletext ? ["teletext"] : [],
+                                                                      ["subtitle", "audio", "settings", "info"])
     readonly property var buttons: transport.concat(tools)
+    onButtonsChanged: button = Math.min(button, buttons.length - 1)
 
     // The stream lists: Kodi's streams, the current one marked, then the
     // settings dialog for the rest.
@@ -190,10 +220,11 @@ FocusScope {
             id: stripScrim
             readonly property real ramp: 220
             x: -content.x
-            y: chapterLoader.y + (chapterLoader.item ? chapterLoader.item.labelsTop : 0) - ramp
+            readonly property Loader strip: osd.live ? channelLoader : chapterLoader
+            y: strip.y + (strip.item ? strip.item.labelsTop : 0) - ramp
             width: osd.width
             height: content.height - y
-            opacity: chapterLoader.opacity
+            opacity: strip.opacity
             visible: opacity > 0
             gradient: Gradient {
                 GradientStop { position: 0; color: "#00000000" }
@@ -211,6 +242,7 @@ FocusScope {
                 property: "osd"
                 value: !osd.open ? -1
                        : osd.region === "chapters" ? chapterLoader.y - 16
+                       : osd.region === "channels" ? channelLoader.y - 16
                        : panel.y + panel.coverTop - 16
             }
             width: parent.width
@@ -220,7 +252,7 @@ FocusScope {
                          ? player.chapters[osd.chapterRow].start : osd.scrub
             barLit: osd.region === "bar"
             quiet: osd.picker !== ""
-            cleared: osd.region === "chapters"
+            cleared: osd.region === "chapters" || osd.region === "channels"
             // the focused tile says it
             targetNamed: osd.region !== "chapters"
         }
@@ -247,6 +279,25 @@ FocusScope {
             }
         }
 
+        // Over the bar, in place of the channel and what is on.
+        Loader {
+            id: channelLoader
+            active: osd.live
+            width: parent.width
+            y: panel.y + 186 - height
+            height: item ? item.height : 0
+            opacity: osd.region === "channels" ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Style.quick } }
+            sourceComponent: ChannelStrip {
+                path: osd.channelGroup
+                playing: player.live.channelPath || ""
+                focused: osd.channelRow
+                bleed: content.x
+                open: osd.open
+                fast: osd.channelsFast
+            }
+        }
         Row {
             id: transportRow
             // the captions under the buttons end 48 px above the bottom
@@ -304,19 +355,21 @@ FocusScope {
     function buttonIcon(key) {
         switch (key) {
         case "play": return playing ? "pause" : "play"
+        case "channeldown": return "previous"
+        case "channelup": return "next"
         case "subtitle": return "settings-subtitle"
         case "info": return "processinfo"
         }
         return key
     }
     function buttonOn(key) {
-        return key === "subtitle" && player.subtitlesOn
+        return key === "subtitle" && player.subtitlesOn || key === "record" && player.live.recording
     }
     function buttonEnabled(key) {
         switch (key) {
         case "rewind":
         case "forward": return player.canSeek
-        case "play": return player.canPause
+        case "play": return live ? shifts : player.canPause
         }
         return true
     }
@@ -328,6 +381,12 @@ FocusScope {
         case "forward": faster(1); break
         case "play": player.speed !== 1 && !player.paused ? player.setSpeed(1) : player.playPause(); break
         case "stop": player.stop(); break
+        case "channeldown": Kodi.execute("Action(ChannelDown)"); break
+        case "channelup": Kodi.execute("Action(ChannelUp)"); break
+        case "record": Kodi.execute("PVR.ToggleRecordPlayingChannel"); break
+        case "channels": Kodi.execute("Dialog.Close(VideoOSD)"); Kodi.execute("ActivateWindow(PVROSDChannels)"); break
+        case "guide": Kodi.execute("Dialog.Close(VideoOSD)"); Kodi.execute("ActivateWindow(PVROSDGuide)"); break
+        case "teletext": Kodi.execute("Dialog.Close(VideoOSD)"); Kodi.execute("ActivateWindow(Teletext)"); break
         case "subtitle":
         case "audio": openPicker(key); break
         case "bookmarks": Kodi.execute("ActivateWindow(videobookmarks)"); break
@@ -344,6 +403,12 @@ FocusScope {
         case "bookmarks": return Kodi.localize(298)
         case "settings": return Kodi.localize(13395)
         case "info": return Kodi.localize(31597)
+        case "channeldown": return Kodi.localize(19029) + " \u2212"
+        case "channelup": return Kodi.localize(19029) + " +"
+        case "record": return Kodi.localize(264)
+        case "channels": return Kodi.localize(19019)
+        case "guide": return Kodi.localize(19222)
+        case "teletext": return Kodi.localize(31106)
         }
         return ""
     }
@@ -418,6 +483,7 @@ FocusScope {
         }
         event.accepted = picker !== "" ? pickerKey(event.key)
                          : region === "chapters" ? chapterKey(event.key)
+                         : region === "channels" ? channelKey(event)
                          : region === "bar" ? barKey(event.key)
                          : buttonKey(event.key)
     }
@@ -462,7 +528,9 @@ FocusScope {
             region = "buttons"
             return true
         case Qt.Key_Up:
-            if (player.chapters.length > 1) {
+            if (live)
+                openChannels()
+            else if (player.chapters.length > 1) {
                 commitScrub()
                 chapterRow = Math.max(panel.chapter, 0)
                 chaptersShown = true
@@ -504,6 +572,56 @@ FocusScope {
         return false
     }
 
+    // Channels a held Left or Right moves by: from 10 a second to 30 over
+    // three seconds held, as the wall's rows.
+    property int lastHold: 0
+    property real heldChannels: 0
+    function channelSteps(event) {
+        const hold = Kodi.holdTime
+        if (!event.isAutoRepeat || hold <= 100) {
+            lastHold = hold
+            heldChannels = 0
+            return 1
+        }
+        channelsFast = true
+        channelsRest.restart()
+        const duration = Math.min(Math.max(0, hold - lastHold), 50)
+        lastHold = hold
+        heldChannels += duration * (0.01 + 0.02 * Math.min(1, (hold - 100) / 2900))
+        const steps = Math.floor(heldChannels)
+        heldChannels -= steps
+        return steps
+    }
+    Delay {
+        id: channelsRest
+        interval: 250
+        onTriggered: osd.channelsFast = false
+    }
+    function channelKey(event) {
+        const strip = channelStrip
+        switch (event.key) {
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            if (strip)
+                channelRow = Math.min(Math.max(channelRow + (event.key === Qt.Key_Right ? 1 : -1) * channelSteps(event), 0),
+                                      strip.channels.count - 1)
+            return true
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            if (strip && channelRow !== strip.playingRow)
+                strip.channels.play(channelRow)
+            region = player.canSeek && player.duration > 0 ? "bar" : "buttons"
+            return true
+        case Qt.Key_Down:
+        case Qt.Key_Back:
+            region = player.canSeek && player.duration > 0 ? "bar" : "buttons"
+            return true
+        case Qt.Key_Up:
+            return true
+        }
+        return false
+    }
+
     function buttonKey(key) {
         switch (key) {
         case Qt.Key_Left:
@@ -513,6 +631,8 @@ FocusScope {
         case Qt.Key_Up:
             if (player.canSeek && player.duration > 0)
                 region = "bar"
+            else if (live)
+                openChannels()
             return true
         case Qt.Key_Down:
             return true

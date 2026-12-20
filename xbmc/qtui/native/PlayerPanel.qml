@@ -4,7 +4,8 @@ import Kodi
 // What is playing, over the bottom of the video: its logo or title, what
 // it is, its stream badges, the clock, the times and the bar. The OSD and
 // the seek bar dialog share it. It follows the player's time only while `following`,
-// so a closed window costs nothing per frame.
+// so a closed window costs nothing per frame. For live TV: the channel and
+// what is on now, next, and the programme's bar with the timeshift buffer.
 Item {
     id: panel
 
@@ -48,7 +49,7 @@ Item {
         return Style.streamBadges(v.width, v.height, v.hdrType, v.audioCodec, v.audioChannels)
     }
     readonly property string facts: {
-        if (!item)
+        if (!item || live)
             return ""
         const parts = []
         if (episode) {
@@ -70,6 +71,18 @@ Item {
     // Whole seconds, so that the times change together, once a second.
     readonly property real seconds: following ? player.seconds : 0
 
+    // Live TV, on the wall clock (epoch ms). A stream without times of its
+    // own (no timeshift) is at the live edge, now; no edge is later than now,
+    // whatever a jump in the stream's timestamps makes of its duration.
+    readonly property bool live: player.isLive && player.live.channelName !== ""
+    readonly property var channel: player.live
+    readonly property real origin: live && following ? player.liveOrigin : 0
+    readonly property real wallNow: live && following ? (seconds, Date.now()) : 0
+    readonly property real edge: origin > 0 ? Math.min(origin + player.duration, wallNow) : wallNow
+    readonly property real picture: origin > 0 ? origin + position : wallNow
+    readonly property real bufferFrom: origin > 0 ? origin + player.bufferStart : edge
+    readonly property real behind: live && edge - picture >= 10000 ? edge - picture : 0
+
     height: 300
 
     // Buffering, paused, or winding and how fast.
@@ -77,7 +90,49 @@ Item {
         id: kickerRow
         y: -height - 20
         spacing: 14
-        visible: panel.kicker !== "" && !panel.cleared
+        visible: (panel.kicker !== "" || panel.live) && !panel.cleared
+
+        // At the live edge, or how far behind it.
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: panel.live
+            width: liveText.width + 24
+            height: 34
+            color: panel.behind > 0 ? "transparent" : Style.accent
+            border.color: Style.accent
+            border.width: 2
+            Text {
+                id: liveText
+                anchors.centerIn: parent
+                text: panel.behind <= 0 ? Kodi.localize(31081)
+                      : "\u2212" + (panel.behind < 60000 ? Style.playTime(panel.behind, 0) : Style.minutes(panel.behind))
+                font.capitalization: Font.AllUppercase
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 21
+                font.letterSpacing: 2
+                color: Style.text
+            }
+        }
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: panel.live && panel.channel.recording
+            spacing: 10
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16
+                height: 16
+                color: "#e53935"
+            }
+            Text {
+                text: "REC"
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 22
+                font.letterSpacing: 2
+                color: Style.text
+            }
+        }
 
         Row {
             anchors.verticalCenter: parent.verticalCenter
@@ -105,6 +160,63 @@ Item {
         opacity: panel.cleared ? 0 : panel.quiet ? 0.4 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
+        // Live TV: the channel's logo on a square card (its initials
+        // without one), its number and name, and what is on now.
+        Item {
+            visible: panel.live
+            anchors.fill: parent
+            Rectangle {
+                id: channelCard
+                width: 130
+                height: 130
+                color: Style.card
+                Image {
+                    id: channelLogo
+                    anchors.centerIn: parent
+                    width: 110
+                    height: 110
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize: Qt.size(110, 110)
+                    source: panel.visible && panel.live && panel.channel.channelIcon
+                            ? Kodi.image(panel.channel.channelIcon) : ""
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: !panel.channel.channelIcon || channelLogo.status === Image.Error
+                    text: panel.live ? panel.channel.channelName.split(/\s+/).filter(w => w).slice(0, 2)
+                                       .map(w => w[0].toUpperCase()).join("") : ""
+                    font.family: Style.boldFont
+                    font.bold: true
+                    font.pixelSize: 52
+                    color: Style.text
+                }
+            }
+            Text {
+                x: channelCard.width + 30
+                y: 8
+                text: panel.live ? (panel.channel.channelNumber + "   " + panel.channel.channelName).trim() : ""
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 24
+                font.letterSpacing: 1.5
+                font.capitalization: Font.AllUppercase
+                color: Style.dimText
+            }
+            Text {
+                x: channelCard.width + 30
+                anchors.bottom: parent.bottom
+                width: parent.width - x
+                text: panel.live ? panel.channel.title || panel.channel.channelName : ""
+                elide: Text.ElideRight
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 64
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 40
+                color: Style.text
+            }
+        }
+
         Image {
             id: logoImage
             anchors.bottom: parent.bottom
@@ -114,7 +226,7 @@ Item {
             horizontalAlignment: Image.AlignLeft
             verticalAlignment: Image.AlignBottom
             sourceSize: Qt.size(520, 130)
-            source: panel.visible && panel.logo ? Kodi.image(panel.logo) : ""
+            source: panel.visible && panel.logo && !panel.live ? Kodi.image(panel.logo) : ""
             visible: false
             mipmap: true
         }
@@ -129,7 +241,7 @@ Item {
         Text {
             anchors.bottom: parent.bottom
             width: parent.width
-            visible: !panel.logo || logoImage.status === Image.Error
+            visible: !panel.live && (!panel.logo || logoImage.status === Image.Error)
             text: panel.title
             font.family: Style.boldFont
             font.bold: true
@@ -153,6 +265,28 @@ Item {
         opacity: panel.quiet || panel.cleared ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
+        // Live TV: what is on next, and when.
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: panel.live && panel.channel.nextTitle !== ""
+            spacing: 14
+            Text {
+                text: Kodi.localize(19031) + (panel.channel.nextStart > 0
+                                              ? "  " + Style.clockOf(panel.channel.nextStart) : "")
+                font.family: Style.font
+                font.pixelSize: 26
+                color: Style.text
+            }
+            Text {
+                text: panel.channel.nextTitle || ""
+                width: Math.min(implicitWidth, 900)
+                elide: Text.ElideRight
+                font.family: Style.boldFont
+                font.bold: true
+                font.pixelSize: 26
+                color: Style.text
+            }
+        }
         Text {
             anchors.verticalCenter: parent.verticalCenter
             visible: text !== ""
@@ -191,6 +325,7 @@ Item {
         anchors.bottomMargin: 2
         width: parent.width
         height: positionText.height
+        visible: !panel.live
         opacity: panel.target >= 0 || panel.quiet ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
@@ -222,8 +357,67 @@ Item {
         }
     }
 
+    // Live TV's times: the programme's start at the bar's left, its end at
+    // the right with what is left of it; where the picture is only while
+    // behind live.
+    Item {
+        anchors.bottom: bar.top
+        anchors.bottomMargin: 2
+        width: parent.width
+        height: liveTime.height
+        visible: panel.live
+        opacity: panel.target >= 0 || panel.quiet ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: Style.quick } }
+        readonly property bool programme: panel.channel.end > panel.channel.start
+
+        Text {
+            id: liveTime
+            visible: panel.behind > 0
+            text: Style.clockOf(panel.picture)
+            font.family: Style.boldFont
+            font.bold: true
+            font.pixelSize: 30
+            color: Style.text
+        }
+        Text {
+            anchors.left: liveTime.visible ? liveTime.right : parent.left
+            anchors.baseline: liveTime.baseline
+            visible: parent.programme
+            text: (liveTime.visible ? "  /  " : "") + Style.clockOf(panel.channel.start)
+            font.family: Style.font
+            font.pixelSize: 24
+            color: Style.dimText
+        }
+        Text {
+            anchors.right: parent.right
+            anchors.baseline: liveTime.baseline
+            visible: parent.programme
+            readonly property real remaining: Math.max(panel.channel.end - panel.picture, 0)
+            text: "\u2212" + (remaining < 60000 ? Style.playTime(remaining, 0) : Style.minutes(remaining)) + "    " + Kodi.localize(31080) + " "
+                  + Style.clockOf(panel.channel.end)
+            font.family: Style.font
+            font.pixelSize: 26
+            color: Style.text
+        }
+    }
+
+    LiveBar {
+        id: liveBar
+        y: parent.height - height
+        width: parent.width
+        visible: panel.live
+        start: panel.channel.start || 0
+        end: panel.channel.end || 0
+        bufferFrom: panel.bufferFrom
+        edge: panel.edge
+        picture: panel.picture
+        target: panel.target >= 0 && panel.origin > 0 ? panel.origin + panel.target : -1
+        lit: panel.barLit
+    }
+
     SeekBar {
         id: bar
+        visible: !panel.live
         y: parent.height - height
         width: parent.width
         position: panel.position

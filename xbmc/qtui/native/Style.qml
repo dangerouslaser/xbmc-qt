@@ -83,6 +83,20 @@ QtObject {
         return h > 0 || totalMs >= 3600000 ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec)
     }
 
+    // A time of day (epoch ms) as Kodi's clock shows the time: 12 or 24 hours.
+    function clockOf(ms) {
+        const d = new Date(ms)
+        const h = d.getHours(), m = d.getMinutes()
+        const mm = (m < 10 ? "0" : "") + m
+        return /[AP]M/i.test(Kodi.clock.time) ? ((h + 11) % 12 + 1) + ":" + mm + (h < 12 ? " AM" : " PM")
+                                              : h + ":" + mm
+    }
+
+    // A span as whole minutes: "4 min".
+    function minutes(ms) {
+        return Kodi.localize(14044).replace("{0:d}", Math.round(Math.max(ms, 0) / 60000))
+    }
+
     // Kodi's label without the mark it gives an "all" item ("* All seasons").
     function plainLabel(label) {
         return label.replace(/^\* +/, "")
