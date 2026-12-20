@@ -1513,6 +1513,7 @@ FocusScope {
                             return Math.abs(rows) * 16 + (rows < 0 ? 8 : 0) + Math.abs(index % columns - at % columns)
                         }
                         admitted: false
+                        named: true
                         mosaic: mediaType !== "season" ? [] : season >= 0 ? levelView.showPoster
                                 : levelView.seasonPosters.length > 0 ? levelView.seasonPosters : levelView.showPoster
                         caption: wall.shape.captioned && year > 0 ? String(year) : ""

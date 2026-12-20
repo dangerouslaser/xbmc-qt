@@ -36,6 +36,8 @@ Item {
     // (a show's "All seasons", or its poster for a season), under its label.
     property var mosaic: []
     readonly property bool tiled: mosaic.length > 0 && image === ""
+    // Its name on its card until its poster is in, the poster fading in over it.
+    property bool named: false
     // A line under the poster.
     property string caption
     readonly property bool hasEpisodes: totalEpisodes > 0
@@ -122,6 +124,26 @@ Item {
                         }
                     }
                 }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                // under the card, so the poster fades in over it
+                z: -1
+                visible: opacity > 0
+                opacity: tile.named && tile.image !== "" && !artwork.loaded && artwork.image.status !== Image.Error ? 1 : 0
+                text: tile.named && tile.image !== "" ? Style.plainLabel(tile.label) : ""
+                font.family: Style.font
+                font.pixelSize: 25
+                lineHeight: 0.95
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+                color: Style.text
+
+                Behavior on opacity { NumberAnimation { duration: Style.move } }
             }
 
             // Estuary's watched overlay, and the count of episodes left in
