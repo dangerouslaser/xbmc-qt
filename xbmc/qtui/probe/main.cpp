@@ -1684,6 +1684,39 @@ Item {
 }
 )";
 
+// Timers and a pause timed by the wall clock; none changes what is drawn. With \c moving, they
+// start with an animation that ends before the later Timer.
+const char* TIMER_QML = R"(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    property bool go: false
+    property bool moving: false
+    property bool report: false
+    property double startedAt: 0
+    property double timerAt: 0
+    property double pauseAt: 0
+    property double laterAt: 0
+    function since(at) { return at > 0 ? at - startedAt : -1 }
+    onGoChanged: if (go) startedAt = Date.now()
+    onReportChanged: Kodi.execute("timer " + since(timerAt) + " " + since(pauseAt) + " "
+                                  + since(laterAt))
+    Rectangle {
+        width: 100; height: 100; color: "white"
+        NumberAnimation on x { running: root.go && root.moving; from: 0; to: 300; duration: 300 }
+    }
+    Timer { running: root.go; interval: 200; onTriggered: root.timerAt = Date.now() }
+    Timer { running: root.go; interval: 600; onTriggered: root.laterAt = Date.now() }
+    SequentialAnimation {
+        running: root.go
+        PauseAnimation { duration: 200 }
+        ScriptAction { script: root.pauseAt = Date.now() }
+    }
+}
+)";
+
 constexpr int64_t PERIOD_NS = 1000000000 / 60;
 
 int64_t SteadyNs()
@@ -1840,6 +1873,68 @@ long QtThreadSwitches()
   return -1;
 }
 
+/*!
+ * Timers and a PauseAnimation end on time by the wall clock, and draw no page when they change
+ * nothing. \p pages: presenting, with no Frame() call meanwhile; else Frame() is called every
+ * 16 ms with the wall clock's time, as Kodi's main loop does.
+ */
+void TimerChecks(CQtUiHost& host, CTestBackend& backend, int64_t& now,
+                 const std::function<size_t()>& pages, const std::string& mode)
+{
+  for (const bool moving : {false, true})
+  {
+    Check(host.LoadData(TIMER_QML, "timer.qml"), "the timer scene loads", host.GetError());
+    host.SetRootProperty("moving", moving);
+    Settle(host, now);
+    // a still scene, long enough for a page drawn on loading to be old
+    for (int i = 0; i < 30; ++i)
+    {
+      host.Frame(now += 16);
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+    const size_t published = pages ? pages() : 0;
+    size_t drawn = 0;
+    host.SetRootProperty("go", true);
+    const auto start = std::chrono::steady_clock::now();
+    const int64_t startNow = now;
+    while (std::chrono::steady_clock::now() < start + std::chrono::milliseconds(700))
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+      if (pages)
+        continue;
+      now = startNow + std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - start)
+                           .count();
+      drawn += host.Frame(now) ? 1 : 0;
+    }
+    if (pages)
+      drawn = pages() - published;
+    host.SetRootProperty("report", true);
+    const std::string report =
+        backend.native.builtins.empty() ? std::string() : backend.native.builtins.back().second;
+    double timerMs = -1;
+    double pauseMs = -1;
+    double laterMs = -1;
+    std::sscanf(report.c_str(), "timer %lf %lf %lf", &timerMs, &pauseMs, &laterMs);
+    // Pages carry their presentation's time, drawn up to three refreshes before it.
+    const double lead = moving && pages ? 3 * PERIOD_NS / 1e6 : 0;
+    const auto onTime = [lead](double ms, double due)
+    { return ms >= due - lead && ms <= due + 60; };
+    const std::string what =
+        moving ? "Timers and a PauseAnimation started with an animation end on time " + mode
+               : "Timers and a PauseAnimation on a still scene end on time, drawing nothing, " +
+                     mode;
+    Check(onTime(timerMs, 200) && onTime(pauseMs, 200) && onTime(laterMs, 600) &&
+              (moving || drawn == 0),
+          what.c_str(),
+          "Timers " + std::to_string(timerMs) + " and " + std::to_string(laterMs) +
+              " ms, PauseAnimation " + std::to_string(pauseMs) + " ms, " +
+              std::to_string(drawn) + " pages");
+    host.SetRootProperty("go", false);
+  }
+  Settle(host, now);
+}
+
 void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
 {
   // Idle lockstep frames: each is a call on the Qt thread.
@@ -1981,6 +2076,9 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
               QtThreadSwitches() - switches);
   Check(drawn == 0 && presenter.Pages().size() == published,
         "idle Frame() calls while presenting publish nothing");
+
+  TimerChecks(host, backend, now, [&] { return presenter.Pages().size(); },
+              "while presenting, with no frame asked for");
 
   ItemData laterMovie;
   laterMovie.title = "Movie";
@@ -2472,6 +2570,9 @@ int main(int argc, char** argv)
   }
   if (buffers)
     VulkanChecks(host, backend, reader, import, now, kodiDir, vulkan);
+  TimerChecks(host, backend, now, {}, "with a frame every 16 ms");
+  host.LoadData(SCENE, "probe.qml");
+  Settle(host, now);
   if (threaded)
     ThreadedChecks(host, backend, reader, now);
 

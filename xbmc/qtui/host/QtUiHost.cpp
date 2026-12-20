@@ -72,21 +72,41 @@ double Ms(std::chrono::steady_clock::duration time)
   return std::chrono::duration<double, std::milli>(time).count();
 }
 
-// Steps Qt's animations with the host's frame clock instead of a timer.
+int64_t SteadyNs();
+
+// Steps Qt's animations with the host's frame clock instead of a timer. The clock never goes back:
+// a step back (from a page's time to Kodi's frame time) is left out. While pages are presented it
+// also follows the wall clock past the last page, since Qt reads it between pages: when it starts
+// the driver and when a running Timer is left alone.
 class CAnimationDriver : public QAnimationDriver
 {
 public:
-  void SetTime(qint64 nowMs) { m_now = nowMs; }
-  qint64 elapsed() const override { return m_now - m_start; }
+  void SetTime(qint64 nowMs)
+  {
+    m_now += std::max<qint64>(nowMs - m_set, 0);
+    m_set = nowMs;
+  }
+  //! \p offsetMs: from the steady clock to the times given to SetTime(); none to not follow it.
+  void FollowWall(std::optional<qint64> offsetMs) { m_wallOffsetMs = offsetMs; }
+  qint64 elapsed() const override { return Now() - m_start; }
   void start() override
   {
-    m_start = m_now;
+    m_start = Now();
     QAnimationDriver::start();
   }
 
 private:
+  qint64 Now() const
+  {
+    if (!m_wallOffsetMs)
+      return m_now;
+    return m_now + std::max<qint64>(SteadyNs() / 1000000 + *m_wallOffsetMs - m_set, 0);
+  }
+
   qint64 m_now{0};
+  qint64 m_set{0};
   qint64 m_start{0};
+  std::optional<qint64> m_wallOffsetMs;
 };
 
 // Scales a window root from the skin's coordinates to the output, x and y independently.
@@ -1426,6 +1446,7 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
     StopPresenting();
   d.presenter = presenter;
   d.presentOffsetMs = d.lastMs - SteadyNs() / 1000000;
+  d.driver->FollowWall(d.presentOffsetMs);
   d.pageMs = d.lastMs;
   d.pageTargetNs = 0;
   d.untaken = 0;
@@ -1460,6 +1481,7 @@ void CQtUiHost::Impl::EndPresenting()
   thread->SetIdle(nullptr, nullptr);
   buffers->SetOnRelease(nullptr);
   presenter = nullptr;
+  driver->FollowWall(std::nullopt);
   presentation.reset();
   gpuWait.reset();
   for (int& fence : pageFences)
