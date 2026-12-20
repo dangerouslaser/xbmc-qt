@@ -56,6 +56,7 @@ by 16.67 ms; nothing happens between commands.
 | `holdkey <name> <ms>` | the key held for `ms`: pressed, then repeated every 50 ms with its hold time, as a remote repeats |
 | `type <char>` | a typed character, as Kodi's `KEY_UNICODE` action |
 | `watched` | the media window's selected item turns watched, or unwatched, and the window lists its directory again |
+| `epg` | every programme of `"tv"` is renamed, as an EPG update while a TV window is open |
 | `action <id> <name>` | an action with no key, to `Kodi.actionTriggered` |
 | `wait <ms>` | run frames for that long |
 | `settle` | run frames until the scene is idle (`--idle`), at most 30 s |

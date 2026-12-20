@@ -600,6 +600,12 @@ bool RunScript(const SOptions& o,
         backend.Log("watched: no item");
       clock.Step();
     }
+    else if (command == "epg")
+    {
+      if (!backend.UpdateGuide())
+        backend.Log("epg: no guide");
+      clock.Step();
+    }
     else if (command == "wait")
       clock.Wait(std::atof(arg.c_str()));
     else if (command == "settle")

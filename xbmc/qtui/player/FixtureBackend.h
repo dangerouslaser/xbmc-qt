@@ -88,6 +88,8 @@ public:
   //! Flip the media window's selected item between watched and not, and list its directory again,
   //! as Kodi refreshes it.
   bool ToggleWatched();
+  //! Every programme of the fixture's guide is renamed, as an EPG update; false without "tv".
+  bool UpdateGuide();
 
   //! Simulated time in ms, for lists that take time to load.
   void SetClock(double ms) { m_clock = ms; }

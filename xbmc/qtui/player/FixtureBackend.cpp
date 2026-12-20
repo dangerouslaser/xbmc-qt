@@ -1696,6 +1696,16 @@ void CFixtureBackend::TakeTv(StateBatch& batch)
   }
 }
 
+bool CFixtureBackend::UpdateGuide()
+{
+  if (m_tv.programmes.empty())
+    return false;
+  for (std::vector<TvProgramme>& programmes : m_tv.programmes)
+    for (TvProgramme& programme : programmes)
+      programme.title += " (updated)";
+  return true;
+}
+
 bool CFixtureBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
 {
   Log("execute " + std::to_string(windowId) + " " + builtin);
