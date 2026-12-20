@@ -14,6 +14,7 @@
 #include "application/ApplicationPowerHandling.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
+#include "input/EarlyInput.h"
 #include "input/InputManager.h"
 #include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
@@ -34,7 +35,15 @@ bool CAppInboundProtocol::OnEvent(const XBMC_Event& newEvent)
   std::unique_lock lock(m_portSection);
   if (m_closed)
     return false;
-  m_portEvents.push_back(newEvent);
+  uint64_t seq = 0;
+  if (KODI::INPUT::IEarlyInput* early = KODI::INPUT::GetEarlyInput();
+      early && (newEvent.type == XBMC_KEYDOWN || newEvent.type == XBMC_KEYUP ||
+                newEvent.type == XBMC_BUTTON))
+  {
+    seq = KODI::INPUT::NextEarlySeq();
+    early->OnPortKey(seq, newEvent);
+  }
+  m_portEvents.emplace_back(newEvent, seq);
   return true;
 }
 
@@ -56,7 +65,7 @@ void CAppInboundProtocol::HandleEvents()
   std::unique_lock lock(m_portSection);
   while (!m_portEvents.empty())
   {
-    auto newEvent = m_portEvents.front();
+    auto [newEvent, seq] = m_portEvents.front();
     m_portEvents.pop_front();
     CSingleExit lock(m_portSection);
     switch (newEvent.type)
@@ -112,7 +121,14 @@ void CAppInboundProtocol::HandleEvents()
         break;
       }
       default:
+      {
+        KODI::INPUT::IEarlyInput* early = seq ? KODI::INPUT::GetEarlyInput() : nullptr;
+        if (early)
+          early->OnMainKey(seq, false);
         CServiceBroker::GetInputManager().OnEvent(newEvent);
+        if (early)
+          early->OnMainKey(seq, true);
+      }
     }
   }
 }

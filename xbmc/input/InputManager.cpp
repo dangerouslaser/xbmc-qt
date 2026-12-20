@@ -18,6 +18,7 @@
 #include "guilib/GUIControl.h"
 #include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
+#include "input/EarlyInput.h"
 #include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
 #include "input/cec/ICecInputProvider.h"
@@ -338,14 +339,21 @@ void CInputManager::ProcessQueuedActions()
     ExecuteInputAction(action);
 
   // Process CEC keys
-  std::vector<CKey> queuedCecKeys;
+  std::vector<std::pair<CKey, uint64_t>> queuedCecKeys;
   {
     std::unique_lock lock(m_cecKeyMutex);
     queuedCecKeys.swap(m_queuedCecKeys);
   }
 
-  for (const CKey& key : queuedCecKeys)
+  for (const auto& [key, seq] : queuedCecKeys)
+  {
+    KODI::INPUT::IEarlyInput* early = seq ? KODI::INPUT::GetEarlyInput() : nullptr;
+    if (early)
+      early->OnMainKey(seq, false);
     OnKey(key);
+    if (early)
+      early->OnMainKey(seq, true);
+  }
 }
 
 void CInputManager::QueueAction(const CAction& action)
@@ -367,7 +375,13 @@ void CInputManager::QueueAction(const CAction& action)
 void CInputManager::QueueCecKey(const CKey& key)
 {
   std::unique_lock lock(m_cecKeyMutex);
-  m_queuedCecKeys.emplace_back(key);
+  uint64_t seq = 0;
+  if (KODI::INPUT::IEarlyInput* early = KODI::INPUT::GetEarlyInput())
+  {
+    seq = KODI::INPUT::NextEarlySeq();
+    early->OnCecKey(seq, key);
+  }
+  m_queuedCecKeys.emplace_back(key, seq);
 }
 
 bool CInputManager::Process(int windowId, float frameTime)
@@ -951,6 +965,17 @@ const KEYMAP::IKeymapEnvironment* CInputManager::KeymapEnvironment() const
 CAction CInputManager::GetAction(int window, const CKey& key, bool fallback /* = true */)
 {
   return m_buttonTranslator->GetAction(window, key, fallback);
+}
+
+bool CInputManager::HasLongpressMapping(int window, const CKey& key)
+{
+  return m_buttonTranslator->HasLongpressMapping(window, key);
+}
+
+bool CInputManager::HasKeyboardDriverHandlers() const
+{
+  return std::ranges::any_of(m_keyboardHandlers, [this](const auto* handler)
+                             { return handler != m_keyboardEasterEgg.get(); });
 }
 
 bool CInputManager::TranslateCustomControllerString(int windowId,

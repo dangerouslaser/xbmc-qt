@@ -11,7 +11,9 @@
 #include "threads/CriticalSection.h"
 #include "windowing/XBMC_events.h"
 
+#include <cstdint>
 #include <deque>
+#include <utility>
 
 class CApplication;
 
@@ -30,6 +32,6 @@ protected:
 
   bool m_closed = false;
   CApplication &m_pApp;
-  std::deque<XBMC_Event> m_portEvents;
+  std::deque<std::pair<XBMC_Event, uint64_t>> m_portEvents; //!< with the early input's seq, or 0
   CCriticalSection m_portSection;
 };

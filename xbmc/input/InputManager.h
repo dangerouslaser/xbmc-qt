@@ -19,9 +19,11 @@
 #include "utils/Observer.h"
 #include "windowing/XBMC_events.h"
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 class CKey;
@@ -209,6 +211,11 @@ public:
    */
   CAction GetAction(int window, const CKey& key, bool fallback = true);
 
+  //! Whether the key has a long-press action in the window, so that it acts on release.
+  bool HasLongpressMapping(int window, const CKey& key);
+  //! Whether a keyboard driver handler other than Kodi's own takes keys first (a game add-on).
+  bool HasKeyboardDriverHandlers() const;
+
   bool TranslateCustomControllerString(int windowId,
                                        const std::string& controllerName,
                                        int buttonId,
@@ -307,7 +314,7 @@ private:
   std::vector<CAction> m_queuedActions;
   CCriticalSection m_actionMutex;
 
-  std::vector<CKey> m_queuedCecKeys;
+  std::vector<std::pair<CKey, uint64_t>> m_queuedCecKeys; //!< with the early input's seq, or 0
   CCriticalSection m_cecKeyMutex;
   CCriticalSection m_cecHandlingMutex;
 
