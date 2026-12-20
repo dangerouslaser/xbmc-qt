@@ -1441,6 +1441,8 @@ std::string CFixtureBackend::GetListItemLabel(int handle, int row, const std::st
     return item.tvShowTitle;
   if (key == "listitem.plot")
     return item.plot;
+  if (key == "listitem.premiered")
+    return item.premiered;
   if (key == "listitem.path" || key == "listitem.filenameandpath")
     return item.path;
   if (key == "listitem.dbtype")

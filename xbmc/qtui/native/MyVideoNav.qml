@@ -1398,9 +1398,22 @@ FocusScope {
                     function onCountChanged() {
                         if (wall.level.count === 0)
                             wall.filled = 0
+                        else if (wall.filled >= 0 && wall.shape.episodes)
+                            wall.askFirstScreen()
                     }
                 }
                 Component.onCompleted: if (level.count === 0) filled = 0
+
+                // An episode's labels the first screen's rows show, asked while Kodi
+                // gives the rows, so that its rows have them when they are made.
+                function askFirstScreen() {
+                    const first = Math.round(placement() / shape.rowHeight) * shape.columns
+                    const last = Math.min(level.count, first + (pageRows + 2) * shape.columns)
+                    for (let i = Math.max(0, first); i < last; ++i) {
+                        level.infoLater(i, "ListItem.Premiered")
+                        level.infoLater(i, "ListItem.Plot")
+                    }
+                }
 
                 // How many rows from the top it lays out while it fills in; -1 all.
                 // With none it is placed on its first rows.
@@ -1569,7 +1582,11 @@ FocusScope {
                         readonly property bool flipping: flipAt === nav.flipGeneration
 
                         // a re-sort can give this row another item at the same index
-                        item: { key; return wall.level.itemAt(index) }
+                        item: {
+                            key; wall.level.infoRevision
+                            return { premiered: wall.level.infoLater(index, "ListItem.Premiered"),
+                                     plot: wall.level.infoLater(index, "ListItem.Plot") }
+                        }
                         nextUp: index === levelView.episodeState.next
                         seasonShown: levelView.episodeState.seasons > 1
                         showShown: levelView.episodeState.shows > 1
