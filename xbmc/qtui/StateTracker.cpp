@@ -13,6 +13,7 @@
 #include "FileItem.h"
 #include "GUIInfoManager.h"
 #include "GUIUserMessages.h"
+#include "LangInfo.h"
 #include "ServiceBroker.h"
 #include "XBDateTime.h"
 #include "addons/AddonEvents.h"
@@ -547,10 +548,16 @@ void CStateTracker::ReadClock(StateBatch& batch)
   state.timeSeconds = seconds ? time.GetAsLocalizedTime("", true) : std::string();
   state.date = time.GetAsLocalizedDate(true);
   state.shortDate = time.GetAsLocalizedDate(false);
+  state.timeFormat = g_langInfo.GetTimeFormat();
+  state.dateFormat = g_langInfo.GetDateFormat(false);
+  state.am = g_langInfo.GetMeridiemSymbol(MeridiemSymbol::AM);
+  state.pm = g_langInfo.GetMeridiemSymbol(MeridiemSymbol::PM);
 
   const ClockState& sent = m_sent.clock;
   if (m_all || state.time != sent.time || state.date != sent.date ||
-      state.shortDate != sent.shortDate || state.epochMs / 60000 != sent.epochMs / 60000)
+      state.shortDate != sent.shortDate || state.timeFormat != sent.timeFormat ||
+      state.dateFormat != sent.dateFormat || state.am != sent.am || state.pm != sent.pm ||
+      state.epochMs / 60000 != sent.epochMs / 60000)
     batch.changed |= STATE_CLOCK;
   else if (state != sent)
     batch.changed |= STATE_CLOCK_SECONDS;

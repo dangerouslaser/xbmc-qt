@@ -485,7 +485,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `windows` | `active` (id), `activeName`, `dialogs` (ids), `modalDialog`, `visibleModalDialog` | `status(window)`, `windowProperty(window, name)` |
 | `skin` | `theme`, `colors`, `aspectRatio` | `setting(name)`, `string(name)`, `setBool(name, value)`, `setString(name, value)`, `reset(name)` |
 | `library` | `known`, `hasMovies`, `hasMovieSets`, `hasTvShows`, `hasMusicVideos`, `hasVideo`, `hasMusic`, `hasSingles`, `hasCompilations`, `hasBoxsets`, `scanningVideo`, `scanningMusic`, `scanning` | |
-| `clock` | `now`, `time`, `date`, `shortDate` (minute by minute); `timeSeconds`, `seconds` | |
+| `clock` | `now`, `time`, `date`, `shortDate` (minute by minute); `timeSeconds`, `seconds`; `timeFormat`, `dateFormat`, `am`, `pm` (the region's, as `CDateTime` takes them) | |
 | `weather` | `fetched`, `updating`, `provider`, `location`, `lastUpdated`, `condition`, `temperature`, `feelsLike`, `humidity`, `wind`, `icon`, `fanartCode` | `data(key)` |
 | `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
 | `addons` | | `status(id)` |

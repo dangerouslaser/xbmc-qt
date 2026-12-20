@@ -215,6 +215,9 @@ void CKodiClock::Notify()
     Q_EMIT secondsChanged();
   QTUI_NOTIFY(date, dateChanged);
   QTUI_NOTIFY(shortDate, shortDateChanged);
+  if (old.timeFormat != m_state.timeFormat || old.dateFormat != m_state.dateFormat ||
+      old.am != m_state.am || old.pm != m_state.pm)
+    Q_EMIT formatsChanged();
 }
 
 void CKodiClock::connectNotify(const QMetaMethod& signal)

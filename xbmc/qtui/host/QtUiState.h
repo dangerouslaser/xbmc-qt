@@ -205,6 +205,10 @@ class CKodiClock : public CStateObject
   Q_PROPERTY(int seconds READ seconds NOTIFY secondsChanged)
   Q_PROPERTY(QString date READ date NOTIFY dateChanged)
   Q_PROPERTY(QString shortDate READ shortDate NOTIFY shortDateChanged)
+  Q_PROPERTY(QString timeFormat READ timeFormat NOTIFY formatsChanged)
+  Q_PROPERTY(QString dateFormat READ dateFormat NOTIFY formatsChanged)
+  Q_PROPERTY(QString am READ am NOTIFY formatsChanged)
+  Q_PROPERTY(QString pm READ pm NOTIFY formatsChanged)
 
 public:
   using CStateObject::CStateObject;
@@ -215,6 +219,10 @@ public:
   int seconds() const { return static_cast<int>((m_state.epochMs / 1000) % 60); }
   QString date() const { return QString::fromStdString(m_state.date); }
   QString shortDate() const { return QString::fromStdString(m_state.shortDate); }
+  QString timeFormat() const { return QString::fromStdString(m_state.timeFormat); }
+  QString dateFormat() const { return QString::fromStdString(m_state.dateFormat); }
+  QString am() const { return QString::fromStdString(m_state.am); }
+  QString pm() const { return QString::fromStdString(m_state.pm); }
 
   void Apply(const ClockState& state);
   void Notify() override;
@@ -226,6 +234,7 @@ Q_SIGNALS:
   void secondsChanged();
   void dateChanged();
   void shortDateChanged();
+  void formatsChanged();
 
 protected:
   void connectNotify(const QMetaMethod& signal) override;

@@ -495,6 +495,11 @@ struct ClockState
   std::string timeSeconds; //!< regional format with seconds; set while subscribed
   std::string date; //!< System.Date: regional long date
   std::string shortDate; //!< regional short date
+  //! The region's formats as Kodi's CDateTime takes them: "h:mm:ss xx", "DD/MM/YYYY"
+  std::string timeFormat;
+  std::string dateFormat; //!< short
+  std::string am; //!< the meridiem symbols that "xx" stands for
+  std::string pm;
 
   bool operator==(const ClockState&) const = default;
 };

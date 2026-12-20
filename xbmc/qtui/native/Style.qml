@@ -83,13 +83,73 @@ QtObject {
         return h > 0 || totalMs >= 3600000 ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec)
     }
 
-    // A time of day (epoch ms) as Kodi's clock shows the time: 12 or 24 hours.
+    // A time of day (epoch ms) in the region's time format, without seconds.
     function clockOf(ms) {
+        const f = Kodi.clock.timeFormat
+        if (!f) { // a fixture without the formats: 12 or 24 hours as its clock shows
+            const d = new Date(ms)
+            const h = d.getHours(), mm = (d.getMinutes() < 10 ? "0" : "") + d.getMinutes()
+            return /[AP]M/i.test(Kodi.clock.time) ? ((h + 11) % 12 + 1) + ":" + mm + (h < 12 ? " AM" : " PM")
+                                                  : h + ":" + mm
+        }
         const d = new Date(ms)
-        const h = d.getHours(), m = d.getMinutes()
-        const mm = (m < 10 ? "0" : "") + m
-        return /[AP]M/i.test(Kodi.clock.time) ? ((h + 11) % 12 + 1) + ":" + mm + (h < 12 ? " AM" : " PM")
-                                              : h + ":" + mm
+        return formatDate(f, (c, n) => {
+            switch (c) {
+            case "h": return pad((d.getHours() + 11) % 12 + 1, n)
+            case "H": return pad(d.getHours(), n)
+            case "m": return pad(d.getMinutes(), n)
+            case "s": return null // seconds and what comes before them are left out
+            case "x": return d.getHours() < 12 ? Kodi.clock.am : Kodi.clock.pm
+            }
+        })
+    }
+
+    // A date in the region's short date format, as CDateTime::GetAsLocalizedDate() makes it;
+    // without the year (and what separates it) unless withYear.
+    function dateOf(ms, withYear) {
+        const d = new Date(ms)
+        let f = Kodi.clock.dateFormat || "MM/DD/YYYY"
+        if (!withYear)
+            f = f.replace(/[^A-Za-z']*[Yy]+$/, "").replace(/^[Yy]+[^A-Za-z']*/, "")
+                 .replace(/([^A-Za-z']*)[Yy]+[^A-Za-z']*/, "$1")
+        return formatDate(f, (c, n) => {
+            switch (c) {
+            case "D": case "d":
+                return n <= 2 ? pad(d.getDate(), n) : Kodi.localize((c === "d" ? 40 : 10) + ((d.getDay() + 6) % 7 + 1))
+            case "M": case "m":
+                return n <= 2 ? pad(d.getMonth() + 1, n) : Kodi.localize((c === "m" ? 50 : 20) + d.getMonth() + 1)
+            case "Y": case "y":
+                return n <= 2 ? pad(d.getFullYear() % 100, 2) : "" + d.getFullYear()
+            }
+        })
+    }
+
+    // Kodi's date and time masks: runs of a letter, 'quoted' text, the rest as it is. part(c, n)
+    // gives a run's text, undefined to keep it, or null to drop it and the character before it.
+    function formatDate(f, part) {
+        let out = ""
+        for (let i = 0; i < f.length;) {
+            const c = f[i]
+            if (c === "'") {
+                const end = f.indexOf("'", i + 1)
+                out += f.slice(i + 1, end < 0 ? f.length : end)
+                i = end < 0 ? f.length : end + 1
+                continue
+            }
+            let n = 1
+            while (f[i + n] === c)
+                ++n
+            const text = part(c, n)
+            if (text === null)
+                out = out.slice(0, -1)
+            else
+                out += text === undefined ? f.substr(i, n) : text
+            i += n
+        }
+        return out.trim()
+    }
+    function pad(v, n) {
+        return n >= 2 && v < 10 ? "0" + v : "" + v
     }
 
     // A span as whole minutes: "4 min".

@@ -258,7 +258,9 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
   {
     if (!SetField<ClockState>({QTUI_I(ClockState, epochMs), QTUI_T(ClockState, time),
                                QTUI_T(ClockState, timeSeconds), QTUI_T(ClockState, date),
-                               QTUI_T(ClockState, shortDate)},
+                               QTUI_T(ClockState, shortDate), QTUI_T(ClockState, timeFormat),
+                               QTUI_T(ClockState, dateFormat), QTUI_T(ClockState, am),
+                               QTUI_T(ClockState, pm)},
                               state.clock, field, value))
       return false;
     m_dirty |= field == "timeseconds" ? STATE_CLOCK_SECONDS : STATE_CLOCK;
