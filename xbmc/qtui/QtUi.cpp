@@ -503,9 +503,10 @@ bool CQtUi::InitializeThreaded(int width, int height)
 
   const VulkanInfo info = m_host->GetVulkanInfo();
   m_scanout = m_sink && info.scanout;
-  CLog::Log(LOGINFO, "QtUi: threaded, {}, {} buffers of {} ({} planes){}", info.device,
+  CLog::Log(LOGINFO, "QtUi: threaded, {}, {} buffers of {} ({} planes){}{}", info.device,
             info.bufferCount, info.modifierName, info.planeCount,
-            m_scanout ? ", scanned out" : "");
+            m_scanout ? ", scanned out" : "",
+            info.layoutWhy.empty() ? "" : ", " + info.layoutWhy);
   if (m_sink && !m_scanout)
     CLog::Log(LOGWARNING,
               "QtUi: the GUI plane scans out none of the layouts the renderer draws into "

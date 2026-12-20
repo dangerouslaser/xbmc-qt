@@ -85,6 +85,7 @@ struct VulkanInfo
   int bufferCount{0};
   bool scanout{false}; //!< allocated with GBM_BO_USE_SCANOUT
   std::string consumersMissed; //!< why VulkanOptions::consumersOptional's wishes were not met
+  std::string layoutWhy; //!< why the buffers have their layout, when a device rule chose it
   // Counters since initialisation.
   uint64_t drawn{0}; //!< frames drawn
   uint64_t readerWaits{0}; //!< drawn into a buffer readers had not finished with (GPU wait)

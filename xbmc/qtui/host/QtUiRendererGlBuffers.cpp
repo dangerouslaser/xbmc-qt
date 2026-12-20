@@ -165,6 +165,8 @@ public:
       gbm_device_destroy(d);
       close(fd);
     });
+    LeaveOutAuxiliaryPlanes(gbm, m_eglModifiers);
+    m_info.layoutWhy = LeaveOutAuxiliaryPlanes(gbm, m_modifiers);
     SetPlatformHost(m_display, m_context, m_major, m_minor, false);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     m_info.device = "OpenGL ES " + std::to_string(m_major) + "." + std::to_string(m_minor);

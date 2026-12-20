@@ -2681,9 +2681,10 @@ int main(int argc, char** argv)
   if (buffers)
   {
     const VulkanInfo info = host.GetVulkanInfo();
-    std::printf("buffers: %s; %d buffers %s, %u plane(s), %sscanout\n", info.device.c_str(),
-                info.bufferCount, info.modifierName.c_str(), info.planeCount,
-                info.scanout ? "" : "no ");
+    std::printf("buffers: %s; %d buffers %s, %u plane(s), %sscanout%s%s\n",
+                info.device.c_str(), info.bufferCount, info.modifierName.c_str(),
+                info.planeCount, info.scanout ? "" : "no ", info.layoutWhy.empty() ? "" : "; ",
+                info.layoutWhy.c_str());
   }
   if (vulkan)
   {

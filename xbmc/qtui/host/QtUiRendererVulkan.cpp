@@ -351,6 +351,7 @@ private:
     m_info.planeCount = info.planeCount;
     m_info.bufferCount = static_cast<int>(m_images.size());
     m_info.scanout = m_allocator.Scanout();
+    m_info.layoutWhy = m_allocator.LayoutWhy();
     return true;
   }
 

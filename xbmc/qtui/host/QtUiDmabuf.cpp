@@ -120,6 +120,29 @@ std::string KODI::QTUI::ModifierName(uint64_t modifier)
   return name;
 }
 
+std::string KODI::QTUI::LeaveOutAuxiliaryPlanes(gbm_device* gbm, std::vector<uint64_t>& modifiers)
+{
+  drmVersionPtr version = drmGetVersion(gbm_device_get_fd(gbm));
+  const std::string driver = version && version->name ? version->name : "";
+  drmFreeVersion(version);
+  if (driver != "i915" && driver != "xe")
+    return {};
+
+  const char* keep = std::getenv("QTUI_PAGE_COMPRESSION");
+  if (keep && std::string(keep) == "1")
+    return "with auxiliary-plane modifiers: QTUI_PAGE_COMPRESSION=1";
+  const auto planes = [gbm](uint64_t m)
+  { return gbm_device_get_format_modifier_plane_count(gbm, GBM_FORMAT_ABGR8888, m); };
+  if (std::ranges::none_of(modifiers, [&](uint64_t m) { return planes(m) > 1; }))
+    return "no auxiliary-plane modifier offered";
+  if (std::ranges::none_of(modifiers, [&](uint64_t m)
+                           { return m != DRM_FORMAT_MOD_LINEAR && planes(m) == 1; }))
+    return "with auxiliary-plane modifiers: no tiled modifier without one is offered";
+  std::erase_if(modifiers, [&](uint64_t m) { return planes(m) > 1; });
+  return "without auxiliary-plane modifiers: Intel's render compression showed stray pixels "
+         "in text over transparent";
+}
+
 std::vector<uint64_t> KODI::QTUI::EglImportableModifiers(void* eglDisplay)
 {
   auto query = reinterpret_cast<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
@@ -212,7 +235,13 @@ bool CDmabufAllocator::Allocate(const SVulkanDevice& vk,
                                 std::vector<SDmabufImage>& images,
                                 std::string& error)
 {
-  const std::vector<SCandidate> candidates = Candidates(vk, constraints);
+  std::vector<SCandidate> candidates = Candidates(vk, constraints);
+  std::vector<uint64_t> modifiers;
+  for (const SCandidate& c : candidates)
+    modifiers.push_back(c.modifier);
+  m_layoutWhy = LeaveOutAuxiliaryPlanes(m_gbm.get(), modifiers);
+  std::erase_if(candidates, [&](const SCandidate& c)
+                { return std::ranges::find(modifiers, c.modifier) == modifiers.end(); });
   std::vector<uint64_t> tiers[3];
   for (const SCandidate& c : candidates)
   {

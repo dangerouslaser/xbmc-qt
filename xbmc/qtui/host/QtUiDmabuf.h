@@ -76,6 +76,8 @@ public:
   static void Free(const SVulkanDevice& vk, SDmabufImage& image);
 
   bool Scanout() const { return m_scanout; }
+  //! LeaveOutAuxiliaryPlanes()'s answer at the last Allocate().
+  const std::string& LayoutWhy() const { return m_layoutWhy; }
 
 private:
   bool AllocateOne(const SVulkanDevice& vk,
@@ -89,11 +91,20 @@ private:
 
   std::shared_ptr<gbm_device> m_gbm;
   bool m_scanout{false};
+  std::string m_layoutWhy;
 };
 #endif
 
 //! A new BufferInfo::id.
 uint64_t NextBufferId();
+
+/*!
+ * \brief On an Intel device, leave out of \p modifiers the render-compressed layouts, those with
+ * an auxiliary plane, if a tiled one without remains: text over transparent showed stray
+ * pixels in them (UHD 770). QTUI_PAGE_COMPRESSION=1 keeps them.
+ * \return why the pages have the layouts they have, for the log; empty on other devices
+ */
+std::string LeaveOutAuxiliaryPlanes(gbm_device* gbm, std::vector<uint64_t>& modifiers);
 
 //! Modifiers \p eglDisplay imports DRM_FORMAT_ABGR8888 with as a GL_TEXTURE_2D.
 std::vector<uint64_t> EglImportableModifiers(void* eglDisplay);
