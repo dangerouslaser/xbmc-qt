@@ -843,7 +843,8 @@ FocusScope {
             add(572, it.studio)
             add(20416, it.premiered)
             it.key
-            add(126, it.info("ListItem.Status"))
+            // asked without waiting: the entrance's stages run this again on frames
+            add(126, shown.infoRevision >= 0 ? shown.infoLater(0, "ListItem.Status") : "")
             break
         case "episode":
             add(20339, it.director)
@@ -946,7 +947,7 @@ FocusScope {
             add(Kodi.localize(40000), "icons/infodialogs/versions.png", () => shown.click(14))
             add(Kodi.localize(40211), "icons/infodialogs/extras.png", () => shown.click(15))
         }
-        const setId = it.set ? it.info("ListItem.SetID") : ""
+        const setId = it.set && shown.infoRevision >= 0 ? shown.infoLater(0, "ListItem.SetID") : ""
         if (setId)
             add(Kodi.localize(20457), "icons/infodialogs/set.png", () => executeAll([
                 "Dialog.Close(all,true)",
