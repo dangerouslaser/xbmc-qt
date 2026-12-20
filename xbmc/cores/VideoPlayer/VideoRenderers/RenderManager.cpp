@@ -354,7 +354,14 @@ void CRenderManager::FrameMove()
 #ifdef HAVE_DVBRIDGE
     if (!m_presenterEngaged)
 #endif
+    {
+      // No shown window draws the video (a native Qt window covers it): its pictures are
+      // retired on the clock as if shown, so that the player does not wait for buffers.
+      if (++m_framesUndrawn > 2)
+        while (m_presentstep == PRESENT_FRAME || m_presentstep == PRESENT_FRAME2)
+          PresentationDone();
       AdvancePresentation();
+    }
     m_bRenderGUI = true;
   }
 
@@ -858,10 +865,11 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
     }
   }
 
-  if (!presenter)
   {
     std::unique_lock lock(m_presentlock);
-    PresentationDone();
+    m_framesUndrawn = 0;
+    if (!presenter)
+      PresentationDone();
   }
 }
 

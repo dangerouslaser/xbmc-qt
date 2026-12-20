@@ -268,6 +268,8 @@ protected:
   void AdvancePresentation();
   // Render()'s part: the frame chosen has been presented.
   void PresentationDone();
+  // FrameMove()s since Render() last drew the video (m_presentlock).
+  unsigned m_framesUndrawn{0};
   XbmcThreads::EndTime<> m_presentTimer;
   bool m_forceNext = false;
   int m_presentsource = 0;
