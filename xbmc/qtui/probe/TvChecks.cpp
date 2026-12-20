@@ -340,6 +340,100 @@ void RunTv(SProbe& probe)
   host.CloseWindow(10702);
   probe.advance(600);
   host.DestroyWindow(10702);
+
+  // The guide search: Kodi's own rows (its dialog, the saved searches) are the buttons of the
+  // line under the header, not results; the line's term and options search again.
+  constexpr int SEARCH = 10704;
+  const std::string media = "media://" + std::to_string(SEARCH);
+  MediaWindowState& search = backend.mediaWindows[SEARCH];
+  auto& rows = backend.lists[media];
+  const auto row = [](const std::string& path, const std::string& label)
+  {
+    ItemData item;
+    item.label = item.title = label;
+    item.path = item.key = path;
+    return item;
+  };
+  rows.items = {row("pvr://search/search_dialog", "New search..."),
+                row("pvr://search/tv/savedsearches/", "Saved searches")};
+  rows.items[1].isFolder = true;
+  for (int i = 0; i < 2; ++i)
+  {
+    ItemData& found = rows.items.emplace_back(
+        row("pvr://guide/1/" + std::to_string(i) + ".epg", "Found " + std::to_string(i)));
+    found.startTime = probe.now() + i * slot;
+    found.endTime = found.startTime + slot;
+  }
+  rows.generation = 1;
+  search.path = search.directory = "pvr://search/tv/";
+  search.properties = {{"searchterm", "river"}, {"searchoptions", "3"}};
+  // Kodi selects its first row, "New search..."
+  search.selected = 0;
+  search.selectSequence = 1;
+  backend.tv.recordings = false;
+  check(host.IsNativeWindow("MyPVRSearch") && host.OpenWindow(SEARCH, "MyPVRSearch"),
+        "the native search window opens", host.GetError());
+  probe.settle();
+  // the list's top row, lit: the first programme found
+  int lit = 0;
+  for (const SRgba& p : probe.region(static_cast<int>(400 * s), static_cast<int>(200 * s),
+                                     static_cast<int>(600 * s), static_cast<int>(80 * s)))
+    if (std::abs(p.r - 0x12) + std::abs(p.g - 0xa0) + std::abs(p.b - 0xc7) < 30)
+      ++lit;
+  check(lit > 1000, "Kodi's own rows take no room in the list; the first programme found is lit",
+        std::to_string(lit) + " accent pixels in the list's top row");
+
+  using Command = std::tuple<int, MediaCommand, int, std::string>;
+  backend.actions.clear();
+  backend.mediaCommands.clear();
+  // a programme; up to the term (the keyboard: no text); its first option, off; then "More..."
+  // (no "Ignore present recordings" without recordings) and the saved searches
+  for (const NavKey key : {NavKey::Select, NavKey::Up, NavKey::Select, NavKey::Right,
+                           NavKey::Select, NavKey::Right, NavKey::Right, NavKey::Select,
+                           NavKey::Right, NavKey::Select})
+  {
+    host.SendAction(key, 1, "");
+    probe.settle();
+  }
+  const auto action = [&](size_t i, int row)
+  { return backend.actions.size() > i && backend.actions[i] == std::tuple{media, row, 7}; };
+  check(backend.actions.size() == 3 && action(0, 2) && action(1, 0) && action(2, 1),
+        "a programme, \"More...\" and the saved searches are their rows' selection in Kodi",
+        std::to_string(backend.actions.size()) + " actions");
+  check(backend.mediaCommands == std::vector<Command>{{SEARCH, MediaCommand::SearchGuide, 3, ""},
+                                                      {SEARCH, MediaCommand::SearchGuide, 2, "river"}},
+        "the term asks Kodi for a new one; an option searches the term again with it",
+        std::to_string(backend.mediaCommands.size()) + " commands");
+
+  // Before the first search the options are only chosen, for the search to come.
+  rows.items.resize(2);
+  ++rows.generation;
+  search.properties = {{"searchoptions", "6"}};
+  search.selected = 0;
+  ++search.selectSequence;
+  probe.settle();
+  backend.mediaCommands.clear();
+  for (const NavKey key : {NavKey::Right, NavKey::Select, NavKey::Left, NavKey::Select})
+  {
+    host.SendAction(key, 1, "");
+    probe.settle();
+  }
+  check(backend.mediaCommands == std::vector<Command>{{SEARCH, MediaCommand::SearchGuide, 7, ""}},
+        "with nothing found the term has the focus, and options wait for the search",
+        std::to_string(backend.mediaCommands.size()) + " commands");
+
+  // Programmes found (a search typed, or back from the saved searches): the list has the focus.
+  rows.items.push_back(row("pvr://guide/1/9.epg", "Found 9"));
+  ++rows.generation;
+  search.properties = {{"searchterm", "river"}, {"searchoptions", "7"}};
+  probe.settle();
+  backend.actions.clear();
+  host.SendAction(NavKey::Select, 1, "");
+  check(backend.actions.size() == 1 && action(0, 2), "programmes found take the focus",
+        std::to_string(backend.actions.size()) + " actions");
+  host.CloseWindow(SEARCH);
+  probe.advance(600);
+  host.DestroyWindow(SEARCH);
 }
 
 } // namespace NATIVE_PROBE
