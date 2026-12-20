@@ -155,7 +155,8 @@ private:
 
   bool CreateHost();
   bool InitializeThreaded(int width, int height);
-  void UpdatePublishing();
+  //! True while the shown page is held for windows Qt opens in the next frame.
+  bool UpdatePublishing();
   void StopPublishing();
   bool IsOff();
   bool IsNativeOff();

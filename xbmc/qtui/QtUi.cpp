@@ -493,35 +493,45 @@ bool CQtUi::InitializeThreaded(int width, int height)
   return true;
 }
 
-void CQtUi::UpdatePublishing()
+bool CQtUi::UpdatePublishing()
 {
   // Only while Qt shows every window guilib renders and nothing is drawn below it.
-  const bool all = !m_order.empty() && CGUIControl::s_qtBelowScene == 0 &&
+  bool opening = false;
+  const bool all = CGUIControl::s_qtBelowScene == 0 &&
                    std::ranges::all_of(m_rendered,
-                                       [this](const CGUIWindow* window)
+                                       [this, &opening](const CGUIWindow* window)
                                        {
                                          const auto it =
                                              std::ranges::find(m_windows, window, &Window::window);
-                                         return it != m_windows.end() && it->open;
+                                         if (it == m_windows.end() || it->name.empty())
+                                           return false;
+                                         // seen first this frame, Qt opens it in the next
+                                         opening |= !it->open;
+                                         return true;
                                        });
   if (m_publishing)
   {
-    if (!all || !m_sink->PagesOpen())
+    if (!all || (m_order.empty() && !opening) || !m_sink->PagesOpen())
+    {
       StopPublishing();
-    return;
+      return false;
+    }
+    // the shown page stays until Qt draws the windows it opens
+    return opening;
   }
   const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
-  if (!all || !m_publisher ||
+  if (!all || opening || m_order.empty() || !m_publisher ||
       !m_sink->OpenPages(static_cast<uint32_t>(res.iWidth), static_cast<uint32_t>(res.iHeight)))
-    return;
+    return false;
   if (!m_host->StartPresenting(m_publisher.get()))
   {
     m_sink->ClosePages();
-    return;
+    return false;
   }
   m_publishing = true;
   m_drawn.Reset();
   m_drawnTexture = 0;
+  return false;
 }
 
 void CQtUi::StopPublishing()
@@ -999,8 +1009,10 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
 
   if (m_threading != Threading::Off)
   {
-    UpdatePublishing();
+    const bool held = UpdatePublishing();
     UpdateEarlyKeys();
+    if (held)
+      return true;
   }
 
   if (m_order.empty() && !changed)
