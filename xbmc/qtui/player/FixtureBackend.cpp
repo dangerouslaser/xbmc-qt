@@ -558,6 +558,7 @@ bool CFixtureBackend::Load(const std::string& skinDir,
                            static_cast<int>(members.size())});
   }
   m_tv.group = tv.value("group").toInt(m_tv.groups.empty() ? -1 : m_tv.groups.front().id);
+  m_tv.guideDelay = tv.value("guideDelay").toDouble();
 
   const QJsonObject expressions = fixture.value("expressions").toObject();
   for (auto it = expressions.begin(); it != expressions.end(); ++it)
@@ -1646,6 +1647,7 @@ void CFixtureBackend::WantTvGuide(int handle,
   tv.want = channels;
   tv.from = from;
   tv.to = to;
+  tv.wantChanged = true;
 }
 
 void CFixtureBackend::ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action)
@@ -1679,13 +1681,24 @@ void CFixtureBackend::TakeTv(StateBatch& batch)
       tv.sentOnce = true;
       batch.tv.emplace_back(static_cast<int>(handle), state);
     }
-    for (const int64_t key : tv.want)
+    if (tv.wantChanged && tv.answerAt < 0)
+    {
+      tv.wantChanged = false;
+      tv.asked = tv.want;
+      tv.askedFrom = tv.from;
+      tv.askedTo = tv.to;
+      tv.answerAt = m_clock + m_tv.guideDelay;
+    }
+    if (tv.answerAt < 0 || m_clock < tv.answerAt)
+      continue;
+    tv.answerAt = -1;
+    for (const int64_t key : tv.asked)
     {
       if (key < 1 || key > static_cast<int64_t>(m_tv.programmes.size()))
         continue;
       TvGuide guide{key, {}};
       for (const TvProgramme& programme : m_tv.programmes[key - 1])
-        if (programme.end > tv.from && programme.start < tv.to)
+        if (programme.end > tv.askedFrom && programme.start < tv.askedTo)
           guide.programmes.push_back(programme);
       std::vector<TvProgramme>& sent = tv.guideSent[key];
       if (sent == guide.programmes)
@@ -1703,6 +1716,8 @@ bool CFixtureBackend::UpdateGuide()
   for (std::vector<TvProgramme>& programmes : m_tv.programmes)
     for (TvProgramme& programme : programmes)
       programme.title += " (updated)";
+  for (OpenedTv& tv : m_tvs)
+    tv.wantChanged = true;
   return true;
 }
 

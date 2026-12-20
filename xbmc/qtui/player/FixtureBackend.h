@@ -216,6 +216,7 @@ private:
     std::vector<std::vector<TvProgramme>> programmes;
     int group{-1};
     int64_t playing{0};
+    double guideDelay{0}; //!< ms a want takes to be answered, one at a time
   };
   FixtureTv m_tv;
   struct OpenedTv
@@ -226,6 +227,12 @@ private:
     std::vector<int64_t> want;
     int64_t from{0};
     int64_t to{0};
+    bool wantChanged{false};
+    //! the want being answered, and when its answer is ready
+    std::vector<int64_t> asked;
+    int64_t askedFrom{0};
+    int64_t askedTo{0};
+    double answerAt{-1};
     std::map<int64_t, std::vector<TvProgramme>> guideSent;
   };
   std::vector<OpenedTv> m_tvs;

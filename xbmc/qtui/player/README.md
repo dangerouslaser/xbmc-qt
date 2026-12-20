@@ -265,7 +265,8 @@ A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:
 
 A group's `channels` are indexes of `channels`; `group` is the one shown
 first. Setting the group shows it; `want()` is answered in the next
-frame; actions are printed (`tv select 105 7`).
+frame, or with `"guideDelay": ms` that long after, one want at a time as
+Kodi's guide job does; actions are printed (`tv select 105 7`).
 
 ### Textures
 
