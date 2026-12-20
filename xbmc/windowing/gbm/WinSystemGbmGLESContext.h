@@ -360,6 +360,7 @@ private:
   std::atomic<int64_t> m_presenterPeriodNs{0};
   //! The last vertical blank the GUI presenter read (CLOCK_MONOTONIC).
   std::atomic<int64_t> m_guiVBlankNs{0};
+  bool m_guiRefreshIdle{false}; // presenter: a refresh since the last page committed had none
   bool m_presenterWasEngaged{false};
   std::atomic<bool> m_presenterRefused{false};
   unsigned m_presenterUnprepared{0};

@@ -901,7 +901,10 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   {
     const auto start = clock::now();
     if (!m_presenter->WaitMain())
+    {
+      m_guiRefreshIdle = true;
       return true;
+    }
     refreshed.waitMainMs = ms(clock::now() - start);
     page = take();
   }
@@ -909,6 +912,7 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   {
     if (early)
       drm->WaitVBlank();
+    m_guiRefreshIdle = true;
     return true;
   }
   refreshed.guiNew = true;
@@ -956,9 +960,10 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
     return false;
   }
   refreshed.committed = true;
-  // A GUI that did not change for longer than a refresh missed nothing meanwhile.
+  // A GUI that did not change for a refresh or longer missed nothing meanwhile.
+  const bool idle = std::exchange(m_guiRefreshIdle, false);
   m_presenter->Shown(sequence, vblank, m_presenterPeriodNs,
-                     refreshed.waitMainMs * 1e6 < 1.5 * m_presenterPeriodNs);
+                     !idle && refreshed.waitMainMs * 1e6 < 1.5 * m_presenterPeriodNs);
   m_presenter->Account(refreshed);
   return true;
 }
