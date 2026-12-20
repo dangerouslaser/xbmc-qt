@@ -34,8 +34,8 @@ FocusScope {
     // Lists are read while the section is shown or being prepared; rows
     // stay while they are not.
     property bool preparing: false
-    // Its lists are read and its tiles show their images; not while Home is
-    // hidden.
+    // Its lists are read and its tiles show their images; not once Home has
+    // been hidden a while.
     property bool live: true
     // Every row that has content has been made.
     readonly property bool built: settled && pendingRows === 0

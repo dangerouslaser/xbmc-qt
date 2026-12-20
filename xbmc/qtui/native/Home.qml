@@ -16,6 +16,22 @@ FocusScope {
     // Hidden, not destroyed, when the window closes; while hidden its lists
     // rest and its images are released.
     property bool keepAlive: true
+    // They go a while after it is hidden, not in the switch; back before
+    // then, nothing was let go.
+    property bool kept: true
+    onVisibleChanged: {
+        if (visible) {
+            release.stop()
+            kept = true
+        } else {
+            release.restart()
+        }
+    }
+    Timer {
+        id: release
+        interval: 4000
+        onTriggered: home.kept = home.visible
+    }
 
     // The section shown; follows the menu once it rests.
     property string sectionId
@@ -239,7 +255,7 @@ FocusScope {
                     sectionId: modelData.id
                     current: home.sectionId === sectionId
                     preparing: home.preparing === sectionId
-                    live: home.visible
+                    live: home.kept
                 }
             }
         }
