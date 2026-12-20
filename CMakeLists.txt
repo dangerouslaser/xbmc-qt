@@ -10,6 +10,11 @@ if(ENABLE_QTUI)
   add_compile_definitions(HAVE_QTUI=1)
 endif()
 
+option(ENABLE_DEBUG_TOOLS "Debug built-ins, fault injection and measurement switches" OFF)
+if(ENABLE_DEBUG_TOOLS)
+  add_compile_definitions(HAVE_DEBUG_TOOLS=1)
+endif()
+
 option(ENABLE_DVBRIDGE "Build experimental native DV bridge (requires patched dependencies)" OFF)
 if(ENABLE_DVBRIDGE)
   # Headers change class layout: every translation unit must use the same ABI.

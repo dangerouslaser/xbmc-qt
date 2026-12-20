@@ -147,12 +147,14 @@ public:
   bool EndDVBridgeAtStop();
   bool SetVideoOutput(const VideoPicture* picture) override;
   bool DestroyWindowSystem() override;
+#ifdef HAVE_DEBUG_TOOLS
   // Debugging: the next picture of the engine committed is written to this file (raw rows).
   void RequestScanoutDump(const std::string& path)
   {
     std::unique_lock lock(m_scanoutDumpLock);
     m_scanoutDump = path;
   }
+#endif
   // KODI_PRESENT_THREAD (DVPresenter.h): the render manager whose frames went to the engine;
   // the presenter shows them once the output is steady.
   void OfferDVPresenterSource(IDVPresenterSource* source) { m_presenterSource = source; }
@@ -309,11 +311,13 @@ private:
   // The video configured has no Dolby Vision (VideoPicture::doviPlain): the SDR output's, or
   // the engine's HDR10 for PLAIN_HDR10.
   unsigned char m_dvPlainVideo = 0;
+#ifdef HAVE_DEBUG_TOOLS
   std::mutex m_scanoutDumpLock;
   std::string m_scanoutDump;
   // A tiled picture the presenter thread committed, for the main thread to read
   std::optional<CEGLImage::EglAttrs> m_scanoutDumpPlanes;
   int64_t m_scanoutDumpPts = 0;
+#endif
 
   // The GUI as the engine is given it (its buffer, or none when empty).
   DVPrivateOverlay GuiOverlay(unsigned slot, bool empty, uint64_t writes) const;

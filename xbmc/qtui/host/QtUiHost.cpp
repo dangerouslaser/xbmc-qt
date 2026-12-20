@@ -543,6 +543,7 @@ bool CQtUiHost::HasApplication() const
   return m_impl->app != nullptr;
 }
 
+#ifdef HAVE_DEBUG_TOOLS
 bool KODI::QTUI::DebugFail(const char* step)
 {
   static const std::string steps = [] {
@@ -551,6 +552,7 @@ bool KODI::QTUI::DebugFail(const char* step)
   }();
   return steps.find("," + std::string(step) + ",") != std::string::npos;
 }
+#endif
 
 void CQtUiHost::SetThreaded(bool threaded)
 {

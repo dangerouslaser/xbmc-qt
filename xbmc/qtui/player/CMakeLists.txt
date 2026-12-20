@@ -9,6 +9,8 @@ if(NOT DEFINED QTUI_VULKAN)
   find_package(Vulkan QUIET)
   set(QTUI_VULKAN ${Vulkan_FOUND})
 endif()
+# The rigs measure with the host's debug switches.
+add_compile_definitions(HAVE_DEBUG_TOOLS=1)
 # The host exactly as Kodi links it.
 add_subdirectory(../host host)
 add_subdirectory(../native native)

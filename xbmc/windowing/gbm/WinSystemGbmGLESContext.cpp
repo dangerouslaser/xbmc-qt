@@ -139,11 +139,13 @@ bool CWinSystemGbmGLESContext::InitWindowSystem()
   }
 
 #ifdef HAVE_DVBRIDGE
+  bool atomic = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM) != nullptr;
+#ifdef HAVE_DEBUG_TOOLS
   // KODI_DEBUG_FAIL=present (debug): as without atomic modesetting
-  const char* debugFail = std::getenv("KODI_DEBUG_FAIL");
-  const bool atomic = std::dynamic_pointer_cast<CDRMAtomic>(m_DRM) &&
-                      (!debugFail || ("," + std::string(debugFail) + ",").find(",present,") ==
-                                         std::string::npos);
+  if (const char* debugFail = std::getenv("KODI_DEBUG_FAIL"))
+    atomic = atomic &&
+             ("," + std::string(debugFail) + ",").find(",present,") == std::string::npos;
+#endif
   if (CDVPresenter::Enabled() && !atomic)
     CLog::Log(LOGWARNING, "Presenter: off, the display has no atomic modesetting");
   else if (CDVPresenter::Enabled())
@@ -245,7 +247,7 @@ bool CWinSystemGbmGLESContext::SetFullScreen(bool fullScreen,
   return true;
 }
 
-#ifdef HAVE_DVBRIDGE
+#if defined(HAVE_DVBRIDGE) && defined(HAVE_DEBUG_TOOLS)
 namespace
 {
 // Debugging: the rows of a linear scanout buffer the display shows, written as they are.
@@ -395,12 +397,14 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
     }
   };
 
+#ifdef HAVE_DEBUG_TOOLS
   {
     std::unique_lock lock(m_scanoutDumpLock);
     if (m_scanoutDumpPlanes)
       DumpScanoutGL(GetEGLDisplay(), *std::exchange(m_scanoutDumpPlanes, {}), m_scanoutDumpPts,
                     std::exchange(m_scanoutDump, {}));
   }
+#endif
 
   if (m_presenter)
   {
@@ -630,6 +634,7 @@ bool CWinSystemGbmGLESContext::PresentDVFrame()
       drm->WaitDVRefresh();
     presented = presented && FlipDVBridgePage(m_dvState, false, m_dvBridge->GetPrivateScanout(),
                                               queue ? &queued : nullptr);
+#ifdef HAVE_DEBUG_TOOLS
     if (presented)
     {
       std::unique_lock lock(m_scanoutDumpLock);
@@ -650,6 +655,7 @@ bool CWinSystemGbmGLESContext::PresentDVFrame()
           DumpScanoutGL(GetEGLDisplay(), ScanoutPlanes(bo), pts, std::exchange(m_scanoutDump, {}));
       }
     }
+#endif
     if (packetStaged)
       TunnelHDR10PlusPresented(presented);
     else if (hdr10)

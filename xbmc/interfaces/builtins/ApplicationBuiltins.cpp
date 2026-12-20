@@ -25,14 +25,16 @@
 #include "utils/URIUtils.h"
 #include "utils/Variant.h"
 #include "utils/log.h"
-#ifdef HAVE_DVBRIDGE
+#if defined(HAVE_DEBUG_TOOLS) && defined(HAVE_DVBRIDGE)
 #include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
 #endif
 
+#include <stdlib.h>
+#ifdef HAVE_DEBUG_TOOLS
 #include <algorithm>
 #include <chrono>
-#include <stdlib.h>
 #include <thread>
+#endif
 
 /*! \brief Extract an archive.
  *  \param params The parameters
@@ -214,6 +216,7 @@ static int WakeOnLAN(const std::vector<std::string>& params)
 ///  \table_end
 ///
 
+#ifdef HAVE_DEBUG_TOOLS
 #ifdef HAVE_DVBRIDGE
 /*! \brief Debugging: the engine's next frame fails (an engine restart mid-playback).
  *  \param params The parameters (none).
@@ -253,15 +256,18 @@ static int DebugStall(const std::vector<std::string>& params)
   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
   return 0;
 }
+#endif
 
 CBuiltins::CommandMap CApplicationBuiltins::GetOperations() const
 {
   return {
+#ifdef HAVE_DEBUG_TOOLS
 #ifdef HAVE_DVBRIDGE
            {"debugenginefailure", {"Debugging: fail the engine's next frame", 0, DebugEngineFailure}},
            {"dumpscanout", {"Debugging: write the next engine picture shown to a file", 1, DumpScanout}},
 #endif
            {"debugstall", {"Debugging: stop the main loop for N ms", 1, DebugStall}},
+#endif
            {"extract", {"Extracts the specified archive", 1, Extract}},
            {"mute", {"Mute the player", 0, Mute}},
            {"notifyall", {"Notify all connected clients", 2, NotifyAll}},
