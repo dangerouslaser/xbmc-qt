@@ -19,6 +19,7 @@
 
 namespace PVR
 {
+class CPVRChannelGroup;
 enum class PVREvent;
 }
 
@@ -70,6 +71,8 @@ private:
   const bool m_radio;
   std::atomic<bool> m_stateDirty{true};
   std::atomic<bool> m_guideDirty{false};
+  //! the group shown, whose own events include its renumbering
+  std::shared_ptr<PVR::CPVRChannelGroup> m_group;
   unsigned int m_guideDue{0};
   TvState m_state;
   TvState m_sent;

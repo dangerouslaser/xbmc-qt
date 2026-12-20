@@ -85,6 +85,8 @@ CTvSource::CTvSource(bool radio) : m_radio(radio), m_shared(std::make_shared<Sha
 CTvSource::~CTvSource()
 {
   CServiceBroker::GetPVRManager().Events().Unsubscribe(this);
+  if (m_group)
+    m_group->Events().Unsubscribe(this);
 }
 
 void CTvSource::OnPVREvent(const PVREvent& event)
@@ -144,6 +146,14 @@ void CTvSource::ReadState()
         {group->GroupID(), group->GroupName(),
          static_cast<int>(group->GetMembers(CPVRChannelGroup::Include::ONLY_VISIBLE).size())});
   const auto shown = pvr.PlaybackState()->GetActiveChannelGroup(m_radio);
+  if (shown != m_group)
+  {
+    if (m_group)
+      m_group->Events().Unsubscribe(this);
+    m_group = shown;
+    if (m_group)
+      m_group->Events().Subscribe(this, [this](const PVREvent& event) { OnPVREvent(event); });
+  }
   if (shown)
   {
     state.group = shown->GroupID();
