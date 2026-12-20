@@ -91,7 +91,8 @@ FocusScope {
 }
 )QML";
 
-// The real guide, kept without a width until "size", as a window made ahead is until it is placed.
+// The real guide in a window made ahead's order: made hidden without a width, filled, given its
+// width while still hidden ("size"), then shown ("show").
 const char* GUIDE_AHEAD_QML = R"QML(
 import QtQuick
 import Kodi
@@ -101,6 +102,7 @@ FocusScope {
     property bool open
     Item {
         id: holder
+        visible: false
         width: 0
         height: 1080
         Loader {
@@ -116,6 +118,8 @@ FocusScope {
         function onActionTriggered(action) {
             if (action.name === "size") {
                 holder.width = root.width
+            } else if (action.name === "show") {
+                holder.visible = true
                 guide.item.open = true
             }
         }
@@ -282,7 +286,8 @@ void RunTv(SProbe& probe)
   check(backend.tvClosed == 1, "closing the window closes the TV model", {});
 
   // The guide made ahead, as Kodi makes kept windows while idle: its first rows can be made and
-  // filled over frames before the window has its size, and still show their titles once it has.
+  // filled over frames, hidden and before the window has its size, and still show their titles
+  // once it is placed and shown.
   const char* skin = std::getenv("QTUI_NATIVE_SKIN");
   if (!skin)
   {
@@ -320,6 +325,8 @@ void RunTv(SProbe& probe)
   probe.advance(1500);
   host.SendAction(NavKey::None, 1, "size");
   probe.advance(1000);
+  host.SendAction(NavKey::None, 1, "show");
+  probe.advance(1000);
   probe.settle();
   // the second row (the first has the focus): light title text on its dark cells
   const double s = probe.height / 1080.0;
@@ -328,7 +335,7 @@ void RunTv(SProbe& probe)
                                      static_cast<int>(1300 * s), static_cast<int>(30 * s)))
     if (p.r > 180 && p.g > 180 && p.b > 180)
       ++light;
-  check(light > 100, "a guide filled before it has its size shows its programmes' titles",
+  check(light > 100, "a guide filled hidden before it has its size shows its titles once shown",
         std::to_string(light) + " light pixels in the second row's titles");
   host.CloseWindow(10702);
   probe.advance(600);

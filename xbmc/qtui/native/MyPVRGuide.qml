@@ -620,6 +620,7 @@ FocusScope {
             function release(id) {
                 const c = cells[id]
                 delete cells[id]
+                c.placed = false
                 c.visible = false
                 if (c === litCell)
                     litCell = null
@@ -667,6 +668,7 @@ FocusScope {
                 c.lit = id === litId
                 if (c.lit)
                     litCell = c
+                c.placed = true
                 c.visible = true
                 title(c)
             }
@@ -807,10 +809,12 @@ FocusScope {
             property bool lit
             property Item label: null
             property Item row: null
+            // placed in its row, not a spare (visible is also false while the window is hidden)
+            property bool placed: false
             readonly property bool dim: past && !playable
             // follows the scale too: a window made ahead fills before it has its width
             readonly property bool wide: (end - start) * win.pxPerMs - 4 - 14 > 48
-            onWideChanged: if (visible) row.title(this)
+            onWideChanged: if (placed) row.title(this)
             visible: false
             x: (start - win.origin) * win.pxPerMs
             width: Math.max((end - start) * win.pxPerMs - 4, 0)
