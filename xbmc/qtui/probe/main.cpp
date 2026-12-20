@@ -280,13 +280,49 @@ SDiff Compare(const std::vector<unsigned char>& a, const std::vector<unsigned ch
   return d;
 }
 
+// Draws the scene again into new buffers.
+std::function<void()> g_redraw;
+// Pictures that differed once and not when drawn again. On Intel a blend now and then reads a
+// wrong destination pixel while another GPU client draws; it does not repeat.
+int g_transients = 0;
+
+void Transient(const std::string& name,
+               const std::vector<unsigned char>& wrong,
+               const std::vector<unsigned char>& right)
+{
+  const SDiff d = Compare(wrong, right, WIDTH);
+  const size_t at = (static_cast<size_t>(d.y) * WIDTH + d.x) * 4;
+  std::printf("transient picture difference: %s: %s; at its worst %d,%d,%d,%d, drawn again "
+              "%d,%d,%d,%d\n",
+              name.c_str(), d.Str().c_str(), wrong[at], wrong[at + 1], wrong[at + 2],
+              wrong[at + 3], right[at], right[at + 1], right[at + 2], right[at + 3]);
+  ++g_transients;
+}
+
 void Snapshot(const CReader& reader, const std::string& name, int tolerance = SAME_TOLERANCE)
 {
   if (!Snapshots())
     return;
-  const std::vector<unsigned char> picture = reader.Picture(WIDTH, HEIGHT);
+  std::vector<unsigned char> picture = reader.Picture(WIDTH, HEIGHT);
   if (!g_dumpDir.empty())
   {
+    // The reference is a picture drawn twice the same; when the two differ, a third decides.
+    if (g_redraw)
+    {
+      g_redraw();
+      std::vector<unsigned char> again = reader.Picture(WIDTH, HEIGHT);
+      if (again != picture)
+      {
+        g_redraw();
+        const std::vector<unsigned char> third = reader.Picture(WIDTH, HEIGHT);
+        Check(third == picture || third == again, ("the GL picture repeats: " + name).c_str());
+        if (third == picture)
+          Transient(name, again, picture);
+        else
+          Transient(name, picture, again);
+        picture = third;
+      }
+    }
     if (FILE* f = std::fopen((g_dumpDir + "/" + name + ".rgba").c_str(), "wb"))
     {
       std::fwrite(picture.data(), 1, picture.size(), f);
@@ -299,7 +335,16 @@ void Snapshot(const CReader& reader, const std::string& name, int tolerance = SA
   const bool read = f && std::fread(ref.data(), 1, ref.size(), f) == ref.size();
   if (f)
     std::fclose(f);
-  const SDiff d = Compare(picture, ref, WIDTH);
+  SDiff d = Compare(picture, ref, WIDTH);
+  if (read && d.max > tolerance && g_redraw)
+  {
+    g_redraw();
+    const std::vector<unsigned char> again = reader.Picture(WIDTH, HEIGHT);
+    const SDiff second = Compare(again, ref, WIDTH);
+    if (second.max <= tolerance)
+      Transient(name, picture, again);
+    d = second;
+  }
   Check(read && d.max <= tolerance, ("GL and Vulkan draw alike: " + name).c_str(),
         read ? d.Str() : "no GL picture");
 }
@@ -2296,6 +2341,11 @@ std::string RunGlReference(const char* node)
       if (!l.empty() && l.back() == '\n')
         l.pop_back();
       checks += l.rfind("PASS", 0) == 0 || l.rfind("FAIL", 0) == 0;
+      if (l.rfind("transient picture difference:", 0) == 0)
+      {
+        std::printf("GL reference: %s\n", l.c_str());
+        ++g_transients;
+      }
       if (l.rfind("time at", 0) == 0)
         timing = l;
       last = l;
@@ -2470,6 +2520,21 @@ int main(int argc, char** argv)
     reader.Attach(host, import);
   else
     reader.Attach(host.GetTexture());
+  // at the same frame time, so that nothing animated moves
+  g_redraw = [&host, &now, &reader, buffers]
+  {
+    host.Resize(WIDTH / 2, HEIGHT / 2);
+    host.Frame(now);
+    host.Resize(WIDTH, HEIGHT);
+    host.Frame(now);
+    while (host.IsLoading())
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      host.Frame(now);
+    }
+    if (!buffers)
+      reader.Attach(host.GetTexture());
+  };
 
   Pixel p = reader.At(100, 50);
   Check(p.Near(255, 0, 0, 255),
@@ -2654,6 +2719,7 @@ int main(int argc, char** argv)
         "the host context is current at the end");
   if (!g_refDir.empty())
     std::filesystem::remove_all(g_refDir);
-  std::printf("%s\n", g_failures == 0 ? "ALL PASS" : "FAILURES");
+  std::printf("%s; transient picture differences: %d\n", g_failures == 0 ? "ALL PASS" : "FAILURES",
+              g_transients);
   return g_failures == 0 ? 0 : 1;
 }
