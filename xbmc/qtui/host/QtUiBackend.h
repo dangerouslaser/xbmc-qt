@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -376,6 +377,7 @@ enum StateDomain : uint32_t
   STATE_MEDIA_WINDOW = 1u << 16, //!< open media windows
   STATE_PLAYER_DETAILS = 1u << 17, //!< chapters, streams, the playing streams' facts, live TV
   STATE_TV = 1u << 18, //!< open TV channel lists and their guides
+  STATE_SUBTITLES = 1u << 19, //!< the subtitles over full-screen video
 };
 
 //! Keyed state a native window asks for; followed by the backend once watched.
@@ -760,6 +762,56 @@ struct PlaybackSample
   bool operator==(const PlaybackSample&) const = default;
 };
 
+//! How a subtitle looks; made once for each change and shared by the frames that show it.
+struct SubtitleLook
+{
+  //! A glyph of an atlas, at x, y in pixels of the subtitle's frame; r, g, b, a not premultiplied.
+  struct Glyph
+  {
+    int u, v, x, y, width, height;
+    uint8_t r, g, b, a;
+  };
+  struct Atlas
+  {
+    int width{0};
+    int height{0};
+    const uint8_t* alpha{nullptr}; //!< width x height coverage
+    std::vector<Glyph> glyphs;
+  };
+
+  std::shared_ptr<const void> owner; //!< keeps the pixels alive
+  std::vector<Atlas> atlases; //!< text
+  //! An image: width x height premultiplied 0xAARRGGBB pixels
+  int width{0};
+  int height{0};
+  const uint32_t* argb{nullptr};
+};
+
+//! The subtitles over full-screen video, placed in pixels of a screen of screenWidth x
+//! screenHeight.
+struct SubtitleState
+{
+  struct Placed
+  {
+    std::shared_ptr<const SubtitleLook> look;
+    //! An image: its rectangle. Text: where the frame's origin is, and one of its pixels' size.
+    float x{0};
+    float y{0};
+    float width{0};
+    float height{0};
+
+    bool operator==(const Placed&) const = default;
+  };
+
+  //! The scene draws them; otherwise the application does.
+  bool drawn{false};
+  float screenWidth{0};
+  float screenHeight{0};
+  std::vector<Placed> items;
+
+  bool operator==(const SubtitleState&) const = default;
+};
+
 //! What changed since the last TakeStateChanges(); a domain's field is valid if its bit is set.
 struct StateBatch
 {
@@ -786,6 +838,7 @@ struct StateBatch
   std::vector<std::pair<int, TvState>> tv;
   //! STATE_TV: programmes of channels a guide asks for, read or changed since, by handle
   std::vector<std::pair<int, TvGuide>> guides;
+  SubtitleState subtitles; //!< STATE_SUBTITLES
 
   void Clear()
   {

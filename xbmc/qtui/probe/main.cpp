@@ -2498,6 +2498,138 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   Settle(host, now);
 }
 
+const char* SUBS_VIDEO_QML = R"(
+import QtQuick
+Item {
+    property bool open: false
+    property int skinWidth: 1920
+    property int skinHeight: 1080
+    Rectangle { x: 1000; y: 800; width: 200; height: 100; color: "#0000ff" }
+}
+)";
+
+/*!
+ * Subtitles in the full-screen video window, on a 1920x1080 screen drawn at twice the size: an
+ * image at 100,800 and again under the window's rectangle at 1000,800, both 200x100, and text of
+ * two glyphs whose frame pixel is 25x12.5, opaque at 600,800 and half covered at 800,800.
+ */
+void SubtitleChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now,
+                    bool threaded)
+{
+  struct SPixels
+  {
+    std::vector<uint32_t> argb = std::vector<uint32_t>(16, 0xFFFF0000u);
+    std::vector<uint8_t> alpha = std::vector<uint8_t>(64, 255);
+  };
+  const auto pixels = std::make_shared<const SPixels>();
+  auto image = std::make_shared<SubtitleLook>();
+  image->owner = pixels;
+  image->width = 4;
+  image->height = 4;
+  image->argb = pixels->argb.data();
+  auto text = std::make_shared<SubtitleLook>();
+  text->owner = pixels;
+  text->atlases.push_back({8, 8, pixels->alpha.data(),
+                           {{0, 0, 0, 0, 8, 8, 0, 255, 0, 255}, {0, 0, 8, 0, 8, 8, 0, 255, 0, 128}}});
+
+  SubtitleState shown;
+  shown.drawn = true;
+  shown.screenWidth = 1920;
+  shown.screenHeight = 1080;
+  shown.items = {{image, 100, 800, 200, 100}, {image, 1000, 800, 200, 100}, {text, 600, 800, 25, 12.5f}};
+  const auto Send = [&](const SubtitleState& state)
+  {
+    backend.native.subtitles = state;
+    backend.native.subtitlesChanged = true;
+  };
+
+  char dirTemplate[] = "/tmp/qtui-subs-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  WriteFile(dir + "/SubsVideo.qml", SUBS_VIDEO_QML);
+  host.SetSkinDir(dir);
+  host.DestroyAllWindows();
+  host.LoadData("import QtQuick\nItem {}\n", "subs.qml");
+  Check(host.OpenWindow(12005, "SubsVideo"), "the full-screen video window opens",
+        host.GetError());
+  Settle(host, now);
+
+  const auto Drawn = [&]
+  {
+    return Near(reader.At(400, 1700), 255, 0, 0, 255) &&
+           Near(reader.At(1400, 1700), 0, 255, 0, 255) &&
+           Near(reader.At(1800, 1700), 0, 128, 0, 128) &&
+           Near(reader.At(2200, 1700), 0, 0, 255, 255);
+  };
+  const auto Gone = [&]
+  {
+    return Near(reader.At(400, 1700), 0, 0, 0, 0) && Near(reader.At(1400, 1700), 0, 0, 0, 0) &&
+           Near(reader.At(2200, 1700), 0, 0, 255, 255);
+  };
+  const auto Pixels = [&]
+  {
+    return reader.At(400, 1700).Str() + " " + reader.At(1400, 1700).Str() + " " +
+           reader.At(1800, 1700).Str() + " " + reader.At(2200, 1700).Str();
+  };
+
+  // Lockstep: a frame for each change of the subtitles alone, none while they stay.
+  Send(shown);
+  bool drew = host.Frame(now += 16);
+  Check(drew && Drawn(),
+        "subtitles are drawn, an image and tinted text, below the window's contents", Pixels());
+  Check(CountDraws(host, now, 60) == 0, "a subtitle that stays draws no frame");
+  SubtitleState moved = shown;
+  moved.items[0].x = 120;
+  Send(moved);
+  drew = host.Frame(now += 16);
+  Check(drew && Near(reader.At(210, 1700), 0, 0, 0, 0) &&
+            Near(reader.At(250, 1700), 255, 0, 0, 255),
+        "a frame is drawn when only a subtitle moves", reader.At(210, 1700).Str());
+  SubtitleState hidden = shown;
+  hidden.drawn = false;
+  Send(hidden);
+  drew = host.Frame(now += 16);
+  Check(drew && Gone(), "subtitles the application draws are not drawn", Pixels());
+  Send(shown);
+  host.Frame(now += 16);
+  Send(SubtitleState{true, 1920, 1080, {}});
+  drew = host.Frame(now += 16);
+  Check(drew && Gone(), "a subtitle that ends is taken away", Pixels());
+
+  if (threaded)
+  {
+    CFakePresenter presenter(host);
+    Check(host.StartPresenting(&presenter), "presenting starts", host.GetError());
+    host.Frame(now += 16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    host.Frame(now += 16);
+    size_t published = presenter.Pages().size();
+    Send(shown);
+    host.Frame(now += 16);
+    Check(WaitFor([&] { return presenter.Pages().size() > published && Drawn(); }),
+          "presenting, a page is published when only a subtitle appears", Pixels());
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    published = presenter.Pages().size();
+    for (int i = 0; i < 300; ++i)
+    {
+      host.Frame(now += 16);
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+    Check(presenter.Pages().size() == published,
+          "presenting, a subtitle that stays up for 5 s publishes no page",
+          std::to_string(presenter.Pages().size() - published) + " pages");
+    Send(SubtitleState{true, 1920, 1080, {}});
+    host.Frame(now += 16);
+    Check(WaitFor([&] { return presenter.Pages().size() > published && Gone(); }),
+          "presenting, a page is published when only a subtitle ends", Pixels());
+    host.StopPresenting();
+  }
+
+  Send({});
+  host.DestroyAllWindows();
+  host.LoadData(SCENE, "probe.qml");
+  Settle(host, now);
+}
+
 // Runs this probe in OpenGL ES mode in a child process that writes its pictures to a new
 // directory. \return the directory
 std::string RunGlReference(const char* node)
@@ -2902,6 +3034,7 @@ int main(int argc, char** argv)
   Settle(host, now);
   if (threaded)
     ThreadedChecks(host, backend, reader, now);
+  SubtitleChecks(host, backend, reader, now, threaded);
 
   while (glGetError() != GL_NO_ERROR)
     ;

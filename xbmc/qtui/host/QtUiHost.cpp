@@ -17,6 +17,7 @@
 #include "QtUiRenderer.h"
 #include "QtUiServedBackend.h"
 #include "QtUiState.h"
+#include "QtUiSubtitles.h"
 #include "QtUiTexture.h"
 #include "QtUiThread.h"
 #include "QtUiTypes.h"
@@ -129,6 +130,9 @@ constexpr size_t TEXTURE_BUDGET = 256 * 1024 * 1024;
 
 // Asynchronous Loaders and the delegates views create ahead get this much of each frame.
 constexpr int INCUBATION_MS = 3;
+
+// Kodi's full-screen video window, whose root the subtitles go in.
+constexpr int WINDOW_FULLSCREEN_VIDEO = 12005;
 
 class CIncubationController : public QQmlIncubationController
 {
@@ -314,6 +318,7 @@ struct CQtUiHost::Impl
   QHash<QString, WindowKind> windowKinds;
   std::map<int, SWindow> windows;
   std::map<int, SWindow> kept; //!< closed native windows kept alive, hidden
+  std::unique_ptr<CSubtitleItem> subtitles; //!< made for the first subtitles
   struct SPreparing
   {
     int windowId;
@@ -371,6 +376,7 @@ struct CQtUiHost::Impl
   std::atomic<uint64_t> dropped{0};
   std::atomic<uint64_t> syncedWithoutPage{0};
   bool ChangesShown() const;
+  void FollowSubtitles();
   const QQuickItem* WindowRoot(const QQuickItem* item) const;
 
   //! The presentation the last page published will be shown at, at the earliest.
@@ -446,6 +452,7 @@ void CQtUiHost::Impl::Stop()
     return;
 
   auto bound = renderer->Bind();
+  subtitles.reset();
   windows.clear();
   preparing.reset();
   kept.clear();
@@ -1162,7 +1169,10 @@ void CQtUiHost::Impl::Update(int64_t nowMs, SFrameTimes& t)
 {
   Impl& d = *this;
   if (d.state)
+  {
     d.state->Update(nowMs);
+    FollowSubtitles();
+  }
   QCoreApplication::sendPostedEvents();
   QCoreApplication::processEvents();
   // Outside an event loop, objects whose deletion is deferred (delegates a
@@ -1177,6 +1187,18 @@ void CQtUiHost::Impl::Update(int64_t nowMs, SFrameTimes& t)
   d.incubation.Incubate();
   if (d.preparing)
     d.Prepare(false);
+}
+
+void CQtUiHost::Impl::FollowSubtitles()
+{
+  const SubtitleState& shown = state->Subtitles();
+  if (!subtitles && shown.items.empty())
+    return;
+  if (!subtitles)
+    subtitles = std::make_unique<CSubtitleItem>();
+  const auto it = windows.find(WINDOW_FULLSCREEN_VIDEO);
+  subtitles->Follow(shown, state->SubtitlesSequence(),
+                    it != windows.end() ? it->second.root.get() : nullptr);
 }
 
 bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)

@@ -932,6 +932,11 @@ void CStateHub::Apply(const StateBatch& batch)
     m_player->Item()->Apply(batch.playingItem);
   if (changed & STATE_PLAYER_DETAILS)
     m_player->ApplyDetails(batch.playerDetails);
+  if (changed & STATE_SUBTITLES)
+  {
+    m_subtitles = batch.subtitles;
+    ++m_subtitlesSequence;
+  }
 
   m_changedEntries.clear();
   m_changedWindows.clear();

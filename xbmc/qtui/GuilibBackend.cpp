@@ -1439,9 +1439,23 @@ void CGuilibBackend::UpdateSubtitleLift()
     player->SetSubtitleVerticalPosition(*position, false);
 }
 
+void CGuilibBackend::SetSubtitles(SubtitleState subtitles)
+{
+  if (subtitles == m_subtitles)
+    return;
+  m_subtitles = std::move(subtitles);
+  m_subtitlesChanged = true;
+}
+
 bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
 {
   m_state->Take(batch);
+  if (m_subtitlesChanged)
+  {
+    batch.subtitles = m_subtitles;
+    batch.changed |= STATE_SUBTITLES;
+    m_subtitlesChanged = false;
+  }
 
   // Lists whose path, sort or limit are info labels have no event: they are looked at once a
   // second.

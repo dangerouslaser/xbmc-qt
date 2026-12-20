@@ -10,6 +10,7 @@
 
 #include "QtUiBackend.h"
 #include "QtUiContext.h"
+#include "QtUiMaterial.h"
 #include "QtUiShaders.h"
 
 #include <algorithm>
@@ -33,60 +34,13 @@ namespace
 // Unused failures are kept too, so that a missing texture is not looked for every frame.
 constexpr size_t MAX_UNUSED_ENTRIES = 512;
 
-struct Vertex
-{
-  float x;
-  float y;
-  float u;
-  float v;
-  unsigned char r;
-  unsigned char g;
-  unsigned char b;
-  unsigned char a;
-};
-
-const QSGGeometry::AttributeSet& VertexAttributes()
-{
-  static const QSGGeometry::Attribute attributes[] = {
-      QSGGeometry::Attribute::createWithAttributeType(0, 2, QSGGeometry::FloatType,
-                                                      QSGGeometry::PositionAttribute),
-      QSGGeometry::Attribute::createWithAttributeType(1, 2, QSGGeometry::FloatType,
-                                                      QSGGeometry::TexCoordAttribute),
-      QSGGeometry::Attribute::createWithAttributeType(2, 4, QSGGeometry::UnsignedByteType,
-                                                      QSGGeometry::ColorAttribute),
-  };
-  static const QSGGeometry::AttributeSet set = {3, sizeof(Vertex), attributes};
-  return set;
-}
+using Vertex = STextureVertex;
 
 QShader EmbeddedShader(const unsigned char* data, size_t size)
 {
   return QShader::fromSerialized(
       QByteArray::fromRawData(reinterpret_cast<const char*>(data), static_cast<qsizetype>(size)));
 }
-
-class CTextureMaterial : public QSGMaterial
-{
-public:
-  CTextureMaterial() { setFlag(Blending); }
-
-  QSGMaterialType* type() const override
-  {
-    static QSGMaterialType type;
-    return &type;
-  }
-
-  QSGMaterialShader* createShader(QSGRendererInterface::RenderMode) const override;
-
-  int compare(const QSGMaterial* other) const override
-  {
-    const qint64 a = texture->comparisonKey();
-    const qint64 b = static_cast<const CTextureMaterial*>(other)->texture->comparisonKey();
-    return a < b ? -1 : (a > b ? 1 : 0);
-  }
-
-  QSGTexture* texture{nullptr};
-};
 
 class CTextureShader : public QSGMaterialShader
 {
@@ -129,10 +83,42 @@ public:
   }
 };
 
+} // namespace
+
+const QSGGeometry::AttributeSet& KODI::QTUI::TextureVertexAttributes()
+{
+  static const QSGGeometry::Attribute attributes[] = {
+      QSGGeometry::Attribute::createWithAttributeType(0, 2, QSGGeometry::FloatType,
+                                                      QSGGeometry::PositionAttribute),
+      QSGGeometry::Attribute::createWithAttributeType(1, 2, QSGGeometry::FloatType,
+                                                      QSGGeometry::TexCoordAttribute),
+      QSGGeometry::Attribute::createWithAttributeType(2, 4, QSGGeometry::UnsignedByteType,
+                                                      QSGGeometry::ColorAttribute),
+  };
+  static const QSGGeometry::AttributeSet set = {3, sizeof(STextureVertex), attributes};
+  return set;
+}
+
+QSGMaterialType* CTextureMaterial::type() const
+{
+  static QSGMaterialType type;
+  return &type;
+}
+
 QSGMaterialShader* CTextureMaterial::createShader(QSGRendererInterface::RenderMode) const
 {
   return new CTextureShader;
 }
+
+int CTextureMaterial::compare(const QSGMaterial* other) const
+{
+  const qint64 a = texture->comparisonKey();
+  const qint64 b = static_cast<const CTextureMaterial*>(other)->texture->comparisonKey();
+  return a < b ? -1 : (a > b ? 1 : 0);
+}
+
+namespace
+{
 
 // One texture drawn by a Texture item; a second one is drawn under it while crossfading.
 class CLayerNode : public QSGGeometryNode
@@ -157,7 +143,7 @@ public:
 
 private:
   CTextureMaterial m_material;
-  QSGGeometry m_geometry{VertexAttributes(), 0, 0, QSGGeometry::UnsignedShortType};
+  QSGGeometry m_geometry{TextureVertexAttributes(), 0, 0, QSGGeometry::UnsignedShortType};
 };
 
 class CTextureNode : public QSGNode

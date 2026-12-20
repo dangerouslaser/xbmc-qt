@@ -16,6 +16,7 @@
 #include "addons/Skin.h"
 #include "application/ApplicationComponents.h"
 #include "application/ApplicationPlayer.h"
+#include "cores/VideoPlayer/VideoRenderers/OverlaySnapshot.h"
 #include "application/ApplicationPowerHandling.h"
 #include "dialogs/GUIDialogKaiToast.h"
 #include "filesystem/SpecialProtocol.h"
@@ -45,6 +46,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <string_view>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -201,6 +203,29 @@ void ReportNativeFailure(const std::string& name, std::string error)
   const std::string what = space == std::string::npos ? std::string() : first.substr(space + 1);
   CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, where, what, 15000, false);
 }
+
+std::shared_ptr<const SubtitleLook> MakeLook(
+    const std::shared_ptr<const OVERLAY::SSubtitleContent>& content)
+{
+  auto look = std::make_shared<SubtitleLook>();
+  look->owner = content;
+  if (!content->rgba.empty())
+  {
+    look->width = content->width;
+    look->height = content->height;
+    look->argb = content->rgba.data();
+  }
+  for (const OVERLAY::SQuads& page : content->pages)
+  {
+    SubtitleLook::Atlas atlas{page.size_x, page.size_y, page.texture.data(), {}};
+    atlas.glyphs.reserve(page.quad.size());
+    for (const OVERLAY::SQuad& q : page.quad)
+      atlas.glyphs.push_back({q.u, q.v, q.x, q.y, q.w, q.h, q.r, q.g, q.b, q.a});
+    look->atlases.push_back(std::move(atlas));
+  }
+  return look;
+}
+
 } // namespace
 
 //! Hands the pages Qt's thread draws to the window system.
@@ -557,6 +582,52 @@ bool CQtUi::UpdatePublishing()
   m_drawn.Reset();
   m_drawnTexture = 0;
   return false;
+}
+
+void CQtUi::TakeSubtitles()
+{
+  const auto entry = std::ranges::find(m_windows, WINDOW_FULLSCREEN_VIDEO, &Window::id);
+  const auto& appPlayer = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+  SubtitleState state;
+  OVERLAY::SSubtitleFrame frame;
+  if (entry != m_windows.end() && entry->open && appPlayer->TakeSubtitles(frame))
+  {
+    m_subtitlesTaken = true;
+    // KODI_QTUI_SUBTITLES=always: drawn by the scene also when the main loop draws the GUI,
+    // which then leaves them out (to compare the two)
+    static const bool always = [] {
+      const char* value = std::getenv("KODI_QTUI_SUBTITLES");
+      return value && std::string_view(value) == "always";
+    }();
+    state.drawn = m_publishing || always;
+    const CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
+    state.screenWidth = static_cast<float>(gfx.GetWidth());
+    state.screenHeight = static_cast<float>(gfx.GetHeight());
+    decltype(m_subtitleLooks) looks;
+    for (const OVERLAY::SSubtitlePlaced& item : frame.items)
+    {
+      std::shared_ptr<const SubtitleLook>& look = looks[item.content.get()];
+      if (const auto it = m_subtitleLooks.find(item.content.get()); it != m_subtitleLooks.end())
+        look = it->second;
+      else if (!look)
+        look = MakeLook(item.content);
+      state.items.push_back({look, item.x, item.y, item.width, item.height});
+    }
+    m_subtitleLooks.swap(looks);
+  }
+  else
+  {
+    if (m_subtitlesTaken)
+      appPlayer->LeaveSubtitles();
+    m_subtitlesTaken = false;
+    m_subtitleLooks.clear();
+  }
+  if (const bool inScene = m_subtitlesTaken && state.drawn; inScene != m_subtitlesInScene)
+  {
+    m_subtitlesInScene = inScene;
+    CLog::Log(LOGINFO, "QtUi: the {} draws the subtitles", inScene ? "scene" : "main loop");
+  }
+  m_backend->SetSubtitles(std::move(state));
 }
 
 void CQtUi::StopPublishing()
@@ -1064,6 +1135,7 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   if (m_order.empty() && !changed)
     return changed;
 
+  TakeSubtitles();
   const auto start = std::chrono::steady_clock::now();
   const bool drew = m_host->Frame(currentTime);
   const auto end = std::chrono::steady_clock::now();

@@ -64,6 +64,8 @@ public:
   void TrackFrame(unsigned int frameTime,
                   const CGUIWindow* activeWindow,
                   const std::vector<CGUIWindow*>& rendered);
+  //! The subtitles over full-screen video, sent with the next batch if they changed.
+  void SetSubtitles(SubtitleState subtitles);
 
   int RegisterBool(int windowId, const std::string& expression) override;
   bool GetBool(int handle, const ItemRef& item) override;
@@ -247,6 +249,8 @@ private:
   std::unordered_map<uint64_t, Lookup> m_lookups;
 
   std::unique_ptr<CStateTracker> m_state;
+  SubtitleState m_subtitles;
+  bool m_subtitlesChanged{false};
 
   std::unordered_map<int, List> m_lists;
   int m_nextList{0};

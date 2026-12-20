@@ -187,6 +187,13 @@ bool CNativeBackend::TakeStateChanges(StateBatch& batch)
     batch.changed |= STATE_LISTS;
     changed = true;
   }
+  if (subtitlesChanged)
+  {
+    batch.subtitles = subtitles;
+    batch.changed |= STATE_SUBTITLES;
+    subtitlesChanged = false;
+    changed = true;
+  }
   return changed;
 }
 

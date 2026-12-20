@@ -805,6 +805,10 @@ public:
   //! Changes with every frame whose batch changed something other than playback time.
   uint64_t Revision() const { return m_revision; }
 
+  const SubtitleState& Subtitles() const { return m_subtitles; }
+  //! Changes whenever Subtitles() does.
+  uint32_t SubtitlesSequence() const { return m_subtitlesSequence; }
+
   //! Run a built-in for the input window.
   void Execute(const std::string& builtin);
   void SetSetting(const std::string& id, const std::string& value);
@@ -826,6 +830,8 @@ private:
   uint64_t m_revision{0};
   uint32_t m_command{0};
   bool m_inUpdate{false};
+  SubtitleState m_subtitles;
+  uint32_t m_subtitlesSequence{0};
 
   CKodiWindows* m_windows;
   CKodiSkin* m_skin;

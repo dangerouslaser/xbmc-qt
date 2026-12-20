@@ -62,7 +62,8 @@ add_library(qtuihost STATIC
             QtUiContext.cpp QtUiContext.h
             QtUiTypes.cpp QtUiTypes.h
             QtUiSubtitleLift.cpp QtUiSubtitleLift.h
-            QtUiTexture.cpp QtUiTexture.h
+            QtUiTexture.cpp QtUiTexture.h QtUiMaterial.h
+            QtUiSubtitles.cpp QtUiSubtitles.h
             QtUiNative.cpp QtUiNative.h
             QtUiModel.cpp QtUiModel.h
             QtUiItem.cpp QtUiItem.h

@@ -72,6 +72,9 @@ public:
     int64_t to{0};
   };
   std::vector<TvWant> tvWants;
+  //! Sent with the next batch while subtitlesChanged
+  KODI::QTUI::SubtitleState subtitles;
+  bool subtitlesChanged{false};
   std::vector<int> tvGroups; //!< SetTvGroup()
   std::vector<std::tuple<int64_t, unsigned int, KODI::QTUI::TvAction>> tvActions;
   int tvOpened{0};

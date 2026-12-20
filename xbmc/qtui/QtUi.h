@@ -26,6 +26,11 @@ namespace INFO
 class InfoBool;
 }
 
+namespace OVERLAY
+{
+struct SSubtitleContent;
+}
+
 namespace KODI::WINDOWING
 {
 class IGuiPageSink;
@@ -35,6 +40,7 @@ namespace KODI::QTUI
 {
 
 class CGuilibBackend;
+struct SubtitleLook;
 class CQtUiGlImport;
 class CQtUiHost;
 
@@ -173,6 +179,8 @@ private:
   void RenderWindow(CGUIWindow& window) const;
   void DrawScene() const;
   void LogStatistics();
+  //! Before the scene's frame: the subtitles over full-screen video, for the scene to draw.
+  void TakeSubtitles();
 
   CGUIWindowManager& m_windowManager;
   std::unique_ptr<CGuilibBackend> m_backend;
@@ -187,6 +195,11 @@ private:
   std::unique_ptr<CPagePublisher> m_publisher;
   bool m_scanout{false};
   bool m_publishing{false};
+  bool m_subtitlesTaken{false};
+  bool m_subtitlesInScene{false}; //!< as last logged
+  //! The looks made for the subtitles of the last frame, by what Kodi made them from
+  std::unordered_map<const OVERLAY::SSubtitleContent*, std::shared_ptr<const SubtitleLook>>
+      m_subtitleLooks;
 
   std::string m_skinDir;
   std::unordered_map<std::string, std::string> m_qmlNames; //!< lower case -> as on disk
