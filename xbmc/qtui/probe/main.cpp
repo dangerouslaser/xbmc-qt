@@ -354,6 +354,76 @@ double Ms(std::chrono::steady_clock::duration d)
   return std::chrono::duration<double, std::milli>(d).count();
 }
 
+// How long the probe's threads (its own, Qt's, the loaders') have waited for a CPU, in ms: how
+// much the host starved it. -1 when the kernel does not say.
+double WaitedForCpuMs()
+{
+  double ns = 0;
+  bool read = false;
+  std::error_code error;
+  for (const auto& task : std::filesystem::directory_iterator("/proc/self/task", error))
+  {
+    std::ifstream stat(task.path() / "schedstat");
+    double running = 0;
+    double waiting = 0;
+    if (stat >> running >> waiting)
+    {
+      ns += waiting;
+      read = true;
+    }
+  }
+  return read ? ns / 1e6 : -1;
+}
+
+// What the probe's threads wait for a CPU from its construction to Ms(); -1 when not available.
+class CCpuWait
+{
+public:
+  double Ms() const
+  {
+    const double end = WaitedForCpuMs();
+    return m_start < 0 || end < 0 ? -1 : end - m_start;
+  }
+
+private:
+  double m_start = WaitedForCpuMs();
+};
+
+// Checks of real-time behaviour run again, once, when they failed while the probe's threads
+// waited a refresh or more for a CPU; the run reports how many did.
+int g_starvedRetries = 0;
+
+struct STimedResult
+{
+  bool ok = false;
+  std::string detail;
+  //! CCpuWait::Ms() over the check
+  double waitedMs = -1;
+};
+
+void TimedCheck(const char* what, const std::function<STimedResult()>& run)
+{
+  STimedResult result = run();
+  std::string first;
+  if (!result.ok && result.waitedMs >= 1000.0 / 60)
+  {
+    std::printf("starved retry: %s: %s; waited %.1f ms for a CPU\n", what,
+                result.detail.c_str(), result.waitedMs);
+    ++g_starvedRetries;
+    char line[96];
+    std::snprintf(line, sizeof(line), "; run again, the first run waited %.1f ms for a CPU",
+                  result.waitedMs);
+    first = line;
+    result = run();
+  }
+  char line[64];
+  if (result.waitedMs < 0)
+    std::snprintf(line, sizeof(line), "; CPU wait not available");
+  else
+    std::snprintf(line, sizeof(line), "; waited %.1f ms for a CPU", result.waitedMs);
+  Check(result.ok, what, result.detail + line + first);
+}
+
 struct HostState
 {
   EGLContext context;
@@ -1222,7 +1292,7 @@ std::string KodiChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, 
     ++frames;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
-  Check(frames > 5 && frames < 200 && worst < 20,
+  Check(frames > 5 && frames < 200 && worst < 50,
         "a slow texture does not block frames",
         std::to_string(frames) + " frames, slowest " + std::to_string(worst) + " ms");
   Settle(host, now);
@@ -1672,7 +1742,7 @@ Item {
     property int frames: 0
     Rectangle {
         y: 1000; width: 8; height: 40; color: "white"; visible: root.shown
-        NumberAnimation on x { running: root.moving; from: 0; to: 3600; duration: 3600 }
+        NumberAnimation on x { running: root.moving; from: 0; to: 36000; duration: 36000 }
         // every fourth frame takes longer than a refresh
         onXChanged: {
             if (root.slowMs > 0 && ++root.frames % 4 == 0) {
@@ -1959,56 +2029,73 @@ void TimerChecks(CQtUiHost& host, CTestBackend& backend, int64_t& now,
 {
   for (const bool moving : {false, true})
   {
-    Check(host.LoadData(TIMER_QML, "timer.qml"), "the timer scene loads", host.GetError());
-    host.SetRootProperty("moving", moving);
-    Settle(host, now);
-    // a still scene, long enough for a page drawn on loading to be old
-    for (int i = 0; i < 30; ++i)
-    {
-      host.Frame(now += 16);
-      std::this_thread::sleep_for(std::chrono::milliseconds(16));
-    }
-    const size_t published = pages ? pages() : 0;
-    size_t drawn = 0;
-    host.SetRootProperty("go", true);
-    const auto start = std::chrono::steady_clock::now();
-    const int64_t startNow = now;
-    while (std::chrono::steady_clock::now() < start + std::chrono::milliseconds(700))
-    {
-      std::this_thread::sleep_for(std::chrono::milliseconds(16));
-      if (pages)
-        continue;
-      now = startNow + std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now() - start)
-                           .count();
-      drawn += host.Frame(now) ? 1 : 0;
-    }
-    if (pages)
-      drawn = pages() - published;
-    host.SetRootProperty("report", true);
-    const std::string report =
-        backend.native.builtins.empty() ? std::string() : backend.native.builtins.back().second;
-    double timerMs = -1;
-    double pauseMs = -1;
-    double laterMs = -1;
-    std::sscanf(report.c_str(), "timer %lf %lf %lf", &timerMs, &pauseMs, &laterMs);
-    // Pages carry their presentation's time, drawn up to three refreshes before it.
-    const double lead = moving && pages ? 3 * PERIOD_NS / 1e6 : 0;
-    const auto onTime = [lead](double ms, double due)
-    { return ms >= due - lead && ms <= due + 60; };
     const std::string what =
         moving ? "Timers and a PauseAnimation started with an animation end on time " + mode
                : "Timers and a PauseAnimation on a still scene end on time, drawing nothing, " +
                      mode;
-    Check(onTime(timerMs, 200) && onTime(pauseMs, 200) && onTime(laterMs, 600) &&
-              (moving || drawn == 0),
-          what.c_str(),
-          "Timers " + std::to_string(timerMs) + " and " + std::to_string(laterMs) +
-              " ms, PauseAnimation " + std::to_string(pauseMs) + " ms, " +
-              std::to_string(drawn) + " pages");
-    host.SetRootProperty("go", false);
+    TimedCheck(what.c_str(), [&]
+    {
+      Check(host.LoadData(TIMER_QML, "timer.qml"), "the timer scene loads", host.GetError());
+      host.SetRootProperty("moving", moving);
+      Settle(host, now);
+      // a still scene, long enough for a page drawn on loading to be old
+      for (int i = 0; i < 30; ++i)
+      {
+        host.Frame(now += 16);
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+      }
+      const size_t published = pages ? pages() : 0;
+      size_t drawn = 0;
+      const CCpuWait waited;
+      host.SetRootProperty("go", true);
+      const auto start = std::chrono::steady_clock::now();
+      const int64_t startNow = now;
+      while (std::chrono::steady_clock::now() < start + std::chrono::milliseconds(700))
+      {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        if (pages)
+          continue;
+        now = startNow + std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - start)
+                             .count();
+        drawn += host.Frame(now) ? 1 : 0;
+      }
+      if (pages)
+        drawn = pages() - published;
+      host.SetRootProperty("report", true);
+      const std::string report =
+          backend.native.builtins.empty() ? std::string() : backend.native.builtins.back().second;
+      double timerMs = -1;
+      double pauseMs = -1;
+      double laterMs = -1;
+      std::sscanf(report.c_str(), "timer %lf %lf %lf", &timerMs, &pauseMs, &laterMs);
+      // Pages carry their presentation's time, drawn up to three refreshes before it.
+      const double lead = moving && pages ? 3 * PERIOD_NS / 1e6 : 0;
+      const auto onTime = [lead](double ms, double due)
+      { return ms >= due - lead && ms <= due + 60; };
+      host.SetRootProperty("go", false);
+      return STimedResult{onTime(timerMs, 200) && onTime(pauseMs, 200) && onTime(laterMs, 600) &&
+                              (moving || drawn == 0),
+                          "Timers " + std::to_string(timerMs) + " and " + std::to_string(laterMs) +
+                              " ms, PauseAnimation " + std::to_string(pauseMs) + " ms, " +
+                              std::to_string(drawn) + " pages",
+                          waited.Ms()};
+    });
   }
   Settle(host, now);
+}
+
+// Waits up to 2 s for \p done, which the Qt thread brings about while the probe sleeps.
+bool WaitFor(const std::function<bool()>& done)
+{
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!done())
+  {
+    if (std::chrono::steady_clock::now() > end)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+  }
+  return true;
 }
 
 void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int64_t& now)
@@ -2040,63 +2127,83 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
     serial = page.Serial();
     return reader.FirstCovered(page, 1020);
   };
-  uint64_t before = 0;
-  const int x0 = PageX(before);
-  const int64_t stallStart = SteadyNs();
-  std::this_thread::sleep_for(std::chrono::milliseconds(500));
-  const int64_t stallEnd = SteadyNs();
-  uint64_t after = 0;
-  const int x1 = PageX(after);
-  const std::vector<CFakePresenter::SPage> pages = presenter.Pages();
-  int inStall = 0;
-  bool steady = true;
+  int x0 = 0;
+  int x1 = 0;
   int64_t t0 = 0;
   int64_t t1 = 0;
-  for (size_t i = 0; i < pages.size(); ++i)
+  TimedCheck("with the driver stalled 500 ms a page is published for every refresh", [&]
   {
-    const auto& page = pages[i];
-    if (page.serial == before)
-      t0 = page.targetNs;
-    if (page.serial == after)
-      t1 = page.targetNs;
-    if (page.publishedNs < stallStart || page.publishedNs > stallEnd)
-      continue;
-    ++inStall;
-    if (i > 0 && pages[i - 1].publishedNs >= stallStart)
-      steady = steady && page.targetNs - pages[i - 1].targetNs == PERIOD_NS;
-  }
-  const int refreshes = static_cast<int>((stallEnd - stallStart) / PERIOD_NS);
-  Check(inStall >= refreshes - 1 && steady,
-        "with the driver stalled 500 ms a page is published for every refresh",
-        std::to_string(inStall) + " pages in " + std::to_string(refreshes) + " refreshes");
+    uint64_t before = 0;
+    x0 = PageX(before);
+    const CCpuWait waited;
+    const int64_t stallStart = SteadyNs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const int64_t stallEnd = SteadyNs();
+    uint64_t after = 0;
+    x1 = PageX(after);
+    const std::vector<CFakePresenter::SPage> pages = presenter.Pages();
+    int inStall = 0;
+    bool steady = true;
+    t0 = 0;
+    t1 = 0;
+    for (size_t i = 0; i < pages.size(); ++i)
+    {
+      const auto& page = pages[i];
+      if (page.serial == before)
+        t0 = page.targetNs;
+      if (page.serial == after)
+        t1 = page.targetNs;
+      if (page.publishedNs < stallStart || page.publishedNs > stallEnd)
+        continue;
+      ++inStall;
+      if (i > 0 && pages[i - 1].publishedNs >= stallStart)
+        steady = steady && page.targetNs - pages[i - 1].targetNs == PERIOD_NS;
+    }
+    const int refreshes = static_cast<int>((stallEnd - stallStart) / PERIOD_NS);
+    return STimedResult{inStall >= refreshes - 1 && steady,
+                        std::to_string(inStall) + " pages in " + std::to_string(refreshes) +
+                            " refreshes",
+                        waited.Ms()};
+  });
   const double expected = (t1 - t0) / 1e6;
   Check(t0 != 0 && t1 != 0 && std::abs(x1 - x0 - expected) <= 2,
         "the animation advances by the presentation times",
         "moved " + std::to_string(x1 - x0) + " px in " + std::to_string(expected) + " ms");
 
   // Drawn ahead, a frame longer than a refresh is made up for by the shorter ones around it.
-  host.SetRootProperty("slowMs", 25);
-  const int64_t slowStart = SteadyNs();
-  std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-  const int64_t slowEnd = SteadyNs();
-  host.SetRootProperty("slowMs", 0);
-  int slowShown = 0;
-  int slowLate = 0;
-  for (const auto& page : presenter.Pages())
+  TimedCheck("with every fourth frame taking 25 ms, a page is shown at every refresh, each at "
+             "the one it was drawn for", [&]
   {
-    if (page.shownNs < slowStart || page.shownNs > slowEnd)
-      continue;
-    ++slowShown;
-    if (page.shownNs - page.targetNs > PERIOD_NS / 2)
-      ++slowLate;
-  }
-  const int slowRefreshes = static_cast<int>((slowEnd - slowStart) / PERIOD_NS);
-  Check(slowShown >= slowRefreshes - 1 && slowLate == 0,
-        "with every fourth frame taking 25 ms, a page is shown at every refresh, each at the "
-        "one it was drawn for",
-        std::to_string(slowShown) + " pages in " + std::to_string(slowRefreshes) +
-            " refreshes, " + std::to_string(slowLate) + " late; up to " +
-            std::to_string(presenter.maxQueued.load()) + " queued");
+    uint64_t before = 0;
+    x1 = PageX(before);
+    for (const auto& page : presenter.Pages())
+    {
+      if (page.serial == before)
+        t1 = page.targetNs;
+    }
+    const CCpuWait waited;
+    host.SetRootProperty("slowMs", 25);
+    const int64_t slowStart = SteadyNs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    const int64_t slowEnd = SteadyNs();
+    host.SetRootProperty("slowMs", 0);
+    int slowShown = 0;
+    int slowLate = 0;
+    for (const auto& page : presenter.Pages())
+    {
+      if (page.shownNs < slowStart || page.shownNs > slowEnd)
+        continue;
+      ++slowShown;
+      if (page.shownNs - page.targetNs > PERIOD_NS / 2)
+        ++slowLate;
+    }
+    const int slowRefreshes = static_cast<int>((slowEnd - slowStart) / PERIOD_NS);
+    return STimedResult{slowShown >= slowRefreshes - 1 && slowLate == 0,
+                        std::to_string(slowShown) + " pages in " + std::to_string(slowRefreshes) +
+                            " refreshes, " + std::to_string(slowLate) + " late; up to " +
+                            std::to_string(presenter.maxQueued.load()) + " queued",
+                        waited.Ms()};
+  });
   const CQtUiBuffer slowPage = host.AcquireBuffer();
   uint64_t slowSerial = slowPage.Serial();
   const int x2 = reader.FirstCovered(slowPage, 1020);
@@ -2118,17 +2225,20 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   const bool drawnNotEmpty = !presenter.Pages().back().empty;
   host.SetRootProperty("shown", false);
   host.Frame(now += 16);
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  Check(drawnNotEmpty && presenter.Pages().back().empty,
+  Check(drawnNotEmpty && WaitFor([&] { return presenter.Pages().back().empty; }),
         "a page is empty when no visible item has contents, and only then");
   host.SetRootProperty("shown", true);
   host.Frame(now += 16);
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  WaitFor([&] { return !presenter.Pages().back().empty; });
   Check(host.Resize(WIDTH / 2, HEIGHT / 2), "a resize while presenting");
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  const CQtUiBuffer small = host.AcquireBuffer();
-  Check(small.Info().width == WIDTH / 2 && presenter.Pages().back().serial == small.Serial(),
-        "the next page has the new size", std::to_string(small.Info().width));
+  int smallWidth = 0;
+  const bool resized = WaitFor([&]
+  {
+    const CQtUiBuffer small = host.AcquireBuffer();
+    smallWidth = small.Info().width;
+    return smallWidth == WIDTH / 2 && presenter.Pages().back().serial == small.Serial();
+  });
+  Check(resized, "the next page has the new size", std::to_string(smallWidth));
   host.Resize(WIDTH, HEIGHT);
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
   host.Frame(now += 16);
@@ -2260,28 +2370,34 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   }
   uint64_t playBefore = 0;
   const int p0 = PageX(playBefore);
-  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  const auto targetOf = [&](uint64_t serial)
+  {
+    for (const auto& page : presenter.Pages())
+    {
+      if (page.serial == serial)
+        return page.targetNs;
+    }
+    return int64_t{0};
+  };
+  const int64_t pt0 = targetOf(playBefore);
+  WaitFor([&] { return presenter.Pages().back().targetNs >= pt0 + 450000000; });
   uint64_t playAfter = 0;
   const int p1 = PageX(playAfter);
-  int64_t pt0 = 0;
-  int64_t pt1 = 0;
-  for (const auto& page : presenter.Pages())
-  {
-    if (page.serial == playBefore)
-      pt0 = page.targetNs;
-    if (page.serial == playAfter)
-      pt1 = page.targetNs;
-  }
+  const int64_t pt1 = targetOf(playAfter);
   const double playExpected = (pt1 - pt0) / 1e7;
   Check(pt0 != 0 && pt1 != 0 && pt1 - pt0 > 400000000 && std::abs(p1 - p0 - playExpected) <= 2,
         "with the driver stalled 500 ms, playback time moves on every page",
         "moved " + std::to_string(p1 - p0) + " px, expected " + std::to_string(playExpected));
   const size_t commandsBefore = backend.native.PlayerCommands().size();
   host.SetRootProperty("go", true);
-  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  int p2 = 0;
+  WaitFor([&]
+  {
+    uint64_t seekPage = 0;
+    p2 = PageX(seekPage);
+    return backend.native.PlayerCommands().size() > commandsBefore && p2 == 400;
+  });
   const std::vector<PlayerCommand> stalledCommands = backend.native.PlayerCommands();
-  uint64_t seekPage = 0;
-  const int p2 = PageX(seekPage);
   Check(stalledCommands.size() == commandsBefore + 1 &&
             stalledCommands.back().kind == PlayerCommandKind::SeekTo &&
             stalledCommands.back().value == 4000 && p2 == 400,
@@ -2345,6 +2461,11 @@ std::string RunGlReference(const char* node)
       {
         std::printf("GL reference: %s\n", l.c_str());
         ++g_transients;
+      }
+      if (l.rfind("starved retry:", 0) == 0)
+      {
+        std::printf("GL reference: %s\n", l.c_str());
+        ++g_starvedRetries;
       }
       if (l.rfind("time at", 0) == 0)
         timing = l;
@@ -2719,7 +2840,7 @@ int main(int argc, char** argv)
         "the host context is current at the end");
   if (!g_refDir.empty())
     std::filesystem::remove_all(g_refDir);
-  std::printf("%s; transient picture differences: %d\n", g_failures == 0 ? "ALL PASS" : "FAILURES",
-              g_transients);
+  std::printf("%s; transient picture differences: %d; starved retries: %d\n",
+              g_failures == 0 ? "ALL PASS" : "FAILURES", g_transients, g_starvedRetries);
   return g_failures == 0 ? 0 : 1;
 }

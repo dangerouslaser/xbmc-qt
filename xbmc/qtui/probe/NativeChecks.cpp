@@ -10,10 +10,13 @@
 
 #include "QtUiHost.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
+#include <vector>
 #include <sys/stat.h>
 
 using namespace KODI::QTUI;
@@ -753,37 +756,56 @@ void Run(SProbe& probe)
   probe.advance(600);
   check(!host.IsWindowBusy(10000), "and done after its transition", "");
 
-  // Kept hidden, Home lets go of its rows a while later, a step at a time, a page at most for
-  // each step (steps are 100 ms apart, 6 frames are 96 ms), none for 500 ms after a key. Its
-  // Timers run on the wall clock, so frames come 16 ms apart, as from Kodi's main loop.
-  const auto paced = [&probe](int frames)
+  // Kept hidden, Home lets go of its rows 4 s later, a step at a time, each step 100 ms after
+  // the last and drawing a page at most, none for 500 ms after a key. Its Timers run on the wall
+  // clock, so frames come 16 ms apart, as from Kodi's main loop, and each part is judged against
+  // the time that passed: a starved probe sleeps longer than it asks.
+  using Clock = std::chrono::steady_clock;
+  std::vector<Clock::time_point> pages;
+  const auto frame = [&probe, &pages]
   {
-    int draws = 0;
-    for (int i = 0; i < frames; ++i)
-    {
-      std::this_thread::sleep_for(std::chrono::milliseconds(16));
-      draws += probe.countDraws(1);
-    }
-    return draws;
+    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    if (probe.countDraws(1) > 0)
+      pages.push_back(Clock::now());
   };
+  const auto framesFor = [&frame](Clock::time_point start, std::chrono::milliseconds duration)
+  {
+    while (Clock::now() < start + duration)
+      frame();
+  };
+  const auto lists = [&]
+  { return backend.HandleOf(inProgress) >= 0 || backend.HandleOf(recent) >= 0; };
+  const auto hidden = Clock::now();
   host.DestroyWindow(10000);
-  paced(3800 / 16);
+  framesFor(hidden, std::chrono::milliseconds(3800));
   const bool kept = backend.HandleOf(inProgress) >= 0 && backend.HandleOf(recent) >= 0;
-  paced(320 / 16);
+  const auto keptMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - hidden);
+  framesFor(Clock::now(), std::chrono::milliseconds(320));
+  pages.clear();
+  const auto key = Clock::now();
   host.KeyArrived(); // as for a key to another window
-  const int held = paced(400 / 16);
-  const bool keptOver = backend.HandleOf(inProgress) >= 0 || backend.HandleOf(recent) >= 0;
-  int steps = 0;
-  int most = 0;
-  for (; steps < 100 && (backend.HandleOf(inProgress) >= 0 || backend.HandleOf(recent) >= 0);
-       ++steps)
-    most = std::max(most, paced(6));
-  check(kept && steps < 100 && most <= 1,
+  framesFor(key, std::chrono::milliseconds(450));
+  const size_t held = pages.size();
+  const bool keptOver = lists();
+  const auto stepping = Clock::now();
+  pages.clear();
+  while (lists() && Clock::now() < stepping + std::chrono::seconds(10))
+    frame();
+  double closest = 1e9;
+  for (size_t i = 1; i < pages.size(); ++i)
+    closest = std::min(
+        closest, std::chrono::duration<double, std::milli>(pages[i] - pages[i - 1]).count());
+  const auto steppedMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - stepping);
+  // pages closer than half a step apart are two for one step
+  check((kept || keptMs.count() >= 4000) && !lists() && closest >= 50,
         "a hidden Home lets go of its lists after a while, a step at a time, drawing little",
-        std::string(kept ? "" : "let go too soon; ") + std::to_string(steps * 96) +
-            " ms, at most " + std::to_string(most) + " pages in 96 ms");
+        std::string(kept ? "" : "let go after " + std::to_string(keptMs.count()) + " ms; ") +
+            std::to_string(steppedMs.count()) + " ms, " + std::to_string(pages.size()) +
+            " pages, the closest two " +
+            (pages.size() > 1 ? std::to_string(closest) + " ms" : "-") + " apart");
   check(keptOver && held == 0, "a key holds the steps for a while",
-        std::to_string(held) + " pages in 400 ms after a key");
+        std::to_string(held) + " pages in 450 ms after a key");
   host.OpenWindow(10000, "Home");
   probe.settle();
   check(backend.HandleOf(inProgress) >= 0 && backend.HandleOf(recent) >= 0,
