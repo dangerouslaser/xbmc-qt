@@ -73,7 +73,20 @@ FocusScope {
         if (!visible) {
             stale = true
             options.open = false
+            release.restart()
+        } else {
+            release.stop()
+            kept = true
         }
+    }
+    // What the window holds for showing (images, the backdrop, the hero)
+    // goes a while after it is hidden, not in the switch; back before
+    // then, nothing was let go.
+    property bool kept: true
+    Timer {
+        id: release
+        interval: 4000
+        onTriggered: nav.kept = nav.visible
     }
 
     NumberAnimation {
@@ -494,7 +507,7 @@ FocusScope {
         // GPU idles between key presses there, and from idle a whole screen
         // redrawn takes longer than a refresh.
         layer.enabled: options.open
-        active: nav.visible
+        active: nav.kept
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
             fanart: nav.stale ? "" : nav.lent && Handoff.fanart ? Handoff.fanart
@@ -615,7 +628,7 @@ FocusScope {
         width: 1040
         height: nav.wallTop - 28 - y
         // kept where it is not shown: it may have a change of item pending
-        active: nav.visible
+        active: nav.kept
         visible: !nav.stale && !nav.heroless
         opacity: nav.shown
         sourceComponent: Hero {
@@ -1030,7 +1043,7 @@ FocusScope {
             required property var level
             readonly property var shape: nav.shapeOf(level.content, level.view.id, level.path)
             readonly property bool front: nav.frontLevel === level
-            readonly property bool imaged: nav.visible && (presence > 0 || level.live
+            readonly property bool imaged: nav.kept && (presence > 0 || level.live
                                                            || level.depth >= 0 && level.depth >= nav.liveDepth - 2)
             // its current tile shows focus: in front, or live while the next is awaited
             readonly property bool focused: nav.activeFocus && (front || level.live && nav.frontLevel === null)
