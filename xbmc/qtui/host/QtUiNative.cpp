@@ -10,6 +10,7 @@
 
 #include "QtUiBackend.h"
 #include "QtUiContext.h"
+#include "QtUiLog.h"
 #include "QtUiModel.h"
 #include "QtUiState.h"
 #include "QtUiTv.h"
@@ -433,8 +434,8 @@ void CVideoArea::Ignored()
   if (m_ignored)
     return;
   m_ignored = true;
-  fprintf(stderr, "QtUi: window %d has more than one VideoArea in effect; one is not used\n",
-          m_windowId);
+  Log(LogLevel::WARNING, "window " + std::to_string(m_windowId) +
+                             " has more than one VideoArea in effect; one is not used");
 }
 
 // ImageAdmission

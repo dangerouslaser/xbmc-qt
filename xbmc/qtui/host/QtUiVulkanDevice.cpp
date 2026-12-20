@@ -8,8 +8,9 @@
 
 #include "QtUiVulkanDevice.h"
 
+#include "QtUiLog.h"
+
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -26,9 +27,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
                                          const VkDebugUtilsMessengerCallbackDataEXT* data,
                                          void*)
 {
-  std::fprintf(stderr, "QtUi vulkan %s: %s\n",
-               severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" : "warning",
-               data->pMessage);
+  Log(severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? LogLevel::ERROR
+                                                               : LogLevel::WARNING,
+      std::string("vulkan: ") + data->pMessage);
   return VK_FALSE;
 }
 

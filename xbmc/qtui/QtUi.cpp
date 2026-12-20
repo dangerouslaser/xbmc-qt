@@ -33,6 +33,7 @@
 #include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiGlImport.h"
 #include "qtui/host/QtUiHost.h"
+#include "qtui/host/QtUiLog.h"
 #include "rendering/gles/RenderSystemGLES.h"
 #include "settings/AdvancedSettings.h"
 #include "settings/SettingsComponent.h"
@@ -472,6 +473,9 @@ bool CQtUi::CreateHost()
 {
   if (m_host)
     return !m_hostFailed;
+
+  SetLogSink([](LogLevel level, const std::string& message)
+             { CLog::Log(level == LogLevel::ERROR ? LOGERROR : LOGWARNING, "QtUi: {}", message); });
 
   const RESOLUTION_INFO res = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
   const auto newHost = [&]

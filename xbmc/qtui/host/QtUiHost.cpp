@@ -12,6 +12,7 @@
 #include "QtUiContext.h"
 #include "QtUiDmabuf.h"
 #include "QtUiEglCurrent.h"
+#include "QtUiLog.h"
 #include "QtUiNative.h"
 #include "QtUiPlatform.h"
 #include "QtUiRenderer.h"
@@ -1084,8 +1085,8 @@ void CQtUiHost::Impl::Prepare(bool now)
   }
   if (p.component->isError())
   {
-    fprintf(stderr, "QtUi: preparing %s: %s\n", qPrintable(p.name),
-            qPrintable(p.component->errorString().trimmed()));
+    Log(LogLevel::ERROR, "preparing " + p.name.toStdString() + ": " +
+                             p.component->errorString().trimmed().toStdString());
     preparing.reset();
     return;
   }
@@ -1106,8 +1107,8 @@ void CQtUiHost::Impl::Prepare(bool now)
   if (incubator.isError() || !item)
   {
     if (incubator.isError())
-      fprintf(stderr, "QtUi: preparing %s: %s\n", qPrintable(p.name),
-              qPrintable(incubator.errors().value(0).toString()));
+      Log(LogLevel::ERROR, "preparing " + p.name.toStdString() + ": " +
+                               incubator.errors().value(0).toString().toStdString());
     delete incubator.object();
     preparing.reset();
     return;
@@ -1486,7 +1487,7 @@ void CQtUiHost::Impl::RecoverDevice(int64_t nowMs)
   if (!deviceMissing)
   {
     error = "the graphics device was lost";
-    fprintf(stderr, "QtUi: %s, recreating it\n", error.c_str());
+    Log(LogLevel::WARNING, error + ", recreating it");
     textures->ReleaseTextures();
     renderControl->invalidate();
     deviceMissing = true;
@@ -1501,7 +1502,7 @@ void CQtUiHost::Impl::RecoverDevice(int64_t nowMs)
     if (failure.empty())
       failure = "QQuickRenderControl::initialize failed";
     error = "the graphics device was lost and could not be recreated: " + failure;
-    fprintf(stderr, "QtUi: %s\n", error.c_str());
+    Log(LogLevel::ERROR, error);
     deviceRetryMs = nowMs + DEVICE_RETRY_MS;
     return;
   }
