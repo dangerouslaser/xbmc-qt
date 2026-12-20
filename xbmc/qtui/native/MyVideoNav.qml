@@ -1976,6 +1976,11 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
+        // what the open options decline is Kodi's
+        if (options.open) {
+            event.accepted = false
+            return
+        }
         // While the next level loads, Back cancels it and moves wait for it.
         if (media.loading) {
             if (event.key === Qt.Key_Back)

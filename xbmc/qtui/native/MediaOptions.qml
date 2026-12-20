@@ -111,8 +111,14 @@ FocusScope {
                 activate(row)
             break
         case Qt.Key_Right:
-            if (row && row.kind !== "search" && row.kind !== "filter" && !(row.kind === "sort" && sorting))
+            if (row && row.kind !== "search" && row.kind !== "filter" && !(row.kind === "sort" && sorting)) {
+                // a call into Kodi waits outside a rendezvous: Kodi delivers the key again
+                if (Kodi.answeringEarly && row.kind !== "sort") {
+                    event.accepted = false
+                    break
+                }
                 activate(row)
+            }
             break
         case Qt.Key_Left:
         case Qt.Key_Back:
