@@ -36,8 +36,11 @@ public:
    * (nullptr), or HDR10 with its static metadata (DVBRIDGE_TUNNEL_FORMAT
    * hdr10 and an HDR_OUTPUT_METADATA blob, linux-9928), or with lldv (and
    * no hdr10) player-led Dolby Vision (DVBRIDGE_TUNNEL_FORMAT lldv, no HDR
-   * metadata). False when the connector has no such format. */
-  bool SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10, bool lldv = false);
+   * metadata). False when the connector has no such format. changed: the
+   * format or the metadata differs from the last Stage's, which the kernel
+   * makes a modeset. */
+  bool SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10, bool lldv,
+                 bool& changed);
   /* The connector takes HDR10 tunnel pictures (DVBRIDGE_TUNNEL_FORMAT's hdr10). */
   static bool SupportsHDR10(CDRMObject& connector);
   /* ... and player-led Dolby Vision (its lldv). */

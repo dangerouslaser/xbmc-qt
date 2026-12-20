@@ -538,10 +538,12 @@ bool CWinSystemGbmGLESContext::PresentDVFrame()
                 "Dolby Vision picture; sent as Dolby Vision");
     }
     bool toggled = false;
-    presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr, lldv) &&
+    bool signalChanged = false;
+    presented = drm && m_dvState.SetSignal(*drm, hdr10 ? &signal : nullptr, lldv, signalChanged) &&
                 m_dvState.SetHDR10Plus(*drm, hdr10plus ? &packet : nullptr, toggled);
     const bool packetStaged = presented && m_dvState.HDR10PlusStaged();
-    if (presented && toggled)
+    // (e.g. the first HDR10 picture after the startup signal's Dolby Vision black frame)
+    if (presented && (toggled || signalChanged))
       drm->RequireDVModeset();
     // An SDR picture's gamut is signalled with it (the connector's Colorspace); changing it
     // is a modeset for the kernel.

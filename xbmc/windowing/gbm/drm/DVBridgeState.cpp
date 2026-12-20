@@ -5,6 +5,7 @@
 #include "utils/log.h"
 
 #include <cstring>
+#include <utility>
 
 using namespace KODI::WINDOWING::GBM;
 
@@ -136,8 +137,9 @@ bool CDVBridgeState::SupportsLLDV(CDRMObject& connector)
 }
 
 bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signal* hdr10,
-                               bool lldv)
+                               bool lldv, bool& changed)
 {
+  changed = false;
   lldv = lldv && !hdr10;
   if (!Captured() || m_owner != &drm)
     return false;
@@ -152,6 +154,7 @@ bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signa
       "DVBRIDGE_TUNNEL_FORMAT", hdr10 ? "hdr10" : lldv ? "lldv" : "dolby-vision");
   if (!value || !metadata)
     return false;
+  const auto before = std::make_pair(format->transport, metadata->transport);
   format->transport = *value;
   if (!hdr10)
   {
@@ -160,6 +163,7 @@ bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signa
     // no HDR10+ with a Dolby Vision picture
     if (auto* hdr10plus = Find("HDR10PLUS_METADATA"))
       hdr10plus->transport = 0;
+    changed = before != std::make_pair(format->transport, metadata->transport);
     return true;
   }
   const std::array<uint16_t, 12> key{hdr10->primaries[0][0], hdr10->primaries[0][1],
@@ -184,6 +188,7 @@ bool CDVBridgeState::SetSignal(CDRMAtomic& drm, const DVBRIDGE::TunnelHDR10Signa
               hdr10->maxLuminance, hdr10->minLuminance / 10000.0, hdr10->maxCll, hdr10->maxFall);
   }
   metadata->transport = m_hdr10Blob.Get();
+  changed = before != std::make_pair(format->transport, metadata->transport);
   return true;
 }
 
