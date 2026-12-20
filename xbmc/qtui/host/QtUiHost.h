@@ -341,8 +341,12 @@ public:
   void StopPresenting();
   //! Any thread: the presenter has taken, or dropped untaken, the oldest page it holds.
   void PageTaken();
-  //! Any thread: whether a published page was shown, \p late or not, or dropped.
-  void PageShown(bool shown, bool late = false);
+  /*!
+   * \brief Any thread: whether a published page was shown, \p late or not, or dropped; pages
+   * are decided in the order they were published. The page drawn for \p targetNs was shown at
+   * \p shownNs; the next pages are drawn for presentations it leaves free.
+   */
+  void PageShown(bool shown, bool late = false, int64_t targetNs = 0, int64_t shownNs = 0);
   PresentInfo GetPresentInfo() const;
   TextureInfo GetTextureInfo();
 

@@ -224,7 +224,7 @@ public:
       if (!times->taken)
         m_host.PageTaken();
       const bool late = shown && shownNs - timeNs > periodNs / 2;
-      m_host.PageShown(shown, late);
+      m_host.PageShown(shown, late, timeNs, shownNs);
       if ((late || !shown) && CFrameStats::Enabled())
         CLog::Log(LOGINFO,
                   "QtUi: page for {:.3f} ms {}: drawn from {:.1f} ms before it, published {:.1f}",
@@ -243,7 +243,7 @@ public:
     if (!m_sink.PublishPage(std::move(page)))
     {
       m_host.PageTaken();
-      m_host.PageShown(false);
+      m_host.PageShown(false, false, timeNs);
     }
   }
 

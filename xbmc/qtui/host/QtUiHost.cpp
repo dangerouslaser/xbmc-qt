@@ -27,7 +27,9 @@
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -318,6 +320,9 @@ struct CQtUiHost::Impl
   int64_t pageMs{0}; //!< the last page's animation time
   int64_t pageTargetNs{0}; //!< the presentation the last page was drawn for
   std::atomic<int> untaken{0}; //!< published pages the presenter has not taken
+  std::mutex undecidedLock;
+  std::deque<int64_t> undecided; //!< the presentations of the pages not shown or dropped yet
+  int64_t lastShownNs{0}; //!< when the last page shown went on screen
   //! Render-done fences of the last two pages published, the older first.
   int pageFences[2]{-1, -1};
   std::unique_ptr<QSocketNotifier> gpuWait;
@@ -326,6 +331,9 @@ struct CQtUiHost::Impl
   std::atomic<uint64_t> shown{0};
   std::atomic<uint64_t> late{0};
   std::atomic<uint64_t> dropped{0};
+
+  //! The presentation the last page published will be shown at, at the earliest.
+  int64_t LastPageShownNs(int64_t periodNs);
 
   bool Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend* backend);
   void Stop();
@@ -1350,6 +1358,11 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
   d.pageMs = d.lastMs;
   d.pageTargetNs = 0;
   d.untaken = 0;
+  {
+    std::lock_guard lock(d.undecidedLock);
+    d.undecided.clear();
+    d.lastShownNs = 0;
+  }
   d.presentation = std::make_unique<QTimer>();
   d.presentation->setSingleShot(true);
   d.presentation->setTimerType(Qt::PreciseTimer);
@@ -1392,11 +1405,30 @@ void CQtUiHost::PageTaken()
     m_thread->Wake();
 }
 
-void CQtUiHost::PageShown(bool shown, bool late)
+void CQtUiHost::PageShown(bool shown, bool late, int64_t targetNs, int64_t shownNs)
 {
   ++(shown ? m_impl->shown : m_impl->dropped);
   if (shown && late)
     ++m_impl->late;
+  std::lock_guard lock(m_impl->undecidedLock);
+  std::deque<int64_t>& undecided = m_impl->undecided;
+  if (!targetNs && !undecided.empty())
+    undecided.pop_front();
+  while (targetNs && !undecided.empty() && undecided.front() <= targetNs)
+    undecided.pop_front();
+  if (shown)
+    m_impl->lastShownNs = std::max(m_impl->lastShownNs, shownNs);
+}
+
+// A page is shown a refresh after the one before it at the earliest: after a late page, the
+// pages queued behind it are late too, and the next one is drawn for the refresh after them.
+int64_t CQtUiHost::Impl::LastPageShownNs(int64_t periodNs)
+{
+  std::lock_guard lock(undecidedLock);
+  int64_t shownNs = lastShownNs;
+  for (const int64_t targetNs : undecided)
+    shownNs = shownNs && targetNs < shownNs + periodNs / 2 ? shownNs + periodNs : targetNs;
+  return std::max(shownNs, pageTargetNs);
 }
 
 PresentInfo CQtUiHost::GetPresentInfo() const
@@ -1438,8 +1470,8 @@ void CQtUiHost::Impl::Present()
     int64_t timeNs = 0;
     int64_t periodNs = 0;
     presenter->NextPresentation(timeNs, periodNs);
-    if (timeNs < pageTargetNs + periodNs / 2)
-      timeNs = pageTargetNs + periodNs;
+    if (const int64_t lastNs = LastPageShownNs(periodNs); timeNs < lastNs + periodNs / 2)
+      timeNs = lastNs + periodNs;
     const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
     if (nowMs > pageMs)
     {
@@ -1453,6 +1485,10 @@ void CQtUiHost::Impl::Present()
       if (Draw(nowMs, t))
       {
         pageTargetNs = timeNs;
+        {
+          std::lock_guard lock(undecidedLock);
+          undecided.push_back(timeNs);
+        }
         ++untaken;
         pagesSinceFrame = true;
         ++published;
