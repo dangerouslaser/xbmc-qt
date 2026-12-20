@@ -244,7 +244,7 @@ class CImageResponse : public QQuickImageResponse
 {
 public:
   CImageResponse(IBackend* backend, QThreadPool* pool, const QString& url, const QSize& size)
-    : m_pool(pool)
+    : m_pool(pool), m_url(url)
   {
     ++g_pendingImages;
     m_job = new CImageJob(backend, url, size, m_started);
@@ -329,11 +329,12 @@ private:
       m_state = State::DONE;
     }
     if (image.isNull())
-      m_error = QStringLiteral("cannot load the image");
+      m_error = QStringLiteral("cannot load ") + m_url;
     Q_EMIT finished();
   }
 
   QThreadPool* m_pool;
+  QString m_url;
   CImageJob* m_job{nullptr}; //!< only while m_started is unset
   std::shared_ptr<std::atomic<bool>> m_started{std::make_shared<std::atomic<bool>>(false)};
   QImage m_image;
