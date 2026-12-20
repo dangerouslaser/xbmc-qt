@@ -15,6 +15,8 @@
 #include "jobs/JobManager.h"
 #include "pvr/PVRManager.h"
 #include "pvr/PVRPlaybackState.h"
+#include "pvr/addons/PVRClient.h"
+#include "pvr/addons/PVRClients.h"
 #include "pvr/channels/PVRChannel.h"
 #include "pvr/channels/PVRChannelGroup.h"
 #include "pvr/channels/PVRChannelGroupMember.h"
@@ -166,6 +168,11 @@ void CTvSource::ReadState()
                                 channel->HasArchive(), timers->IsRecordingOnChannel(*channel)});
     }
   }
+  m_state.recordings = pvr.Clients()->AnyClientSupportingRecordings();
+  const auto clients = pvr.Clients()->GetCreatedClients();
+  m_state.timers = std::ranges::any_of(
+      clients, [](const auto& client)
+      { return client.second->GetClientCapabilities().SupportsTimers(); });
   m_state.groups = std::move(state.groups);
   m_state.group = state.group;
   m_state.channels = std::move(state.channels);

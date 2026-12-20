@@ -564,6 +564,8 @@ bool CFixtureBackend::Load(const std::string& skinDir,
   }
   m_tv.group = tv.value("group").toInt(m_tv.groups.empty() ? -1 : m_tv.groups.front().id);
   m_tv.guideDelay = tv.value("guideDelay").toDouble();
+  m_tv.recordings = tv.value("recordings").toBool(true);
+  m_tv.timers = tv.value("timers").toBool(true);
 
   const QJsonObject expressions = fixture.value("expressions").toObject();
   for (auto it = expressions.begin(); it != expressions.end(); ++it)
@@ -1681,6 +1683,8 @@ void CFixtureBackend::TakeTv(StateBatch& batch)
   state.groups = m_tv.groups;
   state.group = m_tv.group;
   state.playing = m_tv.playing;
+  state.recordings = m_tv.recordings;
+  state.timers = m_tv.timers;
   const auto group = std::ranges::find(m_tv.groups, m_tv.group, &TvGroup::id);
   if (group != m_tv.groups.end())
     for (const int index : m_tv.members[group - m_tv.groups.begin()])

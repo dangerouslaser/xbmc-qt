@@ -718,6 +718,9 @@ struct TvState
   int group{-1}; //!< the id of the group channels are of
   std::vector<TvChannel> channels;
   int64_t playing{0}; //!< the key of the channel that plays; 0 if none
+  //! An enabled client has them, so their windows are there.
+  bool recordings{false};
+  bool timers{false};
 
   bool operator==(const TvState&) const = default;
 };

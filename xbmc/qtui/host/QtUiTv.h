@@ -41,6 +41,9 @@ class CTvModel : public QAbstractListModel, public QQmlParserStatus
   Q_PROPERTY(QString groupName READ groupName NOTIFY groupChanged)
   //! The row of the channel that plays; -1 if none of them does
   Q_PROPERTY(int playing READ playing NOTIFY playingChanged)
+  //! An enabled client has recordings, timers: their windows are there.
+  Q_PROPERTY(bool recordings READ recordings NOTIFY sectionsChanged)
+  Q_PROPERTY(bool timers READ timers NOTIFY sectionsChanged)
   Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
@@ -76,6 +79,8 @@ public:
   void setGroup(int group);
   QString groupName() const;
   int playing() const { return m_playing; }
+  bool recordings() const { return m_state.recordings; }
+  bool timers() const { return m_state.timers; }
   int count() const { return static_cast<int>(m_state.channels.size()); }
 
   //! Programmes of the channels of rows first..last, between from and to (ms since the epoch).
@@ -122,6 +127,7 @@ Q_SIGNALS:
   void groupsChanged();
   void groupChanged();
   void playingChanged();
+  void sectionsChanged();
   void countChanged();
   //! The rows are another group's, or the group's channels changed: rows are not where they were.
   //! Emitted after the other properties have changed.

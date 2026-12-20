@@ -217,6 +217,8 @@ private:
     int group{-1};
     int64_t playing{0};
     double guideDelay{0}; //!< ms a want takes to be answered, one at a time
+    bool recordings{true};
+    bool timers{true};
   };
   FixtureTv m_tv;
   struct OpenedTv

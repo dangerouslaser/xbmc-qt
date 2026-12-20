@@ -320,6 +320,8 @@ int CTvModel::RowOf(int64_t key) const
 void CTvModel::Apply(const TvState& state)
 {
   const bool groups = state.groups != m_state.groups;
+  const bool sections =
+      state.recordings != m_state.recordings || state.timers != m_state.timers;
   const bool group = state.group != m_state.group;
   const bool countChanged = state.channels.size() != m_state.channels.size();
   const bool reset = group || !SameChannels(state.channels, m_state.channels);
@@ -334,6 +336,8 @@ void CTvModel::Apply(const TvState& state)
     std::vector<TvChannel> old = std::exchange(m_state.channels, state.channels);
     m_state.groups = state.groups;
     m_state.playing = state.playing;
+    m_state.recordings = state.recordings;
+    m_state.timers = state.timers;
     for (size_t row = 0; row < old.size(); ++row)
     {
       if (old[row] == m_state.channels[row])
@@ -350,6 +354,8 @@ void CTvModel::Apply(const TvState& state)
 
   if (groups)
     Q_EMIT groupsChanged();
+  if (sections)
+    Q_EMIT sectionsChanged();
   if (group)
     Q_EMIT groupChanged();
   if (countChanged)
