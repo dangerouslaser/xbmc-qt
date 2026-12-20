@@ -61,6 +61,7 @@ struct SField
 #define QTUI_FIELD_Bool QTUI_B
 #define QTUI_FIELD_Int QTUI_I
 #define QTUI_FIELD_Number QTUI_F
+#define QTUI_FIELD_Time QTUI_I
 #define QTUI_ITEM_SETTER(name, type, init) QTUI_FIELD_##type(ItemData, name),
 
 template<typename S>
@@ -370,6 +371,7 @@ bool CStateStore::Set(const std::string& rawName, const std::string& value, int6
 #undef QTUI_FIELD_Bool
 #undef QTUI_FIELD_Int
 #undef QTUI_FIELD_Number
+#undef QTUI_FIELD_Time
 #undef QTUI_B
 #undef QTUI_T
 #undef QTUI_I

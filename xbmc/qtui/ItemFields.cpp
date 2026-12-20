@@ -18,6 +18,7 @@
 #include "guilib/guiinfo/GUIInfoLabels.h"
 #include "media/MediaType.h"
 #include "music/tags/MusicInfoTag.h"
+#include "pvr/epg/EpgInfoTag.h"
 #include "utils/StreamDetails.h"
 #include "video/VideoDatabase.h"
 #include "video/VideoInfoTag.h"
@@ -51,6 +52,42 @@ std::string KeyOf(const ItemRow& row)
 std::string Label(const CFileItem& item, int contextWindow, int info)
 {
   return CServiceBroker::GetGUI()->GetInfoManager().GetItemLabel(&item, contextWindow, info);
+}
+
+bool Bool(const CFileItem& item, int contextWindow, int info)
+{
+  return CServiceBroker::GetGUI()->GetInfoManager().GetItemBool(&item, contextWindow, info);
+}
+
+int64_t EpochMs(const CDateTime& time)
+{
+  return time.IsValid() ? time.GetAsSecondsSinceEpoch() * 1000 : 0;
+}
+
+//! A guide programme's fields, as the ListItem labels of a skin show them.
+void ReadProgramme(const CFileItem& item, int contextWindow, ItemRow& row)
+{
+  const auto& tag = *item.GetEPGInfoTag();
+  row.startTime = EpochMs(tag.StartAsUTC());
+  row.endTime = EpochMs(tag.EndAsUTC());
+  row.channelName = Label(item, contextWindow, LISTITEM_CHANNEL_NAME);
+  row.channelNumber = Label(item, contextWindow, LISTITEM_CHANNEL_NUMBER);
+  row.episodeName = Label(item, contextWindow, LISTITEM_EPISODENAME);
+  if (Bool(item, contextWindow, LISTITEM_ISRECORDING))
+    row.timerState = "recording";
+  else if (Bool(item, contextWindow, LISTITEM_TIMERHASCONFLICT))
+    row.timerState = "conflict";
+  else if (Bool(item, contextWindow, LISTITEM_HASTIMER))
+    row.timerState = Bool(item, contextWindow, LISTITEM_TIMERISACTIVE) ? "scheduled" : "disabled";
+  row.hasRecording = Bool(item, contextWindow, LISTITEM_HASRECORDING);
+  row.isNew = Bool(item, contextWindow, LISTITEM_IS_NEW);
+  row.isPlayable = Bool(item, contextWindow, LISTITEM_ISPLAYABLE);
+  // the item's icon falls back to the channel's
+  if (const std::string image = tag.IconPath(); !image.empty())
+    row.art.emplace_back("thumb", image);
+  const std::string logo = Label(item, contextWindow, LISTITEM_CHANNEL_LOGO);
+  if (!logo.empty())
+    row.art.emplace_back("channellogo", logo);
 }
 
 } // namespace
@@ -136,6 +173,12 @@ void KODI::QTUI::ReadRow(const CGUIListItem& listItem, int contextWindow, ItemRo
     row.rating = tag.GetRating();
     row.duration = tag.GetDuration();
     row.playCount = tag.GetPlayCount();
+  }
+  else if (item.HasEPGInfoTag())
+  {
+    // as a skin shows it, parental lock applied
+    row.title = Label(item, contextWindow, LISTITEM_TITLE);
+    ReadProgramme(item, contextWindow, row);
   }
   row.key = KeyOf(row);
 }

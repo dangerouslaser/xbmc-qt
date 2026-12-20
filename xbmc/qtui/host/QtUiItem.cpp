@@ -40,6 +40,12 @@ QVariant ToVariant(float value)
   return value;
 }
 
+QVariant ToVariant(int64_t value)
+{
+  // a JavaScript number holds ms since the epoch exactly
+  return static_cast<double>(value);
+}
+
 QVariantMap StreamMap(const StreamInfo& stream)
 {
   return {

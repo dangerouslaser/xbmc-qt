@@ -141,7 +141,17 @@ struct ListState
   X(watchedEpisodes, Int, 0) \
   X(resumePercent, Number, 0.0f) \
   X(isPlaying, Bool, false) \
-  X(isSelected, Bool, false) /* chosen in a select dialog */
+  X(isSelected, Bool, false) /* chosen in a select dialog */ \
+  /* guide programmes */ \
+  X(channelName, String, ) \
+  X(channelNumber, String, ) \
+  X(episodeName, String, ) \
+  X(startTime, Time, 0) /* ms since the epoch */ \
+  X(endTime, Time, 0) \
+  X(timerState, String, ) /* scheduled, recording, conflict, disabled; empty: no timer */ \
+  X(hasRecording, Bool, false) \
+  X(isNew, Bool, false) \
+  X(isPlayable, Bool, false)
 
 // Formatted as Kodi's ListItem labels format them, spoiler rules applied.
 #define QTUI_DETAIL_FIELDS(X) \
@@ -176,6 +186,7 @@ struct ListState
 #define QTUI_ITEM_Bool bool
 #define QTUI_ITEM_Int int
 #define QTUI_ITEM_Number float
+#define QTUI_ITEM_Time int64_t
 #define QTUI_ITEM_MEMBER(name, type, init) QTUI_ITEM_##type name{init};
 
 //! art type -> image URL as LoadImage() takes it: poster, fanart, thumb, icon, landscape, ...
@@ -187,7 +198,8 @@ struct ItemRow
   QTUI_ROW_FIELDS(QTUI_ITEM_MEMBER)
   //! Identity across refreshes: "db:<type>:<id>" for library items, else the path.
   std::string key;
-  //! poster, thumb, fanart, landscape, clearlogo, banner, icon; with their fallbacks
+  //! poster, thumb, fanart, landscape, clearlogo, banner, icon; with their fallbacks; a
+  //! programme's channellogo
   ItemArt art;
 
   bool operator==(const ItemRow&) const = default;

@@ -222,6 +222,11 @@ void ReadField(const QJsonValue& v, int& out)
   out = v.toInt();
 }
 
+void ReadField(const QJsonValue& v, int64_t& out)
+{
+  out = static_cast<int64_t>(v.toDouble());
+}
+
 void ReadField(const QJsonValue& v, float& out)
 {
   out = static_cast<float>(v.toDouble());
