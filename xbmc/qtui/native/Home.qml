@@ -16,6 +16,8 @@ FocusScope {
     // Hidden, not destroyed, when the window closes; while hidden its lists
     // rest and its images are released.
     property bool keepAlive: true
+    // Its key handler answers moves ahead of Kodi's main loop.
+    readonly property bool earlyKeys: true
     // How many of each section's rows have let go of their lists and
     // images, from the top. Not in the switch: a while after Home is hidden,
     // a few tiles at a time, then the row's list; back before then, nothing
