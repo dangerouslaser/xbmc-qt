@@ -64,14 +64,17 @@ FocusScope {
         opacity: dialog.paused ? dialog.appear : 0
         Behavior on opacity { NumberAnimation { duration: Style.move } }
     }
+    // From just above the panel where it rests, as in the OSD.
     Rectangle {
+        id: fade
         anchors.bottom: parent.bottom
         width: parent.width
-        height: 520
+        height: parent.height - (panel.y + panel.coverTop) + 30
         opacity: dialog.appear
         gradient: Gradient {
             GradientStop { position: 0; color: "#00000000" }
-            GradientStop { position: 0.5; color: "#b3000000" }
+            GradientStop { position: 1 / fade.height; color: "#08000000" }
+            GradientStop { position: 165 / fade.height; color: "#b3000000" }
             GradientStop { position: 1; color: "#e6000000" }
         }
     }

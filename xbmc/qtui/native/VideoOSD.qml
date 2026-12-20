@@ -231,15 +231,19 @@ FocusScope {
         pickerRow = Math.max(rows.findIndex(r => r.current), 0)
     }
 
-    // The bottom of the video darkened under the panel.
+    // The bottom of the video darkened under the panel, from just above the
+    // panel where it rests; nothing above it holds any alpha, which on a
+    // Dolby Vision picture the engine would blend.
     Rectangle {
+        id: fade
         anchors.bottom: parent.bottom
         width: parent.width
-        height: 620
+        height: parent.height - (panel.y + panel.coverTop) + 30
         opacity: osd.appear
         gradient: Gradient {
             GradientStop { position: 0; color: "#00000000" }
-            GradientStop { position: 0.45; color: "#b3000000" }
+            GradientStop { position: 1 / fade.height; color: "#08000000" }
+            GradientStop { position: 165 / fade.height; color: "#b3000000" }
             GradientStop { position: 1; color: "#eb000000" }
         }
     }
