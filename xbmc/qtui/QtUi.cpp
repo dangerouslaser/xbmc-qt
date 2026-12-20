@@ -711,6 +711,23 @@ void CQtUi::SetInputWindow(int windowId)
 // actions, and nothing else takes keys first.
 void CQtUi::UpdateEarlyKeys()
 {
+  // Debug: QTUI_EARLY_KEYS=observe compares the keys with the main loop's and answers none;
+  // QTUI_EARLY_KEYS=off leaves every key to the main loop, unseen.
+  static const std::string mode = []
+  {
+    const char* value = std::getenv("QTUI_EARLY_KEYS");
+    return std::string(value ? value : "");
+  }();
+  if (mode == "off")
+  {
+    static constexpr const char* SWITCHED_OFF = "QTUI_EARLY_KEYS=off";
+    if (m_earlyKeysOff != SWITCHED_OFF)
+    {
+      m_earlyKeysOff = SWITCHED_OFF;
+      CLog::Log(LOGINFO, "QtUi: early keys off: {}", SWITCHED_OFF);
+    }
+    return;
+  }
   CEarlyKeys& early = EarlyKeys();
   const int keymapWindow = m_windowManager.GetActiveWindowOrDialog();
   const auto entry = std::ranges::find(m_windows, m_inputWindow, &Window::id);
@@ -730,15 +747,9 @@ void CQtUi::UpdateEarlyKeys()
       const char* value = std::getenv("QTUI_EARLY_OBSERVE_ALL");
       return value && std::string(value) == "1";
     }();
-    // Debug: QTUI_EARLY_KEYS=observe compares the keys with the main loop's, answers none.
-    static const bool observe = []
-    {
-      const char* value = std::getenv("QTUI_EARLY_KEYS");
-      return value && std::string(value) == "observe";
-    }();
     const bool takes = m_host->TakesEarlyKeys(m_inputWindow);
     m_earlyKeys = all || takes;
-    m_earlyAnswers = takes && !observe;
+    m_earlyAnswers = takes && mode != "observe";
   }
   if (on)
   {
