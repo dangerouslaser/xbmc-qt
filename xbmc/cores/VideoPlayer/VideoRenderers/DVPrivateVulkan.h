@@ -11,6 +11,7 @@
 #include <dv-engine-vk/dv_engine_vk.h>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,7 +91,10 @@ public:
                   unsigned count, bool masterReference);
   /* 0 the picture is in the slot (submitted; Ticket() names it); -2 not this
    * engine's frame (ordinary picture); -8 the engine or a wait failed
-   * (outputs uncertain); other negative: rejected, nothing written. */
+   * (outputs uncertain); other negative: rejected, nothing written.
+   * An SDR or HDR10 video shown as it is goes to the slot's output image
+   * through the lean pass (DVVK_FRAME_LEAN) where the engine takes it
+   * (DrewImage()), else to the slot's buffer. */
   int Render(unsigned slot, unsigned blSurface, unsigned elSurface, const void* metadata,
              size_t size, int64_t pts, const dv_source_geometry& geometry,
              const dv_source_input& input, unsigned packet, bool refresh,
@@ -114,6 +118,7 @@ public:
                bool refresh, const DVPrivateOverlay* overlay) const;
   /* The view of the next pictures Render() and Repeats() see. */
   void SetView(const DVPictureView& view) { m_view = view; }
+  bool DrewImage() const { return m_drewImage; }
   bool Async() const { return m_async; }
   uint64_t Ticket() const { return m_ticket; }
   /* 1 frame `ticket` is complete (its error flags logged), 0 still running
@@ -168,6 +173,24 @@ private:
   decltype(&dvvk_set_scaler) m_setScaler{nullptr};             // optional (the upscaler)
   decltype(&dvvk_set_view) m_setView{nullptr};                 // optional (crop, brightness)
   decltype(&dvvk_set_output_image) m_setOutputImage{nullptr};  // optional (the lean pass)
+  // Output images (SetOutputImages) at engine slots m_imagesFirst + slot, and KODI_ENGINE_FULL=1:
+  // no lean frame for an A/B. m_pass: the pass last logged.
+  bool m_images{false}, m_leanOff{false}, m_drewImage{false};
+  unsigned m_imagesFirst{0};
+  std::string m_pass;
+  // What a lean frame depends on that the engine's refusal (-2) may come from: while it is
+  // the same, the lean pass is not asked again.
+  struct LeanState
+  {
+    DVPictureView view;
+    uint32_t scaler, outputMode;
+    bool overlay, overlayDirect;
+    uint64_t overlayModifier;
+    unsigned width, height;
+    uint32_t format, transfer;
+    bool operator==(const LeanState&) const = default;
+  };
+  std::optional<LeanState> m_leanRefused;
   // The view asked for, and the one the engine has.
   DVPictureView m_view, m_viewSet;
   decltype(&dvvk_set_display_primaries) m_setDisplayPrimaries{nullptr}; // optional (LLDV)

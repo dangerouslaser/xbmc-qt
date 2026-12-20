@@ -45,8 +45,12 @@ void CDVPrivateScanout::CloseImages()
 }
 bool CDVPrivateScanout::Begin(uint64_t frame, int64_t pts)
 { return m_initialized && dv_scanout_slots_acquire(&m_slots,{frame,pts},&m_lease) == 0; }
-bool CDVPrivateScanout::Written(dv_scanout_outcome outcome)
-{ return m_initialized && dv_scanout_slots_written(&m_slots,&m_lease,outcome) == 0; }
+bool CDVPrivateScanout::Written(dv_scanout_outcome outcome, bool image)
+{
+  if (!m_initialized || dv_scanout_slots_written(&m_slots,&m_lease,outcome) != 0) return false;
+  if (outcome == DV_SCANOUT_ACCEPTED) m_drewImage[m_lease.slot] = image;
+  return true;
+}
 bool CDVPrivateScanout::Presented(bool success)
 { return m_initialized && dv_scanout_slots_committed(&m_slots,&m_lease,success ? DV_SCANOUT_ACCEPTED : DV_SCANOUT_REJECTED) == 0; }
 bool CDVPrivateScanout::Queued()

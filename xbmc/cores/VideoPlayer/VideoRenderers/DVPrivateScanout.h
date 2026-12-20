@@ -26,7 +26,8 @@ public:
   unsigned Width() const { return m_width; }
   unsigned Height() const { return m_height; }
   bool Begin(uint64_t frame, int64_t pts);
-  bool Written(dv_scanout_outcome outcome);
+  // image: the engine wrote the slot's image, not its buffer.
+  bool Written(dv_scanout_outcome outcome, bool image = false);
   bool Presented(bool success);
   // The display took the ready buffer without waiting for its flip.
   bool Queued();
@@ -45,7 +46,10 @@ public:
   unsigned Slot() const { return m_lease.slot; }
   unsigned Packet() const { return m_lease.packet_id; }
   bool Refresh() const { return m_lease.refresh != 0; }
-  gbm_bo* ReadyBuffer() const { return m_slots.ready ? m_bo[m_lease.slot] : nullptr; }
+  gbm_bo* ReadyBuffer() const
+  {
+    return !m_slots.ready ? nullptr : m_drewImage[m_lease.slot] ? m_image[m_lease.slot] : m_bo[m_lease.slot];
+  }
   // The slot of the newest picture the display has taken: the queued one, else
   // the one on screen (-1: none of these buffers); and whether the next
   // picture has to carry a metadata refresh.
@@ -59,4 +63,5 @@ private:
   unsigned m_width{0}, m_height{0};
   gbm_bo* m_bo[kMaxBuffers]{};
   gbm_bo* m_image[kMaxBuffers]{};
+  bool m_drewImage[kMaxBuffers]{};
 };

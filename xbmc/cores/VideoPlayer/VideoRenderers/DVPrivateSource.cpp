@@ -476,7 +476,8 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
   }
   else
     ReleaseInputs();
-  if (!m_scanout->Written(result == 0 ? DV_SCANOUT_ACCEPTED : DV_SCANOUT_REJECTED))
+  if (!m_scanout->Written(result == 0 ? DV_SCANOUT_ACCEPTED : DV_SCANOUT_REJECTED,
+                          result == 0 && m_vulkan->DrewImage()))
   {
     m_unsafe = true;
     return -1;

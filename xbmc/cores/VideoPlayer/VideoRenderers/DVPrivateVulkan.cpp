@@ -1057,6 +1057,7 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_elScaler = m_cb1 ? kElScalerAnnexB : kElScalerBilinear;
   m_fel = !EnvIs("DV_FEL", "0");
   m_async = !EnvIs("DV_VULKAN_ASYNC", "0");
+  m_leanOff = EnvIs("KODI_ENGINE_FULL", "1");
   m_dmOptions = DmOptions();
   m_device = device;
   CLog::Log(LOGINFO, "Vulkan engine started ({}): canvas={}x{} el_scaler={} fel={} async={} cb1_reference={} dm_options={:#x}",
@@ -1095,6 +1096,8 @@ int CDVPrivateVulkan::SetOutputImages(gbm_bo* const* images, unsigned count, uns
     if (result != 0)
       return result;
   }
+  m_images = true;
+  m_imagesFirst = first;
   return 0;
 }
 
@@ -1381,7 +1384,50 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
        m_outputHDR10Source != DVBRIDGE::playbackHDR10Source.load()) ||
       (m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020 != DVBRIDGE::playbackSDRBT2020.load()))
     return -1;
-  const int result = m_submit(m_engine, &frame, &ticket);
+  const LeanState state{m_view,
+                        m_scaler,
+                        m_outputMode,
+                        m_guiShown,
+                        m_guiDirect,
+                        m_guiShown ? m_gui.dmabufModifier : 0,
+                        geometry.width,
+                        geometry.height,
+                        input.format,
+                        input.transfer};
+  if (m_leanRefused && !(*m_leanRefused == state))
+    m_leanRefused.reset();
+  const char* full = m_leanOff ? "KODI_ENGINE_FULL"
+                     : !(m_outputMode == DVVK_OUTPUT_SDR && m_outputSDR) &&
+                               !(m_outputMode == DVVK_OUTPUT_HDR10 && m_outputHDR10Source)
+                         ? "not an SDR or HDR10 video shown as it is"
+                     : cb1        ? "unscaled, under the Master Reference contract"
+                     : m_leanRefused ? "the engine's refusal"
+                                     : nullptr;
+  int result = -2;
+  m_drewImage = false;
+  if (m_images && !full)
+  {
+    frame.flags |= DVVK_FRAME_LEAN;
+    frame.output = m_imagesFirst + slot;
+    result = m_submit(m_engine, &frame, &ticket);
+    m_drewImage = result == 0;
+    if (result == -2)
+    {
+      m_leanRefused = state;
+      full = "the engine's refusal";
+      frame.flags &= ~DVVK_FRAME_LEAN;
+      frame.output = slot;
+    }
+  }
+  if (!m_images || full)
+    result = m_submit(m_engine, &frame, &ticket);
+  if (m_images && result == 0)
+  {
+    const std::string pass = full ? std::string("full: ") + full : "lean";
+    if (pass != m_pass)
+      CLog::Log(LOGINFO, "Engine pass: {} (pts={})", pass, pts);
+    m_pass = pass;
+  }
   if (result == 0)
   {
     DVBRIDGE::pictureSDRBT2020.store(m_outputMode == DVVK_OUTPUT_SDR && m_outputBT2020);
@@ -1416,6 +1462,7 @@ int CDVPrivateVulkan::Render(unsigned slot, unsigned blSurface, unsigned elSurfa
   m_last.overlay = m_guiShown;
   m_last.frame = frame;
   m_last.frame.metadata = nullptr;
+  m_last.frame.flags &= ~DVVK_FRAME_LEAN;
   m_last.metadata.assign(static_cast<const unsigned char*>(metadata),
                          static_cast<const unsigned char*>(metadata) + size);
   m_last.outputMode = m_outputMode;
