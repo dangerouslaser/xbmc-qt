@@ -613,13 +613,7 @@ void CQtUi::TakeSubtitles()
   if (entry != m_windows.end() && entry->open && appPlayer->TakeSubtitles(frame))
   {
     m_subtitlesTaken = true;
-    // KODI_QTUI_SUBTITLES=always: drawn by the scene also when the main loop draws the GUI,
-    // which then leaves them out (to compare the two)
-    static const bool always = [] {
-      const char* value = std::getenv("KODI_QTUI_SUBTITLES");
-      return value && std::string_view(value) == "always";
-    }();
-    state.drawn = m_publishing || always;
+    state.drawn = m_publishing;
     const CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
     state.screenWidth = static_cast<float>(gfx.GetWidth());
     state.screenHeight = static_cast<float>(gfx.GetHeight());

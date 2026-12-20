@@ -41,7 +41,6 @@
 #include "windowing/gbm/WinSystemGbmGLESContext.h"
 #include <cstdlib>
 #include <cstring>
-#include <string_view>
 #endif
 
 using namespace std::chrono_literals;
@@ -853,13 +852,7 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
     CRect src, dst, view;
     m_pRenderer->GetVideoRect(src, dst, view);
     m_overlays.SetVideoRect(src, dst, view);
-    // KODI_QTUI_SUBTITLES=always: the GUI draws them even here
-    static const bool guiAlways = [] {
-      const char* value = std::getenv("KODI_QTUI_SUBTITLES");
-      return value && std::string_view(value) == "always";
-    }();
-    if (!(guiAlways && m_subtitlesTaken))
-      m_overlays.Render(m_presentsource);
+    m_overlays.Render(m_presentsource);
 
     if (m_renderDebug)
     {
