@@ -763,13 +763,19 @@ void CStateTracker::ReadPlayerDetails(StateBatch& batch)
       ChapterInfo& chapter = details.chapters.emplace_back();
       player->GetChapterName(chapter.name, i);
       chapter.startMs = std::max<int64_t>(player->GetChapterPos(i), 0) * 1000;
-      // as the bookmarks dialog has them, so both share the texture cache's entries
-      if (thumbs)
-      {
-        auto url = IMAGE_FILES::CImageFileURL::FromFile(file, "video");
-        url.AddOption("chapter", std::to_string(i));
-        chapter.thumb = url.ToCacheKey();
-      }
+    }
+    for (int i = 0; thumbs && i < chapters; ++i)
+    {
+      // a little into the chapter, past the fade that often starts one
+      const int64_t endMs =
+          i + 1 < chapters ? details.chapters[i + 1].startMs : player->GetTotalTime();
+      const int64_t offsetMs =
+          std::clamp<int64_t>((endMs - details.chapters[i].startMs) / 10, 0, 2000);
+      auto url = IMAGE_FILES::CImageFileURL::FromFile(file, "video");
+      url.AddOption("chapter", std::to_string(i + 1));
+      if (offsetMs > 0)
+        url.AddOption("offset", std::to_string(offsetMs));
+      details.chapters[i].thumb = url.ToCacheKey();
     }
 
     using KODI::VIDEO::CVideoStreamSelect;

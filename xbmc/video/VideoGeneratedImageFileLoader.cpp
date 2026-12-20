@@ -74,7 +74,11 @@ std::unique_ptr<CTexture> CVideoGeneratedImageFileLoader::Load(
   int chapter = 0;
   std::from_chars(chapterOption.data(), chapterOption.data() + chapterOption.size(), chapter);
 
-  return CDVDFileInfo::ExtractThumbToTexture(item, chapter);
+  std::string offsetOption = imageFile.GetOption("offset");
+  int offsetMs = 0;
+  std::from_chars(offsetOption.data(), offsetOption.data() + offsetOption.size(), offsetMs);
+
+  return CDVDFileInfo::ExtractThumbToTexture(item, chapter, offsetMs);
 }
 
 } // namespace KODI::VIDEO

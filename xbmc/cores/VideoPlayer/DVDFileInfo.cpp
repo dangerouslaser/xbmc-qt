@@ -451,7 +451,8 @@ std::unique_ptr<CTexture> PictureToTexture(const VideoPicture& picture, const CD
 } // namespace
 
 std::unique_ptr<CTexture> CDVDFileInfo::ExtractThumbToTexture(const CFileItem& fileItem,
-                                                              int chapterNumber)
+                                                              int chapterNumber,
+                                                              int offsetMs)
 {
   if (!CanExtract(fileItem))
     return {};
@@ -527,7 +528,7 @@ std::unique_ptr<CTexture> CDVDFileInfo::ExtractThumbToTexture(const CFileItem& f
       const int nTotalLen = demuxer->GetStreamLength();
       const bool seekToChapter = chapterNumber > 0 && demuxer->GetChapterCount() > 0;
       const int64_t nSeekTo =
-          seekToChapter ? demuxer->GetChapterPos(chapterNumber).count() : nTotalLen / 3;
+          seekToChapter ? demuxer->GetChapterPos(chapterNumber).count() + offsetMs : nTotalLen / 3;
 
       CLog::LogF(LOGDEBUG, "seeking to pos {}ms (total: {}ms) in {}", nSeekTo, nTotalLen,
                  redactPath);

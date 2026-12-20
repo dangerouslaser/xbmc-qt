@@ -26,8 +26,10 @@ struct VideoPicture;
 class CDVDFileInfo
 {
 public:
+  //! \p offsetMs: how far past the chapter's start, when \p chapterNumber is given
   static std::unique_ptr<CTexture> ExtractThumbToTexture(const CFileItem& fileItem,
-                                                         int chapterNumber = 0);
+                                                         int chapterNumber = 0,
+                                                         int offsetMs = 0);
 
   /*!
    * @brief Seek the demuxer to a position and decode the first picture that is not dropped.
