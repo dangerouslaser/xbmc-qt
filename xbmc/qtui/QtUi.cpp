@@ -864,6 +864,8 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   {
     if (m_windows.empty())
       return false;
+    // guilib draws every window now: its frames, not Qt's last page, are shown
+    StopPublishing();
     Reset();
     return true;
   }
