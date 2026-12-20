@@ -46,6 +46,50 @@ FocusScope {
         tv.want(first - rows, first + 2 * rows, now, now + 8 * 3600000)
     }
     Delay { id: wantLater; interval: 120; onTriggered: win.wantGuide() }
+
+    // Rows whose guide changed read it while the frame stays under
+    // frameTarget ms (the rest of the frame after the reads as the last
+    // frames took it), one row at least, the focused row first and then
+    // outward. While keys come, under keyTarget: what a key starts runs in
+    // the next frames unseen by it.
+    property real frameTarget: 8
+    property real keyTarget: 4
+    property real keyAt: 0
+    property real frameTail: 4
+    property real readEnd: 0
+    Connections {
+        target: win.Window.window
+        function onAfterFrameEnd() {
+            const tail = Date.now() - win.readEnd
+            // a frame drawn in the same tick as the reader's last run
+            if (win.readEnd > 0 && tail < 50)
+                win.frameTail += (tail - win.frameTail) / 4
+            win.readEnd = 0
+        }
+    }
+    property var stale: []
+    function read(row) {
+        if (stale.indexOf(row) < 0)
+            stale.push(row)
+        reader.running = true
+    }
+    FrameAnimation {
+        id: reader
+        onTriggered: {
+            const start = Date.now()
+            const target = start - win.keyAt < 200 ? win.keyTarget : win.frameTarget
+            const until = start + target - win.frameTail
+            const at = list.currentIndex
+            const rows = win.stale.filter(r => r && r.stale)
+            rows.sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at))
+            let i = 0
+            while (i < rows.length && (i === 0 || Date.now() < until))
+                rows[i++].fetch()
+            win.stale = rows.slice(i)
+            running = win.stale.length > 0
+            win.readEnd = Date.now()
+        }
+    }
     onNowChanged: if (now - wantedFrom > 30 * 60000) wantGuide()
 
     TvModel {
@@ -117,6 +161,7 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
+        keyAt = Date.now()
         if (groups.open) {
             groups.key(event)
             event.accepted = true
@@ -396,7 +441,19 @@ FocusScope {
             required property string icon
             required property bool archive
             required property bool recording
-            required property var programmes
+            required property int guide
+            // read on creation; after a guide answer, by the window's reader
+            property var programmes: []
+            property bool stale: false
+            function fetch() {
+                stale = false
+                programmes = tv.programmesOf(index)
+            }
+            onGuideChanged: {
+                stale = true
+                win.read(channel)
+            }
+            Component.onCompleted: fetch()
             readonly property bool lit: ListView.isCurrentItem && !groups.open && win.headerFocus < 0
             readonly property var current: {
                 const i = win.programmeAt(programmes, win.now)
