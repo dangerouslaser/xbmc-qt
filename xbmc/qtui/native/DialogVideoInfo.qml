@@ -44,6 +44,11 @@ FocusScope {
     }
 
     readonly property var item: shown.item
+    // Listed by a trailer add-on: no trailer action.
+    InfoBool {
+        id: inTrailers
+        expression: "String.StartsWith(Container.FolderPath,plugin://) + String.Contains(Container.FolderPath,trailer)"
+    }
     readonly property bool ready: shown.count > 0
     readonly property string mediaType: item.mediaType || ""
     readonly property bool isSet: mediaType === "set"
@@ -904,7 +909,7 @@ FocusScope {
             add(Kodi.localize(208), "icons/infodialogs/play.png", () => shown.click(8))
         }
         it.key
-        if (it.trailer && !Kodi.evaluate("String.StartsWith(Container.FolderPath,plugin://) + String.Contains(Container.FolderPath,trailer)"))
+        if (it.trailer && !inTrailers.value)
             add(Kodi.localize(20410), "icons/infodialogs/trailer.png", () => shown.click(11))
         if (t === "movie" || t === "episode")
             add(Kodi.localize(31124), "icons/infodialogs/media_details.png", () => {
