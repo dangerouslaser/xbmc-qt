@@ -45,6 +45,10 @@ FocusScope {
         else
             chosen = options
     }
+    function offKodiRows() {
+        if (found > 0 && media.currentIndex < skip)
+            media.currentIndex = skip
+    }
     function kodiRow(path) {
         for (let i = 0; i < skip; ++i)
             if (media.get(i).path === path)
@@ -65,10 +69,12 @@ FocusScope {
 
     MediaWindow {
         id: media
+        // Kodi selects its own rows too
+        onCurrentIndexChanged: win.offKodiRows()
+        onCountChanged: win.offKodiRows()
         onDirectoryChanged: {
             win.chosen = -1
-            if (win.found > 0 && media.currentIndex < win.skip)
-                media.currentIndex = win.skip
+            win.offKodiRows()
             // an option searched again keeps the focus
             if (win.headerFocus < 0 && !(win.lineFocus >= 0 && line.items[win.lineFocus].bit))
                 win.lineFocus = win.found > 0 ? -1 : 0
@@ -225,9 +231,9 @@ FocusScope {
         focused: win.lineFocus < 0 && win.headerFocus < 0
     }
 
-    // No results, or no search yet
+    // No results, or no search yet; no saved searches is an empty folder, as Kodi's
     Text {
-        visible: win.found === 0 && !media.loading
+        visible: win.found === 0 && !media.loading && !win.inSaved
         x: 80
         y: 240
         width: 1000

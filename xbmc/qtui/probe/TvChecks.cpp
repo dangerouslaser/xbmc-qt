@@ -431,6 +431,17 @@ void RunTv(SProbe& probe)
   host.SendAction(NavKey::Select, 1, "");
   check(backend.actions.size() == 1 && action(0, 2), "programmes found take the focus",
         std::to_string(backend.actions.size()) + " actions");
+
+  // The same search again (saved, say): Kodi selects its first row once more.
+  search.selected = 0;
+  ++search.selectSequence;
+  ++rows.generation;
+  probe.settle();
+  backend.actions.clear();
+  host.SendAction(NavKey::Select, 1, "");
+  check(backend.actions.size() == 1 && action(0, 2),
+        "a selection Kodi makes of its own rows moves to the first programme",
+        std::to_string(backend.actions.size()) + " actions");
   host.CloseWindow(SEARCH);
   probe.advance(600);
   host.DestroyWindow(SEARCH);

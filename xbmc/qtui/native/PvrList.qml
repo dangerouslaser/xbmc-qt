@@ -88,9 +88,10 @@ Item {
                     sourceSize: Qt.size(156, 88)
                     fillMode: Image.PreserveAspectCrop
                 }
+                // none for a row of no programme, such as a saved search
                 TvLogo {
                     anchors.fill: parent
-                    visible: row.picture === ""
+                    visible: row.picture === "" && row.model.channelName !== ""
                     source: row.model.art.channellogo || ""
                     name: row.model.channelName
                 }
@@ -183,7 +184,7 @@ Item {
 
         // without an image, the logo plate of the channels window's pane; the text moves up
         TvLogo {
-            visible: pane.picture === ""
+            visible: pane.picture === "" && pane.item !== null && pane.item.channelName !== ""
             width: 256
             height: 160
             source: pane.item && pane.item.art ? pane.item.art.channellogo || "" : ""
