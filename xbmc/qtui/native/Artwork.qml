@@ -83,7 +83,8 @@ Item {
         property color fill: root.fill
         property var source: image
 
-        Behavior on ready { enabled: root.fadeIn; NumberAnimation { duration: Style.move } }
+        // nothing to fade in where it is not seen, and no pages drawn for it
+        Behavior on ready { enabled: root.fadeIn && root.visible; NumberAnimation { duration: Style.move } }
 
         fragmentShader: "shaders/artwork.frag.qsb"
     }
