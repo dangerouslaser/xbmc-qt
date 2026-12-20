@@ -58,7 +58,7 @@ add_custom_command(OUTPUT ${QTUI_SHADER_HEADER}
                    VERBATIM)
 
 add_library(qtuihost STATIC
-            QtUiHost.cpp QtUiHost.h QtUiBackend.h
+            QtUiHost.cpp QtUiHost.h QtUiBackend.h ListRows.h
             QtUiContext.cpp QtUiContext.h
             QtUiTypes.cpp QtUiTypes.h
             QtUiSubtitleLift.cpp QtUiSubtitleLift.h

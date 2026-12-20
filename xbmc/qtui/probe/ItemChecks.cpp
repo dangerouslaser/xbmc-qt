@@ -6,6 +6,7 @@
  *  See LICENSES/README.md for more information.
  */
 
+#include "ListRows.h"
 #include "NativeChecks.h"
 #include "QtUiHost.h"
 #include "QtUiModel.h"
@@ -1107,6 +1108,36 @@ void RunViewScroll(SProbe& probe, const std::string& dir)
   probe.settle();
 }
 
+// A directory listed again, as after playback, is the list the scene has when its keys are the
+// same in the same order; then only its rows that differ are sent.
+void RunChangedRows(SProbe& probe)
+{
+  const auto check = probe.check;
+  const auto row = [](const ItemData& data) -> const ItemRow& { return data; };
+  std::vector<ItemData> had;
+  for (int i = 0; i < 5; ++i)
+    had.push_back(Row(i));
+
+  std::vector<ItemData> next = had;
+  const auto same = ChangedRows(had, next, row);
+  next[1].isPlaying = true;
+  next[3].label += "*";
+  const auto two = ChangedRows(had, next, row);
+  check(same && same->empty() && two && *two == std::vector<size_t>{1, 3},
+        "a list read again with the same keys sends the rows that differ, none if none do", "");
+
+  std::vector<ItemData> moved = had;
+  std::swap(moved[0], moved[4]);
+  std::vector<ItemData> longer = had;
+  longer.push_back(Row(5));
+  std::vector<ItemData> other = had;
+  other[2].key += "x";
+  check(!ChangedRows(had, moved, row) && !ChangedRows(had, longer, row) &&
+            !ChangedRows(had, other, row) && !ChangedRows(had, std::vector<ItemData>{}, row),
+        "a list read again with other keys, in another order or of another length is a new list",
+        "");
+}
+
 void RunItems(SProbe& probe)
 {
   CQtUiHost& host = probe.host;
@@ -1116,6 +1147,7 @@ void RunItems(SProbe& probe)
   const auto frame = [&] { probe.countDraws(1); };
 
   RunDiff(probe);
+  RunChangedRows(probe);
 
   char dirTemplate[] = "/tmp/qtui-items-XXXXXX";
   const std::string dir = mkdtemp(dirTemplate);

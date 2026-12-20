@@ -26,6 +26,10 @@ class CGUIWindowManager;
 namespace KODI::QTUI
 {
 
+//! Of STATE_MEDIA_WINDOW, STATE_ITEMS and STATE_PLAYING_ITEM, those notified since the last call,
+//! for the backend's rows; on the GUI thread. CStateTracker::Take() still sees them.
+uint32_t TakeRowChanges();
+
 /*!
  * \brief The state model on Kodi's side: what changed since the last frame, read only where it
  * changed.

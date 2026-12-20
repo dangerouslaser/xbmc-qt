@@ -67,6 +67,12 @@ public:
                   const std::vector<CGUIWindow*>& rendered);
   //! The subtitles over full-screen video, sent with the next batch if they changed.
   void SetSubtitles(SubtitleState subtitles);
+  /*!
+   * \brief Once a frame, before the scene's frame: reads the rows of media windows given new
+   * items and the rows that changed in place, for TakeStateChanges() to hand over. The scene
+   * waits for what TakeStateChanges() does, not for this.
+   */
+  void PrepareLists();
 
   int RegisterBool(int windowId, const std::string& expression) override;
   bool GetBool(int handle, const ItemRef& item) override;
@@ -184,6 +190,12 @@ private:
     std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
     std::vector<Row> rows; //!< as GetListItems() last returned them
     uint32_t rowsGeneration{0}; //!< the generation rows are of
+    //! A media window's rows of generation, read ahead; GetListItems() makes them rows.
+    std::optional<std::vector<Row>> next;
+    //! Copies of next's rows for GetListItems() to hand over, made before the scene's update
+    std::optional<std::vector<ItemRow>> handover;
+    //! Playback changed while its window was not drawn: isPlaying is read when it is.
+    bool playingUnread{false};
     uint32_t generation{0};
     ListState sent;
   };
@@ -214,9 +226,15 @@ private:
   List* FindList(int handle);
   //! \param dynamic also the lists that have no event
   void UpdateLists(StateBatch& batch, bool dynamic);
-  //! Rows whose items changed since they were read; \param playing all rows, for isPlaying
+  //! Rows whose items changed since they were read; \param playing all rows of the lists of
+  //! windows drawn, for isPlaying
   void UpdateRows(StateBatch& batch, bool playing);
+  //! Whether a list's isPlaying is to be read; for a window not drawn, it is read once it is.
+  bool ReadsPlaying(List& list, bool playing) const;
   void UpdateMediaWindows(StateBatch& batch);
+  //! The rows of a media window's new items: changes of the rows the scene has if they are the
+  //! same items listed again, else the next generation's rows.
+  void ReadMediaRows(List& list, int handle, StateBatch& batch);
   /*!
    * \brief The items of windows, looked at every frame; their rows are read again if
    * \p reread, as a window's own item can change without a new info generation.
@@ -255,6 +273,11 @@ private:
   std::unordered_map<uint64_t, Lookup> m_lookups;
 
   std::unique_ptr<CStateTracker> m_state;
+  //! Media window states and row updates PrepareLists() read, for TakeStateChanges()
+  StateBatch m_prepared;
+  //! Rows GetListItems() replaced, freed by PrepareLists(): their items may be the last
+  //! references to a directory's CFileItems
+  std::vector<std::vector<Row>> m_retired;
   SubtitleState m_subtitles;
   bool m_subtitlesChanged{false};
 
@@ -272,6 +295,7 @@ private:
   std::deque<Task> m_posted;
   size_t m_messages{0}; //!< GUI_MSG_QTUI_TASK messages on their way
   uint64_t m_frames{0};
+  std::vector<int> m_renderedWindows; //!< the ids of the windows drawn this frame
 
   std::mutex m_commandMutex;
   std::vector<PlayerCommand> m_commands; //!< from any thread, applied on the GUI thread

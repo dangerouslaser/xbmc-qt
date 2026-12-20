@@ -58,6 +58,7 @@
 #include "media/MediaType.h"
 #include "pvr/PVRManager.h"
 #include "pvr/guilib/PVRGUIActionsPlayback.h"
+#include "qtui/host/ListRows.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "settings/Settings.h"
@@ -77,6 +78,7 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 #include <optional>
 
 using namespace KODI::QTUI;
@@ -343,6 +345,9 @@ void CGuilibBackend::TrackFrame(unsigned int frameTime,
                                 const std::vector<CGUIWindow*>& rendered)
 {
   m_state->BeginFrame(frameTime, activeWindow, rendered);
+  m_renderedWindows.clear();
+  for (const CGUIWindow* window : rendered)
+    m_renderedWindows.push_back(window->GetID());
   ApplyPlayerCommands();
   UpdateSubtitleLift();
 
@@ -896,17 +901,43 @@ void CGuilibBackend::UpdateLists(StateBatch& batch, bool dynamic)
   }
 }
 
+bool CGuilibBackend::ReadsPlaying(List& list, bool playing) const
+{
+  const bool drawn = !m_windowManager.GetWindow(list.windowId) ||
+                     std::ranges::find(m_renderedWindows, list.windowId) != m_renderedWindows.end();
+  if (!drawn)
+  {
+    list.playingUnread |= playing;
+    return false;
+  }
+  return std::exchange(list.playingUnread, false) || playing;
+}
+
 void CGuilibBackend::UpdateRows(StateBatch& batch, bool playing)
 {
   for (auto& [handle, list] : m_lists)
   {
+    const bool readPlaying = ReadsPlaying(list, playing);
     for (size_t i = 0; i < list.rows.size(); ++i)
     {
       const CGUIListItem& item = *list.rows[i].item;
       if (item.GetInfoGeneration() == list.rows[i].generation &&
-          (!playing || IsPlaying(item, list.windowId) == list.rows[i].sent.isPlaying))
+          (!readPlaying || IsPlaying(item, list.windowId) == list.rows[i].sent.isPlaying))
         continue;
       ReadAgain(list, handle, i, batch);
+    }
+    // rows read ahead are handed over as they are then
+    if (list.next)
+    {
+      for (Row& row : *list.next)
+      {
+        if (row.item->GetInfoGeneration() == row.generation &&
+            (!readPlaying || IsPlaying(*row.item, list.windowId) == row.sent.isPlaying))
+          continue;
+        row.generation = row.item->GetInfoGeneration();
+        ReadRow(*row.item, list.windowId, row.sent);
+        list.handover.reset();
+      }
     }
   }
 }
@@ -1053,6 +1084,77 @@ void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
   }
 }
 
+void CGuilibBackend::PrepareLists()
+{
+  m_retired.clear();
+  const uint32_t changes = TakeRowChanges();
+  if (changes & STATE_MEDIA_WINDOW)
+    UpdateMediaWindows(m_prepared);
+  const bool unread = std::ranges::any_of(
+      m_lists,
+      [this](const auto& entry)
+      {
+        return entry.second.playingUnread &&
+               std::ranges::find(m_renderedWindows, entry.second.windowId) !=
+                   m_renderedWindows.end();
+      });
+  if ((changes & (STATE_ITEMS | STATE_PLAYING_ITEM)) || unread)
+    UpdateRows(m_prepared, changes & STATE_PLAYING_ITEM);
+
+  for (auto& [handle, list] : m_lists)
+  {
+    if (!list.next || list.handover)
+      continue;
+    list.handover.emplace();
+    list.handover->reserve(list.next->size());
+    for (const Row& row : *list.next)
+      list.handover->push_back(row.sent);
+  }
+}
+
+void CGuilibBackend::ReadMediaRows(List& list, int handle, StateBatch& batch)
+{
+  std::vector<Row> rows;
+  rows.reserve(list.items.size());
+  for (const auto& item : list.items)
+  {
+    Row& row = rows.emplace_back(Row{item, item->GetInfoGeneration(), {}});
+    ReadRow(*item, list.windowId, row.sent);
+  }
+
+  // The same items listed again, as after playback, stay the list the scene has: it is sent
+  // the rows that changed. Rows not yet handed over are replaced.
+  const auto sent = [](const Row& row) -> const ItemRow& { return row.sent; };
+  if (list.generation != 0)
+  {
+    if (list.next)
+    {
+      if (ChangedRows(*list.next, rows, sent))
+      {
+        list.next = std::move(rows);
+        list.handover.reset();
+        return;
+      }
+    }
+    else if (list.rowsGeneration == list.generation)
+    {
+      // past a quarter of the rows, the list fetched again reaches the scene sooner
+      if (const auto changed = ChangedRows(list.rows, rows, sent);
+          changed && changed->size() <= rows.size() / 4)
+      {
+        for (const size_t i : *changed)
+          batch.rows.push_back({handle, list.rowsGeneration, static_cast<int>(i), rows[i].sent});
+        list.rows = std::move(rows);
+        return;
+      }
+    }
+  }
+  list.next = std::move(rows);
+  list.handover.reset();
+  if (++list.generation == 0)
+    list.generation = 1;
+}
+
 void CGuilibBackend::UpdateMediaWindows(StateBatch& batch)
 {
   for (auto& [handle, list] : m_lists)
@@ -1070,8 +1172,7 @@ void CGuilibBackend::UpdateMediaWindows(StateBatch& batch)
       if (next != list.items || list.generation == 0)
       {
         list.items = std::move(next);
-        if (++list.generation == 0)
-          list.generation = 1;
+        ReadMediaRows(list, handle, batch);
       }
     }
     state.list = {list.generation, false};
@@ -1089,6 +1190,28 @@ std::vector<ItemRow> CGuilibBackend::GetListItems(int handle)
   List* list = FindList(handle);
   if (!list)
     return items;
+
+  // a media window's rows were read before the scene's update
+  if (list->media)
+  {
+    if (list->next)
+    {
+      m_retired.push_back(std::move(list->rows));
+      list->rows = std::move(*list->next);
+      list->next.reset();
+      list->rowsGeneration = list->generation;
+      if (list->handover)
+      {
+        items = std::move(*list->handover);
+        list->handover.reset();
+        return items;
+      }
+    }
+    items.reserve(list->rows.size());
+    for (const Row& row : list->rows)
+      items.push_back(row.sent);
+    return items;
+  }
 
   list->rows.clear();
   list->rows.reserve(list->items.size());
@@ -1495,14 +1618,15 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
     m_listsDue = now + 1000;
   if ((batch.changed & STATE_LISTS) || dynamic)
     UpdateLists(batch, dynamic);
-  if (batch.changed & STATE_MEDIA_WINDOW)
-    UpdateMediaWindows(batch);
+  // read by PrepareLists(): only moved here
+  std::ranges::move(m_prepared.mediaWindows, std::back_inserter(batch.mediaWindows));
+  std::ranges::move(m_prepared.rows, std::back_inserter(batch.rows));
+  m_prepared.mediaWindows.clear();
+  m_prepared.rows.clear();
   for (const auto& [handle, source] : m_tvs)
     source->Take(handle, batch, now);
   if (m_windowItems > 0)
     UpdateWindowItems(batch, batch.changed & STATE_ITEMS);
-  if (batch.changed & (STATE_ITEMS | STATE_PLAYING_ITEM))
-    UpdateRows(batch, batch.changed & STATE_PLAYING_ITEM);
   {
     std::lock_guard lock(m_details->mutex);
     batch.details = std::move(m_details->answers);

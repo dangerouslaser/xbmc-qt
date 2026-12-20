@@ -69,6 +69,10 @@ namespace
 
 // Set from any thread, taken once a frame on the GUI thread.
 constinit std::atomic<uint32_t> g_dirty{0};
+// The domains the backend reads its lists' rows for, taken by it apart from g_dirty; all of
+// them at first.
+constexpr uint32_t ROW_DOMAINS = STATE_MEDIA_WINDOW | STATE_ITEMS | STATE_PLAYING_ITEM;
+constinit std::atomic<uint32_t> g_rowsDirty{ROW_DOMAINS};
 
 constexpr uint32_t ALWAYS_READ = ~(STATE_CLOCK_SECONDS | STATE_PLAYBACK_CLOCK | STATE_LISTS);
 
@@ -148,6 +152,13 @@ SettingKind KindOf(const CSetting& setting)
 void KODI::QTUI::NotifyStateChanged(uint32_t domains)
 {
   g_dirty.fetch_or(domains, std::memory_order_relaxed);
+  if (domains & ROW_DOMAINS)
+    g_rowsDirty.fetch_or(domains & ROW_DOMAINS, std::memory_order_relaxed);
+}
+
+uint32_t KODI::QTUI::TakeRowChanges()
+{
+  return g_rowsDirty.exchange(0, std::memory_order_relaxed);
 }
 
 //! What the library has, read by a job: the databases are not asked on the GUI thread.

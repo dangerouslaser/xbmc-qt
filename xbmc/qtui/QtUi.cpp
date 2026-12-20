@@ -1157,6 +1157,8 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   if (m_order.empty() && !changed)
     return videoDirty;
 
+  // what the scene's update would read of the lists, read while the scene draws
+  m_backend->PrepareLists();
   TakeSubtitles();
   const auto start = std::chrono::steady_clock::now();
   const bool drew = m_host->Frame(currentTime);
