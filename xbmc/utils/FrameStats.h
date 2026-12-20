@@ -20,7 +20,8 @@
  * each phase, the refreshes missed between consecutive GUI frames with what caused them, and the
  * frame clock's steps against the display's.
  *
- * Without the variable each call is a test of a constant.
+ * Without the variable each call is a test of a constant; built without ENABLE_DEBUG_TOOLS, each
+ * call does nothing.
  */
 class CFrameStats
 {
@@ -54,6 +55,7 @@ public:
     COUNT
   };
 
+#ifdef HAVE_DEBUG_TOOLS
   static bool Enabled() { return s_enabled; }
 
   //! The current phase ends and this one begins
@@ -118,4 +120,29 @@ private:
   static const bool s_enabled;
   static std::atomic<int> s_action;
   static std::atomic<int> s_message;
+#else
+  static constexpr bool Enabled() { return false; }
+  static void Enter(Phase) {}
+  static void Action(int) {}
+  static void Message(int) {}
+  static void Committed(uint64_t) {}
+  static void Flipped(uint64_t) {}
+  static void FrameEnd(bool, int64_t, int64_t, bool) {}
+
+  class CScope
+  {
+  public:
+    explicit CScope(Phase) {}
+    CScope(const CScope&) = delete;
+    CScope& operator=(const CScope&) = delete;
+  };
+
+  class CNest
+  {
+  public:
+    CNest() {}
+    CNest(const CNest&) = delete;
+    CNest& operator=(const CNest&) = delete;
+  };
+#endif
 };

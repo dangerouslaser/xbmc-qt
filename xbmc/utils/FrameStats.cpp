@@ -8,6 +8,8 @@
 
 #include "FrameStats.h"
 
+#ifdef HAVE_DEBUG_TOOLS
+
 #include "ServiceBroker.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
@@ -407,3 +409,5 @@ CFrameStats::CNest::~CNest()
   --state.depth;
   DoEnter(m_outer);
 }
+
+#endif

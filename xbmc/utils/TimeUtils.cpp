@@ -44,10 +44,14 @@ int64_t SteadyNs(std::chrono::steady_clock::time_point time)
 
 //! KODI_FRAME_CLOCK=legacy: the clock as it was; =time: the new one without the display's
 //! counter. For comparing them with KODI_FRAME_STATS.
-bool ClockIs(const char* name)
+bool ClockIs([[maybe_unused]] const char* name)
 {
+#ifdef HAVE_DEBUG_TOOLS
   const char* value = std::getenv("KODI_FRAME_CLOCK");
   return value && std::strcmp(value, name) == 0;
+#else
+  return false;
+#endif
 }
 bool LegacyClock()
 {
