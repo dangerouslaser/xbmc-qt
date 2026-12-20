@@ -21,23 +21,33 @@ namespace KODI::INPUT
  * queue, each with a sequence number, and again when the main loop handles them.
  *
  * None is set unless a user interface can answer keys on a thread of its own; the taps then do
- * nothing but read the pointer.
+ * nothing but read the pointer. A key the user interface answered early is not delivered again by
+ * the main loop.
  */
 class IEarlyInput
 {
 public:
   virtual ~IEarlyInput() = default;
 
-  //! Any thread, in the port's order: an XBMC_KEYDOWN, XBMC_KEYUP or XBMC_BUTTON event.
-  virtual void OnPortKey(uint64_t seq, const XBMC_Event& event) = 0;
-  //! Any thread, in the CEC queue's order: a CEC key.
-  virtual void OnCecKey(uint64_t seq, const CKey& key) = 0;
+  /*!
+   * \brief Any thread, in the port's order: an XBMC_KEYDOWN, XBMC_KEYUP or XBMC_BUTTON event.
+   * \return false if it takes no keys now: the main loop then handles the key without \p seq
+   */
+  virtual bool OnPortKey(uint64_t seq, const XBMC_Event& event) = 0;
+  //! Any thread, in the CEC queue's order: a CEC key. As OnPortKey().
+  virtual bool OnCecKey(uint64_t seq, const CKey& key) = 0;
   //! Main thread: the main loop begins (\p done false) and ends handling the key \p seq.
   virtual void OnMainKey(uint64_t seq, bool done) = 0;
+  /*!
+   * \brief Main thread: the key being handled is about to go to window \p windowId.
+   * \return true if it was answered early for another window: it applies to what was on screen
+   * when it was pressed, and goes nowhere now
+   */
+  virtual bool AnsweredElsewhere(int windowId) = 0;
 };
 
-//! Main thread: from now on keys go to \p early as well; nullptr for none. It must outlive the
-//! process's input threads.
+//! Main thread: from now on keys go to \p early as well. It must outlive the process's input
+//! threads, and the main loop's handling of the keys it took.
 void SetEarlyInput(IEarlyInput* early);
 //! Any thread.
 IEarlyInput* GetEarlyInput();

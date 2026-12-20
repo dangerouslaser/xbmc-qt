@@ -133,6 +133,11 @@ int64_t SteadyNs()
       .count();
 }
 
+int64_t NsOf(std::chrono::steady_clock::time_point time)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+}
+
 //! The render node of the display's GPU, opened; -1 if EGL does not say.
 int OpenRenderNode(EGLDisplay display)
 {
@@ -666,6 +671,10 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   if (!entry || !entry->native || !entry->open || entry->closing)
     return false;
 
+  CEarlyKeys& early = EarlyKeys();
+  if (early.Answered(entry->id, action.GetID()))
+    return true;
+
   // guilib's choice of the window that takes the action wins over the one Process() last saw
   SetInputWindow(entry->id);
   m_backend->BeginFrame();
@@ -675,14 +684,16 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   const int64_t keyNs = SteadyNs();
   const bool taken = m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
                                         action.GetHoldTime() > 0, action.GetHoldTime(), text);
-  if (EarlyKeys().IsOn())
-    EarlyKeys().Delivered(entry->id, action.GetID(), taken);
+  early.Delivered(entry->id, action.GetID(), taken);
   if (CFrameStats::Enabled())
   {
+    // from when the key came in, where the early keys saw it
+    const auto tapped = early.TappedAt();
+    const int64_t tappedNs = tapped ? NsOf(*tapped) : keyNs;
     CLog::Log(LOGINFO, "QtUi: key {} at {:.3f} ms, in the scene after {:.1f} ms", action.GetID(),
-              keyNs / 1e6, (SteadyNs() - keyNs) / 1e6);
+              tappedNs / 1e6, (SteadyNs() - tappedNs) / 1e6);
     if (m_publisher && m_publishing)
-      m_publisher->KeyTaken(keyNs);
+      m_publisher->KeyTaken(tappedNs);
   }
   return taken;
 }
@@ -719,7 +730,15 @@ void CQtUi::UpdateEarlyKeys()
       const char* value = std::getenv("QTUI_EARLY_OBSERVE_ALL");
       return value && std::string(value) == "1";
     }();
-    m_earlyKeys = all || m_host->TakesEarlyKeys(m_inputWindow);
+    // Debug: QTUI_EARLY_KEYS=observe compares the keys with the main loop's, answers none.
+    static const bool observe = []
+    {
+      const char* value = std::getenv("QTUI_EARLY_KEYS");
+      return value && std::string(value) == "observe";
+    }();
+    const bool takes = m_host->TakesEarlyKeys(m_inputWindow);
+    m_earlyKeys = all || takes;
+    m_earlyAnswers = takes && !observe;
   }
   if (on)
   {
@@ -733,21 +752,48 @@ void CQtUi::UpdateEarlyKeys()
       off = "a keyboard driver handler";
     on = !off;
   }
-  if (off != m_earlyKeysOff)
+  const bool answering = on && m_earlyAnswers;
+  if (off != m_earlyKeysOff || answering != m_earlyAnswering)
   {
     m_earlyKeysOff = off;
-    CLog::Log(LOGINFO, "QtUi: early keys {} in window {}{}", on ? "on" : "off", m_inputWindow,
+    CLog::Log(LOGINFO, "QtUi: early keys {} in window {}{}",
+              answering ? "answered" : on ? "observed" : "off", m_inputWindow,
               off ? StringUtils::Format(": {}", off) : "");
   }
-  if (on != early.IsOn())
+  if (on != early.IsOn() || answering != m_earlyAnswering)
   {
+    m_earlyAnswering = answering;
     if (on)
-      m_host->SetEarlyWork([&early] { early.Process(); });
-    early.SetOn(on ? std::function<void()>([host = m_host.get()] { host->WakeEarly(); })
-                   : std::function<void()>());
+    {
+      if (!early.IsOn())
+        m_host->SetEarlyWork([&early] { early.Process(); });
+      CQtUiHost* host = m_host.get();
+      CEarlyKeys::AnswerFunction answer;
+      if (answering)
+        answer = [this, host](int windowId, int actionId, unsigned int holdTime,
+                              std::chrono::steady_clock::time_point tapped)
+        {
+          // the scene already has another input window: Kodi's to say which window gets it
+          const bool taken =
+              host->GetInputWindow() == windowId &&
+              host->SendAction(KeyOf(actionId), actionId, {}, holdTime > 0, holdTime, {});
+          if (CFrameStats::Enabled())
+          {
+            CLog::Log(LOGINFO, "QtUi: key {} at {:.3f} ms, answered early after {:.1f} ms{}",
+                      actionId, NsOf(tapped) / 1e6, (SteadyNs() - NsOf(tapped)) / 1e6,
+                      taken ? "" : ", declined");
+            if (taken && m_publisher)
+              m_publisher->KeyTaken(NsOf(tapped));
+          }
+          return taken;
+        };
+      early.SetOn([host] { host->WakeEarly(); }, std::move(answer),
+                  [host] { host->Sync(); });
+    }
+    else
+      early.SetOn({});
   }
-  if (on || early.IsOn())
-    early.Update(keymapWindow, m_inputWindow);
+  early.Update(keymapWindow, m_inputWindow);
 }
 
 void CQtUi::StopEarlyKeys()
@@ -755,6 +801,7 @@ void CQtUi::StopEarlyKeys()
   if (!EarlyKeys().IsOn())
     return;
   EarlyKeys().SetOn({});
+  m_earlyAnswering = false;
   m_host->SetEarlyWork(nullptr);
 }
 

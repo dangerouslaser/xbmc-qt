@@ -379,7 +379,8 @@ void CInputManager::QueueCecKey(const CKey& key)
   if (KODI::INPUT::IEarlyInput* early = KODI::INPUT::GetEarlyInput())
   {
     seq = KODI::INPUT::NextEarlySeq();
-    early->OnCecKey(seq, key);
+    if (!early->OnCecKey(seq, key))
+      seq = 0;
   }
   m_queuedCecKeys.emplace_back(key, seq);
 }
@@ -632,6 +633,10 @@ bool CInputManager::HandleKey(const CKey& key)
                m_Keyboard.GetKeyName(key.GetButtonCode()));
     return true;
   }
+
+  if (KODI::INPUT::IEarlyInput* early = KODI::INPUT::GetEarlyInput();
+      early && early->AnsweredElsewhere(iWin))
+    return true;
 
   if (iWin != WINDOW_FULLSCREEN_VIDEO && iWin != WINDOW_FULLSCREEN_GAME)
   {

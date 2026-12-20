@@ -72,27 +72,33 @@ double Ms(std::chrono::steady_clock::duration duration)
 }
 } // namespace
 
-void CEarlyKeys::OnPortKey(uint64_t seq, const XBMC_Event& event)
+bool CEarlyKeys::OnPortKey(uint64_t seq, const XBMC_Event& event)
 {
   std::lock_guard lock(m_queueMutex);
+  if (!m_wake)
+    return false;
   SRaw& raw = m_queue.emplace_back();
   raw.seq = seq;
   raw.event = event;
   raw.time = Clock::now();
-  if (m_wake)
-    m_wake();
+  m_tapped[seq % m_tapped.size()] = {seq, raw.time};
+  m_wake();
+  return true;
 }
 
-void CEarlyKeys::OnCecKey(uint64_t seq, const CKey& key)
+bool CEarlyKeys::OnCecKey(uint64_t seq, const CKey& key)
 {
   std::lock_guard lock(m_queueMutex);
+  if (!m_wake)
+    return false;
   SRaw& raw = m_queue.emplace_back();
   raw.seq = seq;
   raw.cec = true;
   raw.key = key;
   raw.time = Clock::now();
-  if (m_wake)
-    m_wake();
+  m_tapped[seq % m_tapped.size()] = {seq, raw.time};
+  m_wake();
+  return true;
 }
 
 void CEarlyKeys::OnMainKey(uint64_t seq, bool done)
@@ -101,7 +107,10 @@ void CEarlyKeys::OnMainKey(uint64_t seq, bool done)
   {
     m_mainKeys.push_back(seq);
     std::lock_guard lock(m_mutex);
-    m_main[seq].began = Clock::now();
+    // from here the key is the main loop's, unless the Qt thread has answered it or is answering
+    SMain& main = m_main[seq];
+    main.began = Clock::now();
+    main.nested = m_mainKeys.size() > 1;
     return;
   }
   if (!m_mainKeys.empty())
@@ -109,6 +118,8 @@ void CEarlyKeys::OnMainKey(uint64_t seq, bool done)
   std::lock_guard lock(m_mutex);
   SMain& main = m_main[seq];
   main.done = true;
+  if (seq == m_barrier)
+    m_barrierDone = seq;
   if (auto it = m_early.find(seq); it != m_early.end())
   {
     Compare(seq, it->second, main);
@@ -127,7 +138,9 @@ void CEarlyKeys::Notify(const Observable& obs, const ObservableMessage msg)
   m_toLearn.clear();
 }
 
-void CEarlyKeys::SetOn(std::function<void()> wake)
+void CEarlyKeys::SetOn(std::function<void()> wake,
+                       AnswerFunction answer,
+                       std::function<void()> sync)
 {
   const bool on = static_cast<bool>(wake);
   if (on && !CServiceBroker::GetInputManager().IsObserving(*this))
@@ -139,8 +152,28 @@ void CEarlyKeys::SetOn(std::function<void()> wake)
     if (on && !m_on)
       m_queue.emplace_back().reset = true;
   }
+  {
+    std::lock_guard lock(m_mutex);
+    m_answerFunction = std::move(answer);
+  }
+  if (on)
+    m_sync = std::move(sync);
   m_on = on;
-  KODI::INPUT::SetEarlyInput(on ? this : nullptr);
+  // never taken away: keys taken before are still the main loop's to handle
+  if (on)
+    KODI::INPUT::SetEarlyInput(this);
+}
+
+std::optional<std::chrono::steady_clock::time_point> CEarlyKeys::TappedAt() const
+{
+  if (m_mainKeys.empty())
+    return {};
+  const uint64_t seq = m_mainKeys.back();
+  std::lock_guard lock(m_queueMutex);
+  const auto& [tappedSeq, time] = m_tapped[seq % m_tapped.size()];
+  if (tappedSeq != seq)
+    return {};
+  return time;
 }
 
 std::unordered_map<uint32_t, CEarlyKeys::SEntry> CEarlyKeys::Prefill(int window)
@@ -190,6 +223,9 @@ void CEarlyKeys::Update(int keymapWindow, int inputWindow)
     }
     toLearn.swap(m_toLearn);
     prefill = m_on && !m_tables.contains(keymapWindow);
+    // the windows are as the barrier left them
+    if (m_barrier && m_barrierDone == m_barrier)
+      m_barrier = 0;
   }
   if (!prefill && toLearn.empty())
     return;
@@ -210,23 +246,76 @@ void CEarlyKeys::Update(int keymapWindow, int inputWindow)
     m_tables[window].insert(entry);
 }
 
-void CEarlyKeys::Delivered(int windowId, int actionId, bool taken)
+void CEarlyKeys::Record(SMain& main, int windowId, int actionId, bool taken)
 {
-  if (m_mainKeys.empty())
-    return;
-  const int keymapWindow =
-      CServiceBroker::GetGUI()->GetWindowManager().GetActiveWindowOrDialog();
-  std::lock_guard lock(m_mutex);
-  SMain& main = m_main[m_mainKeys.back()];
   // the first window to take it, else the first offered it
   if (main.delivered && (main.taken || !taken))
     return;
   main.delivered = true;
-  main.keymapWindow = keymapWindow;
+  main.keymapWindow = CServiceBroker::GetGUI()->GetWindowManager().GetActiveWindowOrDialog();
   main.window = windowId;
   main.generation = m_generation;
   main.action = actionId;
   main.taken = taken;
+}
+
+const CEarlyKeys::SEarly* CEarlyKeys::AnswerOf(uint64_t seq, std::unique_lock<std::mutex>& lock)
+{
+  if (m_answering == seq && m_sync)
+  {
+    lock.unlock();
+    m_sync();
+    lock.lock();
+  }
+  const auto it = m_early.find(seq);
+  return it != m_early.end() && it->second.answer == Answer::Accepted ? &it->second : nullptr;
+}
+
+bool CEarlyKeys::Answered(int windowId, int actionId)
+{
+  if (m_mainKeys.empty())
+    return false;
+  const uint64_t seq = m_mainKeys.back();
+  std::unique_lock lock(m_mutex);
+  const SEarly* early = AnswerOf(seq, lock);
+  if (!early)
+    return false;
+  if (windowId != early->inputWindow || actionId != early->action)
+    CLog::Log(LOGWARNING,
+              "QtUi: early key {} answered as action {} in window {}, reaches window {} as {}",
+              seq, early->action, early->inputWindow, windowId, actionId);
+  SMain& main = m_main[seq];
+  main.skipped = true;
+  Record(main, windowId, actionId, true);
+  return true;
+}
+
+bool CEarlyKeys::AnsweredElsewhere(int windowId)
+{
+  if (m_mainKeys.empty())
+    return false;
+  const uint64_t seq = m_mainKeys.back();
+  std::unique_lock lock(m_mutex);
+  const SEarly* early = AnswerOf(seq, lock);
+  if (!early || early->keymapWindow == windowId)
+    return false;
+  CLog::Log(LOGINFO, "QtUi: early key {} answered in window {}, not given to window {}", seq,
+            early->keymapWindow, windowId);
+  m_main[seq].skipped = true;
+  Count("window_race.skipped");
+  return true;
+}
+
+void CEarlyKeys::Delivered(int windowId, int actionId, bool taken)
+{
+  if (m_mainKeys.empty())
+    return;
+  const uint64_t seq = m_mainKeys.back();
+  std::lock_guard lock(m_mutex);
+  SMain& main = m_main[seq];
+  if (const auto it = m_early.find(seq); it != m_early.end() && it->second.answer == Answer::Accepted)
+    main.twice = true;
+  Record(main, windowId, actionId, taken);
 }
 
 CEarlyKeys::SEarly CEarlyKeys::Predict(const CKey& key, bool onKey, const SRaw& raw)
@@ -256,6 +345,7 @@ CEarlyKeys::SEarly CEarlyKeys::Predict(const CKey& key, bool onKey, const SRaw& 
     return early;
   }
   early.action = it->second.action;
+  early.held = key.GetHeld();
   // XBMC_BUTTON goes to HandleKey(), which knows no long press
   if (onKey && it->second.longpress)
     early.verdict = Verdict::Longpress;
@@ -276,6 +366,7 @@ void CEarlyKeys::Process()
     if (raw.reset)
     {
       m_keyboard.ProcessKeyUp();
+      m_downAnswered = false;
       continue;
     }
     CKey key;
@@ -300,7 +391,7 @@ void CEarlyKeys::Process()
       onKey = false;
     }
 
-    std::lock_guard lock(m_mutex);
+    std::unique_lock lock(m_mutex);
     SEarly early;
     if (release)
     {
@@ -313,10 +404,36 @@ void CEarlyKeys::Process()
     }
     else
       early = Predict(key, onKey, raw);
-    if (auto it = m_main.find(raw.seq); it != m_main.end() && it->second.done)
+
+    // a keyboard's move, before the main loop has begun it and with no key of Kodi's before it
+    bool kodis = true;
+    if (release)
+      kodis = !m_downAnswered; // a key Kodi had may act on its release
+    else if (m_answerFunction && !m_barrier && early.verdict == Verdict::Early &&
+             onKey && !raw.cec && !m_main.contains(raw.seq))
     {
-      Compare(raw.seq, early, it->second);
-      m_main.erase(it);
+      const AnswerFunction answer = m_answerFunction;
+      m_answering = raw.seq;
+      lock.unlock();
+      const bool taken = answer(early.inputWindow, early.action, early.held, raw.time);
+      lock.lock();
+      m_answering = 0;
+      early.answer = taken ? Answer::Accepted : Answer::Declined;
+      kodis = !taken;
+    }
+    if (!release)
+      m_downAnswered = early.answer == Answer::Accepted;
+    const auto main = m_main.find(raw.seq);
+    if (kodis)
+    {
+      m_barrier = raw.seq;
+      if (main != m_main.end() && main->second.done)
+        m_barrierDone = raw.seq;
+    }
+    if (main != m_main.end() && main->second.done)
+    {
+      Compare(raw.seq, early, main->second);
+      m_main.erase(main);
     }
     else
       m_early.emplace(raw.seq, early);
@@ -336,6 +453,20 @@ void CEarlyKeys::Compare(uint64_t seq, const SEarly& early, const SMain& main)
     const double leadMs = Ms(main.began - early.seen);
     m_leadMsSum += leadMs;
     m_leadMsMax = std::max(m_leadMsMax, leadMs);
+  }
+
+  if (main.nested)
+    Count("nested");
+  switch (early.answer)
+  {
+    case Answer::Accepted:
+      Count(main.twice ? "answered.twice" : main.skipped ? "answered" : "answered.unseen");
+      break;
+    case Answer::Declined:
+      Count(main.delivered ? "answered.declined" : "answered.declined.undelivered");
+      break;
+    case Answer::None:
+      break;
   }
 
   const std::string verdict = Name(early.verdict);

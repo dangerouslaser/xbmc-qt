@@ -312,12 +312,15 @@ public:
   void SetEarlyWork(std::function<void()> work);
   //! Any thread.
   void WakeEarly();
+  //! Returns once the Qt thread has finished what it was doing (the early work).
+  void Sync();
 
   /*!
    * \brief The window that gets SendAction(); its root gets active focus if it is a
    * native window. Opening a native window makes it the input window; 0 for none.
    */
   void SetInputWindow(int windowId);
+  int GetInputWindow() const;
 
   /*!
    * \brief Hand an action to the input window.

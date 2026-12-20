@@ -1308,6 +1308,12 @@ void CQtUiHost::SetEarlyWork(std::function<void()> work)
   m_impl->earlyWork = std::move(work);
 }
 
+void CQtUiHost::Sync()
+{
+  if (m_impl->Away())
+    m_impl->OnQt([] {});
+}
+
 void CQtUiHost::WakeEarly()
 {
   if (m_impl->thread)
@@ -1334,6 +1340,13 @@ void CQtUiHost::Impl::ApplyFocus()
   }
   if (target && !target->hasActiveFocus())
     target->forceActiveFocus();
+}
+
+int CQtUiHost::GetInputWindow() const
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return GetInputWindow(); });
+  return m_impl->inputWindow;
 }
 
 void CQtUiHost::SetInputWindow(int windowId)

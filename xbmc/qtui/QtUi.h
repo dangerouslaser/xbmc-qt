@@ -197,7 +197,9 @@ private:
   bool m_nativeOff{false};
   int m_inputWindow{-1};
   int m_earlyKeysWindow{-1}; //!< the input window m_earlyKeys was read for
-  bool m_earlyKeys{false}; //!< whether it takes early keys
+  bool m_earlyKeys{false}; //!< whether its early keys are observed
+  bool m_earlyAnswers{false}; //!< whether it answers them
+  bool m_earlyAnswering{false}; //!< whether early keys are answered now
   const char* m_earlyKeysOff{"not publishing"}; //!< why early keys are off, the last logged
 
   std::vector<Window> m_windows;

@@ -41,7 +41,8 @@ bool CAppInboundProtocol::OnEvent(const XBMC_Event& newEvent)
                 newEvent.type == XBMC_BUTTON))
   {
     seq = KODI::INPUT::NextEarlySeq();
-    early->OnPortKey(seq, newEvent);
+    if (!early->OnPortKey(seq, newEvent))
+      seq = 0;
   }
   m_portEvents.emplace_back(newEvent, seq);
   return true;
