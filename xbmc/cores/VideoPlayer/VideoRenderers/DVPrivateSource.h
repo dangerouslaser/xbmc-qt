@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <vector>
 #include "source_geometry.h"
 #include "source_input.h"
 #include "DVPictureView.h"
@@ -14,6 +15,7 @@ class CVideoBuffer;
 class CDVPrivateScanout;
 class CDVPrivateVulkan;
 struct gbm_bo;
+struct gbm_device;
 struct AVFrame;
 struct AVBufferRef;
 
@@ -53,6 +55,8 @@ public:
 private:
   bool Initialize(void* display, unsigned width, unsigned height);
   bool CloseVulkan();
+  // The scanout's images for the engine's lean pass, from the display plane's modifiers.
+  void SetOutputImages(gbm_device* device, const std::vector<uint64_t>& modifiers);
   void ReleaseInputs();
   bool RetireVulkan(bool wait, size_t keep = 0);
   void SettleFlip();

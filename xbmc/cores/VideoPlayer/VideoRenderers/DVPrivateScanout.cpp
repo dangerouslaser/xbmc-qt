@@ -19,6 +19,30 @@ bool CDVPrivateScanout::Initialize(gbm_device* device, unsigned width, unsigned 
   }
   return true;
 }
+bool CDVPrivateScanout::InitializeImages(gbm_device* device, const std::vector<uint64_t>& modifiers)
+{
+  if (!m_initialized || !device || modifiers.empty() || m_image[0])
+    return false;
+  for (unsigned slot = 0; slot < m_buffers; ++slot)
+  {
+    m_image[slot] = gbm_bo_create_with_modifiers2(device, m_width, m_height, GBM_FORMAT_ARGB8888,
+        modifiers.data(), modifiers.size(), GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT);
+    if (!m_image[slot])
+    {
+      CloseImages();
+      return false;
+    }
+  }
+  return true;
+}
+void CDVPrivateScanout::CloseImages()
+{
+  for (gbm_bo*& image : m_image)
+  {
+    if (image) gbm_bo_destroy(image);
+    image = nullptr;
+  }
+}
 bool CDVPrivateScanout::Begin(uint64_t frame, int64_t pts)
 { return m_initialized && dv_scanout_slots_acquire(&m_slots,{frame,pts},&m_lease) == 0; }
 bool CDVPrivateScanout::Written(dv_scanout_outcome outcome)
@@ -50,6 +74,7 @@ bool CDVPrivateScanout::Close()
     if (m_bo[slot]) gbm_bo_destroy(m_bo[slot]);
     m_bo[slot]=nullptr;
   }
+  CloseImages();
   m_initialized=false;
   return true;
 }

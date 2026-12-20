@@ -1006,6 +1006,8 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   m_viewSet = {};
   m_setDisplayPrimaries = reinterpret_cast<decltype(m_setDisplayPrimaries)>(
       dlsym(m_library, "dvvk_set_display_primaries"));
+  m_setOutputImage = reinterpret_cast<decltype(m_setOutputImage)>(
+      dlsym(m_library, "dvvk_set_output_image"));
   m_hdr10Target = Hdr10Target(m_hdr10TargetMode, m_hdr10TargetName);
   m_scaler = DVVK_SCALER_BILINEAR;
   m_scalerLarge = ScalerFromEnv("DV_UPSCALER");
@@ -1060,6 +1062,40 @@ bool CDVPrivateVulkan::Initialize(void* vaDisplay, int drmFd, gbm_device* device
   CLog::Log(LOGINFO, "Vulkan engine started ({}): canvas={}x{} el_scaler={} fel={} async={} cb1_reference={} dm_options={:#x}",
             library, m_width, m_height, m_elScaler, m_fel, m_async, m_cb1, m_dmOptions);
   return true;
+}
+
+int CDVPrivateVulkan::SetOutputImages(gbm_bo* const* images, unsigned count, unsigned first)
+{
+  if (!m_engine || !m_setOutputImage)
+    return -1;
+  for (unsigned k = 0; k < count; ++k)
+  {
+    const int planes = gbm_bo_get_plane_count(images[k]);
+    if (planes < 1 || planes > 4)
+      return -1;
+    dvvk_dmabuf image{};
+    image.width = gbm_bo_get_width(images[k]);
+    image.height = gbm_bo_get_height(images[k]);
+    image.format = gbm_bo_get_format(images[k]);
+    image.modifier = gbm_bo_get_modifier(images[k]);
+    image.num_planes = static_cast<uint32_t>(planes);
+    std::fill(std::begin(image.fd), std::end(image.fd), -1);
+    bool exported = true;
+    for (int i = 0; i < planes; ++i)
+    {
+      image.fd[i] = gbm_bo_get_fd_for_plane(images[k], i);
+      image.offset[i] = gbm_bo_get_offset(images[k], i);
+      image.stride[i] = gbm_bo_get_stride_for_plane(images[k], i);
+      exported &= image.fd[i] >= 0;
+    }
+    // The engine imports its own duplicate.
+    const int result = exported ? m_setOutputImage(m_engine, first + k, &image) : -1;
+    for (int fd : image.fd)
+      if (fd >= 0) close(fd);
+    if (result != 0)
+      return result;
+  }
+  return 0;
 }
 
 void CDVPrivateVulkan::ReleaseGui(Gui& gui)

@@ -3,6 +3,8 @@
 #include "dv_scanout_slots.h"
 #include <gbm.h>
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 /* The private scanout buffers the Vulkan engine writes (linear ARGB8888, the
  * size of the display mode: the engine's canvas) and their ownership (dv_scanout_slots.h): which one may be
@@ -15,6 +17,12 @@ class CDVPrivateScanout
 public:
   static constexpr unsigned kMaxBuffers = 3;
   bool Initialize(gbm_device* device, unsigned width, unsigned height, unsigned buffers = 2);
+  /* Beside each buffer, an image for the engine's lean pass (dvvk_set_output_image): ARGB8888
+   * in the layout GBM picks among `modifiers` (the display plane's). The same slot state
+   * covers both. */
+  bool InitializeImages(gbm_device* device, const std::vector<uint64_t>& modifiers);
+  // Before any of them has been written.
+  void CloseImages();
   unsigned Width() const { return m_width; }
   unsigned Height() const { return m_height; }
   bool Begin(uint64_t frame, int64_t pts);
@@ -33,6 +41,7 @@ public:
   bool Close();
   unsigned Buffers() const { return m_buffers; }
   gbm_bo* Buffer(unsigned slot) const { return m_bo[slot]; }
+  gbm_bo* Image(unsigned slot) const { return m_image[slot]; }
   unsigned Slot() const { return m_lease.slot; }
   unsigned Packet() const { return m_lease.packet_id; }
   bool Refresh() const { return m_lease.refresh != 0; }
@@ -49,4 +58,5 @@ private:
   unsigned m_buffers{2};
   unsigned m_width{0}, m_height{0};
   gbm_bo* m_bo[kMaxBuffers]{};
+  gbm_bo* m_image[kMaxBuffers]{};
 };

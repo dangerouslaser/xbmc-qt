@@ -95,6 +95,11 @@ public:
              size_t size, int64_t pts, const dv_source_geometry& geometry,
              const dv_source_input& input, unsigned packet, bool refresh,
              const DVPrivateOverlay* overlay);
+  /* The library takes output images (dvvk_set_output_image, an optional symbol). */
+  bool HasOutputImages() const { return m_setOutputImage != nullptr; }
+  /* images[k] as engine output slot first + k, for lean frames: 0 all taken, -2 the engine
+   * does not draw into their layout, another negative: failed. */
+  int SetOutputImages(gbm_bo* const* images, unsigned count, unsigned first);
   /* A frame from these inputs would be the frame last submitted over again:
    * the same surfaces, plan, metadata bytes and output mode, without an
    * overlay in it or in the frame before it (the engine marks overlay edges
@@ -162,6 +167,7 @@ private:
   decltype(&dvvk_hdr10plus_packet) m_hdr10PlusPacket{nullptr}; // optional (HDR10+ output)
   decltype(&dvvk_set_scaler) m_setScaler{nullptr};             // optional (the upscaler)
   decltype(&dvvk_set_view) m_setView{nullptr};                 // optional (crop, brightness)
+  decltype(&dvvk_set_output_image) m_setOutputImage{nullptr};  // optional (the lean pass)
   // The view asked for, and the one the engine has.
   DVPictureView m_view, m_viewSet;
   decltype(&dvvk_set_display_primaries) m_setDisplayPrimaries{nullptr}; // optional (LLDV)

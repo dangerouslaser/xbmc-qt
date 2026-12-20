@@ -8,10 +8,13 @@
 #include "ServiceBroker.h"
 #include "windowing/gbm/WinSystemGbm.h"
 #include "windowing/gbm/drm/DRMAtomic.h"
+#include "windowing/gbm/drm/DRMPlane.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVPlaybackPolicy.h"
 #include "cores/VideoPlayer/Buffers/VideoBuffer.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/VAAPI.h"
 #include "utils/log.h"
 #include <EGL/egl.h>
+#include <drm_fourcc.h>
 #include <GLES3/gl3.h>
 #include <chrono>
 #include <cstdlib>
@@ -135,6 +138,15 @@ bool CDVPrivateSource::Initialize(void* display, unsigned width, unsigned height
         m_display = display;
         CLog::Log(LOGINFO, "Private source direct scanout initialized: {} cached {}x{} buffers, Vulkan engine",
                   m_scanout->Buffers(), width, height);
+        // Only SDR and HDR10 videos shown as they are can be drawn by the lean pass. The
+        // engine's pictures go on this plane as an opaque view (DrmOpaqueFbGetFromBo).
+        if (DVBRIDGE::EngineVideo() && m_vulkan->HasOutputImages())
+        {
+          auto* plane = drm->GetGuiPlane() ? drm->GetGuiPlane() : drm->GetVideoPlane();
+          SetOutputImages(window->GetGBMDevice().Get(),
+                          plane ? plane->GetModifiersForFormat(DRM_FORMAT_XRGB8888)
+                                : std::vector<uint64_t>{});
+        }
         return true;
       }
     }
@@ -145,6 +157,55 @@ bool CDVPrivateSource::Initialize(void* display, unsigned width, unsigned height
     m_unsafe = true;
   CDVPrivateVulkan::StartFailed();
   return false;
+}
+
+void CDVPrivateSource::SetOutputImages(gbm_device* device, const std::vector<uint64_t>& modifiers)
+{
+  gbm_bo* images[CDVPrivateScanout::kMaxBuffers]{};
+  const unsigned count = m_scanout->Buffers();
+  const auto setImages = [&]
+  {
+    for (unsigned slot = 0; slot < count; ++slot)
+      images[slot] = m_scanout->Image(slot);
+    return m_vulkan->SetOutputImages(images, count, CDVPrivateScanout::kMaxBuffers);
+  };
+  // An engine started again after a failure takes the images there are: one may be on screen.
+  if (m_scanout->Image(0))
+  {
+    if (setImages() != 0)
+      CLog::Log(LOGWARNING, "Lean pass: the engine did not take the output images again");
+    return;
+  }
+  // GBM's pick first; if the engine does not draw into it, a layout without a compression plane.
+  std::vector<uint64_t> uncompressed;
+  for (const uint64_t modifier : modifiers)
+    if (modifier != DRM_FORMAT_MOD_INVALID &&
+        gbm_device_get_format_modifier_plane_count(device, GBM_FORMAT_ARGB8888, modifier) == 1)
+      uncompressed.push_back(modifier);
+  uint64_t refused = DRM_FORMAT_MOD_INVALID;
+  int result = -1;
+  const std::vector<uint64_t>* lists[] = {&modifiers, &uncompressed};
+  for (const auto* list : lists)
+  {
+    if (list->empty() || (list == &uncompressed && uncompressed.size() == modifiers.size()) ||
+        !m_scanout->InitializeImages(device, *list))
+      continue;
+    result = setImages();
+    const uint64_t modifier = gbm_bo_get_modifier(images[0]);
+    if (result == 0)
+    {
+      CLog::Log(LOGINFO, "Lean pass: {} output images, modifier {:#x}, {} planes", count, modifier,
+                gbm_bo_get_plane_count(images[0]));
+      return;
+    }
+    refused = modifier;
+    m_scanout->CloseImages();
+    if (result != -2)
+      break;
+  }
+  CLog::Log(LOGWARNING, "Lean pass: no output images (modifier {:#x}: {}); every picture takes "
+            "the full pass", refused, refused == DRM_FORMAT_MOD_INVALID ? "none allocated"
+                                      : result == -2 ? "refused by the engine" : "failed");
 }
 
 bool CDVPrivateSource::TakeOverlayRefused()
