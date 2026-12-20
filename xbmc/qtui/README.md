@@ -407,6 +407,14 @@ regions in `Process()`, which a native window skips.
 yblod skin's bar over the top of the video (title, chapter, clock, end
 time), which opens with the seek bar: the native OSD and seek bar carry
 all of it at the bottom.
+While either is up, the subtitles showing are kept above it: each sets
+the top of its panel in `SubtitleRoom`, which sends the lower one as
+`setSubtitleLimit(y)` (scene pixels of 1080, -1 for none). The host moves
+the subtitles up with `SetSubtitleVerticalPosition(…, false)`, never
+saving, and puts back the position it found when no panel is up, while
+Kodi's subtitle calibration is open, when playback stops or the
+subtitles are hidden; a position the player changed meanwhile is left
+alone.
 
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
@@ -461,7 +469,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
 | `addons` | | `status(id)` |
 | `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
-| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters`, `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSpeed(speed)`, `next()`, `previous()` |
+| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters`, `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSubtitleLimit(y)`, `setSpeed(speed)`, `next()`, `previous()` |
 | `player.item` | a `MediaItem`: the item field table, `key`, `art` (map) | `loadDetails()` |
 | `settings` | | `setting(id)`, `set(id, value)` |
 
