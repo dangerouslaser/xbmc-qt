@@ -844,9 +844,11 @@ CStateHub::CStateHub(IBackend* backend)
     m_player(Owned(new CKodiPlayer(*this, this))),
     m_settings(Owned(new CKodiSettings(*this, this))),
     m_objects{m_windows, m_skin,   m_library, m_clock,          m_weather,
-              m_system,  m_volume, m_player,  m_player->Item()},
-    m_statsEnabled(PollStatsEnabled())
+              m_system,  m_volume, m_player,  m_player->Item()}
 {
+#ifdef HAVE_DEBUG_TOOLS
+  m_statsEnabled = PollStatsEnabled();
+#endif
   g_hub = this;
 }
 

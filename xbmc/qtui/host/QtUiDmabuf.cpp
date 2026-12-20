@@ -128,9 +128,11 @@ std::string KODI::QTUI::LeaveOutAuxiliaryPlanes(gbm_device* gbm, std::vector<uin
   if (driver != "i915" && driver != "xe")
     return {};
 
+#ifdef HAVE_DEBUG_TOOLS
   const char* keep = std::getenv("QTUI_PAGE_COMPRESSION");
   if (keep && std::string(keep) == "1")
     return "with auxiliary-plane modifiers: QTUI_PAGE_COMPRESSION=1";
+#endif
   const auto planes = [gbm](uint64_t m)
   { return gbm_device_get_format_modifier_plane_count(gbm, GBM_FORMAT_ABGR8888, m); };
   if (std::ranges::none_of(modifiers, [&](uint64_t m) { return planes(m) > 1; }))

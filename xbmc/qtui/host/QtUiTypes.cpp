@@ -250,11 +250,13 @@ void CInfoObject::Uncompile()
     context->state->CountCondition(-1);
 }
 
+#ifdef HAVE_DEBUG_TOOLS
 bool CInfoObject::Verify()
 {
   static const bool verify = qEnvironmentVariableIntValue("QTUI_STATE_VERIFY") != 0;
   return verify;
 }
+#endif
 
 // InfoBool
 
@@ -343,12 +345,14 @@ void CInfoBool::Poll(IBackend& backend)
     SetValue(backend.GetBool(m_handle, m_item));
     return;
   }
+#ifdef HAVE_DEBUG_TOOLS
   const bool kodi = backend.GetBool(m_handle, m_item);
   if (kodi == m_condition->Bool())
     m_mismatches = 0;
   else if (++m_mismatches == 2)
     std::fprintf(stderr, "QtUi state verify: InfoBool \"%s\" is %d, Kodi says %d\n",
                  qPrintable(m_expression), !kodi, kodi);
+#endif
 }
 
 void CInfoBool::StateChanged()
@@ -466,12 +470,14 @@ void CInfoLabel::Poll(IBackend& backend)
 {
   if (m_condition)
   {
+#ifdef HAVE_DEBUG_TOOLS
     const std::string kodi = backend.GetLabel(m_handle, m_item);
     if (kodi == m_condition->Label().toStdString())
       m_mismatches = 0;
     else if (++m_mismatches == 2)
       std::fprintf(stderr, "QtUi state verify: InfoLabel \"%s\" is \"%s\", Kodi says \"%s\"\n",
                    qPrintable(m_text), qPrintable(m_condition->Label()), kodi.c_str());
+#endif
     return;
   }
   if (m_infoUpdate > 0)

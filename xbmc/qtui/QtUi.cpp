@@ -840,6 +840,7 @@ void CQtUi::SetInputWindow(int windowId)
 // actions, and nothing else takes keys first.
 void CQtUi::UpdateEarlyKeys()
 {
+#ifdef HAVE_DEBUG_TOOLS
   // Debug: QTUI_EARLY_KEYS=observe compares the keys with the main loop's and answers none;
   // QTUI_EARLY_KEYS=off leaves every key to the main loop, unseen.
   static const std::string mode = []
@@ -857,6 +858,9 @@ void CQtUi::UpdateEarlyKeys()
     }
     return;
   }
+#else
+  constexpr std::string_view mode;
+#endif
   CEarlyKeys& early = EarlyKeys();
   const int keymapWindow = m_windowManager.GetActiveWindowOrDialog();
   const auto entry = std::ranges::find(m_windows, m_inputWindow, &Window::id);
@@ -873,8 +877,12 @@ void CQtUi::UpdateEarlyKeys()
     m_earlyKeysWindow = m_inputWindow;
     // Debug: QTUI_EARLY_OBSERVE_ALL=1 observes the keys of every native window.
     static const bool all = [] {
+#ifdef HAVE_DEBUG_TOOLS
       const char* value = std::getenv("QTUI_EARLY_OBSERVE_ALL");
       return value && std::string(value) == "1";
+#else
+      return false;
+#endif
     }();
     const bool takes = m_host->TakesEarlyKeys(m_inputWindow);
     m_earlyKeys = all || takes;

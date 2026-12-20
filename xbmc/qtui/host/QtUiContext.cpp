@@ -76,8 +76,13 @@ struct SPollStats
     int64_t polls{0};
     std::chrono::steady_clock::duration time{};
   };
+#ifdef HAVE_DEBUG_TOOLS
   bool enabled{qEnvironmentVariableIntValue("QTUI_POLL_STATS") != 0};
   bool byType{qEnvironmentVariableIntValue("QTUI_POLL_STATS") == 1};
+#else
+  static constexpr bool enabled{false};
+  static constexpr bool byType{false};
+#endif
   int frames{0};
   int64_t objects{0};
   int64_t polled{0};
@@ -99,6 +104,7 @@ struct SPollStats
 
   void Report()
   {
+#ifdef HAVE_DEBUG_TOOLS
     using Ms = std::chrono::duration<double, std::milli>;
     std::fprintf(stderr,
                  "QtUi poll: frames=%d objects/frame=%.0f polled/frame=%.2f skipped/frame=%.0f "
@@ -110,6 +116,7 @@ struct SPollStats
     for (const auto& [info, type] : types)
       std::fprintf(stderr, "QtUi poll:   %-60s polls/frame=%.0f ms/frame=%.4f\n", info->name(),
                    double(type.polls) / frames, Ms(type.time).count() / frames);
+#endif
     *this = SPollStats{};
   }
 };
@@ -127,10 +134,12 @@ void KODI::QTUI::RecordEventTime(std::chrono::steady_clock::duration time)
   Stats().events += time;
 }
 
+#ifdef HAVE_DEBUG_TOOLS
 bool KODI::QTUI::PollStatsEnabled()
 {
   return Stats().enabled;
 }
+#endif
 
 void CPollRegistry::Add(IPollable* object,
                         const QQuickItem* anchor,
@@ -299,6 +308,7 @@ void KODI::QTUI::SetHostContext(SHostContext* context)
   g_context = context;
 }
 
+#ifdef HAVE_DEBUG_TOOLS
 bool KODI::QTUI::UnscheduledTraceEnabled()
 {
   static const bool enabled = qEnvironmentVariableIntValue("QTUI_UNSCHEDULED_TRACE") != 0;
@@ -317,6 +327,7 @@ void KODI::QTUI::TraceUnscheduled(const char* name, const std::string& detail)
   std::fprintf(stderr, "QtUi unscheduled: %s(%s)%s\n", name, detail.c_str(),
                stack.empty() ? " (no QML on the stack)" : stack.c_str());
 }
+#endif
 
 int KODI::QTUI::WindowIdOf(const QObject* object)
 {

@@ -212,17 +212,24 @@ QObject* MakePixmapCache()
   return std::exchange(g_created, nullptr);
 }
 
+#ifdef HAVE_DEBUG_TOOLS
 //! QTUI_FRAME_SPLIT: the phases of every drawn frame, to stderr.
 bool SplitEnabled()
 {
   static const bool split = std::getenv("QTUI_FRAME_SPLIT") != nullptr;
   return split;
 }
+#endif
 
 struct SFrameTimes
 {
+#ifdef HAVE_DEBUG_TOOLS
   bool stats{false};
   bool split{false};
+#else
+  static constexpr bool stats{false};
+  static constexpr bool split{false};
+#endif
   std::chrono::steady_clock::time_point start;
   std::chrono::steady_clock::time_point events;
   std::chrono::steady_clock::time_point polled;
@@ -1190,8 +1197,10 @@ bool CQtUiHost::Frame(int64_t nowMs)
                                           { return window.second.root->property("busy").toBool(); }));
 
   SFrameTimes t;
+#ifdef HAVE_DEBUG_TOOLS
   t.split = SplitEnabled();
   t.stats = PollStatsEnabled() || t.split;
+#endif
   if (t.stats)
     t.start = std::chrono::steady_clock::now();
   if (d.presenter)
@@ -1854,8 +1863,10 @@ void CQtUiHost::Impl::Present()
       pageMs = nowMs;
       Advance(nowMs);
       SFrameTimes t;
+#ifdef HAVE_DEBUG_TOOLS
       t.split = SplitEnabled();
       t.stats = PollStatsEnabled() || t.split;
+#endif
       t.start = t.events = t.polled = std::chrono::steady_clock::now();
       const int64_t startNs = SteadyNs();
       if (Draw(nowMs, t))

@@ -870,7 +870,11 @@ private:
   uint32_t m_sentSubscribed{0};
 
   SStateStats m_stats;
+#ifdef HAVE_DEBUG_TOOLS
   bool m_statsEnabled{false};
+#else
+  static constexpr bool m_statsEnabled{false};
+#endif
   std::chrono::steady_clock::duration m_statsTime{};
   int m_statsFrames{0};
   int m_statsBatches{0};

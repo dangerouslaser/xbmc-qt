@@ -99,7 +99,11 @@ protected:
   //! A value the compiled condition depends on changed.
   virtual void StateChanged() = 0;
   //! QTUI_STATE_VERIFY=1: compiled conditions are also polled, and compared with Kodi.
+#ifdef HAVE_DEBUG_TOOLS
   static bool Verify();
+#else
+  static constexpr bool Verify() { return false; }
+#endif
 
   std::unique_ptr<CStateCondition> m_condition;
   int m_mismatches{0};

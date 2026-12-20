@@ -117,17 +117,34 @@ struct SHostContext
   std::vector<CVideoArea*> videoAreas; //!< in the order they were made
 };
 
+#ifdef HAVE_DEBUG_TOOLS
 //! QTUI_POLL_STATS=1: polling statistics on stderr.
 bool PollStatsEnabled();
+#else
+constexpr bool PollStatsEnabled()
+{
+  return false;
+}
+#endif
 void RecordEventTime(std::chrono::steady_clock::duration time);
 
 //! null while no host exists
 SHostContext* HostContext();
 
+#ifdef HAVE_DEBUG_TOOLS
 //! Debug: QTUI_UNSCHEDULED_TRACE=1 prints, for a backend call the Qt thread makes outside a
 //! rendezvous, its name, \p detail and the QML stack, to stderr.
 bool UnscheduledTraceEnabled();
 void TraceUnscheduled(const char* name, const std::string& detail);
+#else
+constexpr bool UnscheduledTraceEnabled()
+{
+  return false;
+}
+inline void TraceUnscheduled(const char*, const std::string&)
+{
+}
+#endif
 void SetHostContext(SHostContext* context);
 
 //! The window an object of a window's scene belongs to: its context's kodiWindowId.
