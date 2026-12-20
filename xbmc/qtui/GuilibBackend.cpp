@@ -10,6 +10,7 @@
 
 #include "ItemFields.h"
 #include "MediaWindowSource.h"
+#include "TvSource.h"
 #include "StateHooks.h"
 #include "StateTracker.h"
 #include "FileItem.h"
@@ -1214,6 +1215,46 @@ int CGuilibBackend::RequestItemDetails(const std::string& mediaType, int dbId)
   return request;
 }
 
+int CGuilibBackend::OpenTv(bool radio)
+{
+  const int handle = m_nextList++;
+  m_tvs[handle] = std::make_unique<CTvSource>(radio);
+  NotifyStateChanged(STATE_TV);
+  return handle;
+}
+
+void CGuilibBackend::CloseTv(int handle)
+{
+  m_tvs.erase(handle);
+}
+
+void CGuilibBackend::SetTvGroup(int handle, int groupId)
+{
+  if (const auto it = m_tvs.find(handle); it != m_tvs.end())
+    it->second->SetGroup(groupId);
+}
+
+void CGuilibBackend::WantTvGuide(int handle,
+                                 const std::vector<int64_t>& channels,
+                                 int64_t from,
+                                 int64_t to)
+{
+  if (const auto it = m_tvs.find(handle); it != m_tvs.end())
+    it->second->Want(channels, from, to);
+}
+
+void CGuilibBackend::ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action)
+{
+  // as a click; a source closed by then does nothing
+  Post(
+      [this, handle, channel, programme, action]
+      {
+        if (const auto it = m_tvs.find(handle); it != m_tvs.end())
+          it->second->Act(channel, programme, action);
+      },
+      true);
+}
+
 bool CGuilibBackend::ExecuteBuiltin(int windowId, const std::string& builtin)
 {
   if (builtin.empty())
@@ -1412,6 +1453,8 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
     UpdateLists(batch, dynamic);
   if (batch.changed & STATE_MEDIA_WINDOW)
     UpdateMediaWindows(batch);
+  for (const auto& [handle, source] : m_tvs)
+    source->Take(handle, batch, now);
   if (m_windowItems > 0)
     UpdateWindowItems(batch, batch.changed & STATE_ITEMS);
   if (batch.changed & (STATE_ITEMS | STATE_PLAYING_ITEM))
@@ -1421,13 +1464,15 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
     batch.details = std::move(m_details->answers);
     m_details->answers.clear();
   }
-  batch.changed &= ~(STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW);
+  batch.changed &= ~(STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW | STATE_TV);
   if (!batch.lists.empty())
     batch.changed |= STATE_LISTS;
   if (!batch.mediaWindows.empty())
     batch.changed |= STATE_MEDIA_WINDOW;
   if (!batch.rows.empty() || !batch.details.empty())
     batch.changed |= STATE_ITEMS;
+  if (!batch.tv.empty() || !batch.guides.empty())
+    batch.changed |= STATE_TV;
   return batch.changed != 0;
 }
 

@@ -37,6 +37,7 @@ namespace KODI::QTUI
 
 class CListProvider;
 class CMediaWindowSource;
+class CTvSource;
 class CStateTracker;
 
 /*!
@@ -95,6 +96,14 @@ public:
   void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
   int OpenWindowItems(int windowId, int controlId) override;
   void ClickControl(int windowId, int controlId) override;
+  int OpenTv(bool radio) override;
+  void CloseTv(int handle) override;
+  void SetTvGroup(int handle, int groupId) override;
+  void WantTvGuide(int handle,
+                   const std::vector<int64_t>& channels,
+                   int64_t from,
+                   int64_t to) override;
+  void ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -241,6 +250,7 @@ private:
 
   std::unordered_map<int, List> m_lists;
   int m_nextList{0};
+  std::map<int, std::unique_ptr<CTvSource>> m_tvs;
   int m_windowItems{0}; //!< open lists of OpenWindowItems()
   unsigned int m_listsDue{0};
   std::shared_ptr<Details> m_details{std::make_shared<Details>()};

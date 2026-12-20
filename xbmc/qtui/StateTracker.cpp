@@ -387,7 +387,7 @@ bool CStateTracker::Take(StateBatch& batch)
   if ((dirty & STATE_PLAYING_ITEM) && m_sent.player.isLive)
     dirty |= STATE_PLAYER_DETAILS;
   // read only while used
-  constexpr uint32_t BACKEND = STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW;
+  constexpr uint32_t BACKEND = STATE_LISTS | STATE_ITEMS | STATE_MEDIA_WINDOW | STATE_TV;
   dirty &= ALWAYS_READ | m_subscribed | BACKEND;
   if (!dirty)
     return false;

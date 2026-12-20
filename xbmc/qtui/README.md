@@ -363,7 +363,10 @@ playable, timer}`; `playable`: it has ended and catchup can play it), is
 kept when other rows are asked for, and changes in place when Kodi's guide
 does. `act(row, programme, action)` with `select` (as Kodi's guide does,
 `epg.selectaction`), `switch`, `info` or `menu` (Kodi's context menu); the
-programme 0 is the channel.
+programme 0 is the channel. In Kodi, groups and channels are read on the
+main loop when PVR events say they changed; the guide is read by a job,
+never on the frame path, and again after EPG and timer events, at most
+once a second.
 
 `ImageAdmission` lets items start their images while few are in flight
 (`limit`, 4: decoding or waiting for their upload), the most wanted first:

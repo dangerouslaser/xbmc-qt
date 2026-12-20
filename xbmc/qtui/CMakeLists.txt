@@ -8,7 +8,8 @@ if(ENABLE_QTUI)
               ItemFields.cpp
               MediaWindowSource.cpp
               QtUi.cpp
-              StateTracker.cpp)
+              StateTracker.cpp
+              TvSource.cpp)
   set(HEADERS EarlyKeys.h
               GuilibBackend.h
               ItemFields.h
@@ -16,6 +17,7 @@ if(ENABLE_QTUI)
               QtUi.h
               StateHooks.h
               StateTracker.h
+              TvSource.h
               ViewHooks.h)
 
   core_add_library(qtui)
