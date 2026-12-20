@@ -413,10 +413,14 @@ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options
   m_dvPlainHLG = plain && DVBRIDGE::PlainSourceOutput(true);
   m_dvPlainStatic.Reset();
   m_dvPlainKey.clear();
-  // The engine's own outputs for the videos the above leave to Kodi.
+  // The engine's own outputs for the videos the above leave to Kodi (each of them converts
+  // the HDR videos of its transfer only).
   m_dvEngineSDR = m_dvEngineHDR10 = m_dvEngineAttached = false;
-  if (DVBRIDGE::EngineVideo() && hints.dovi.dv_profile == 0 && !asDolbyVision && !m_dvStaticDV &&
-      !m_dvPlainPQ && !m_dvPlainHLG)
+  const bool converted = hints.hdrType == StreamHdrType::HDR_TYPE_HLG
+                             ? m_dvPlainHLG
+                             : hints.hdrType != StreamHdrType::HDR_TYPE_NONE &&
+                                   (asDolbyVision || m_dvStaticDV || m_dvPlainPQ);
+  if (DVBRIDGE::EngineVideo() && hints.dovi.dv_profile == 0 && !converted)
   {
     const bool sdr = hints.hdrType == StreamHdrType::HDR_TYPE_NONE;
     const bool hdr10 = hints.hdrType == StreamHdrType::HDR_TYPE_HDR10 ||
