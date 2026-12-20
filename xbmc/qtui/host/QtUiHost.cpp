@@ -357,6 +357,10 @@ struct CQtUiHost::Impl
   std::mutex undecidedLock;
   std::deque<int64_t> undecided; //!< the presentations of the pages not shown or dropped yet
   int64_t lastShownNs{0}; //!< when the last page shown went on screen
+  int64_t firstTargetNs{0}; //!< the presentation of the undecided first page after a still scene
+  size_t firstLead{0}; //!< its PresentInfo::firstAfterStill row
+  std::optional<size_t> lateFirstLead; //!< the row of a first page shown late, until the next
+  decltype(PresentInfo::firstAfterStill) firstAfterStill{};
   //! Render-done fences of the last two pages published, the older first.
   int pageFences[2]{-1, -1};
   std::unique_ptr<QSocketNotifier> gpuWait;
@@ -1548,6 +1552,8 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
     std::lock_guard lock(d.undecidedLock);
     d.undecided.clear();
     d.lastShownNs = 0;
+    d.firstTargetNs = 0;
+    d.lateFirstLead.reset();
   }
   d.presentation = std::make_unique<QTimer>();
   d.presentation->setSingleShot(true);
@@ -1605,6 +1611,19 @@ void CQtUiHost::PageShown(bool shown, bool late, int64_t targetNs, int64_t shown
     undecided.pop_front();
   if (shown)
     m_impl->lastShownNs = std::max(m_impl->lastShownNs, shownNs);
+  Impl& d = *m_impl;
+  if (targetNs && targetNs == d.firstTargetNs)
+  {
+    ++d.firstAfterStill[d.firstLead][shown ? (late ? 1 : 0) : 2];
+    d.firstTargetNs = 0;
+    d.lateFirstLead = shown && late ? std::optional(d.firstLead) : std::nullopt;
+  }
+  else if (d.lateFirstLead)
+  {
+    if (shown && late)
+      ++d.firstAfterStill[*d.lateFirstLead][3];
+    d.lateFirstLead.reset();
+  }
 }
 
 // A page is shown a refresh after the one before it at the earliest: after a late page, the
@@ -1629,6 +1648,8 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
   if (m_thread)
     info.unscheduledByName = m_thread->UnscheduledByName();
+  std::lock_guard lock(m_impl->undecidedLock);
+  info.firstAfterStill = m_impl->firstAfterStill;
   return info;
 }
 
@@ -1660,10 +1681,15 @@ void CQtUiHost::Impl::Present()
     int64_t timeNs = 0;
     int64_t periodNs = 0;
     presenter->NextPresentation(timeNs, periodNs);
+    std::optional<int64_t> firstLeadNs;
     if (const int64_t lastNs = LastPageShownNs(periodNs); timeNs < lastNs + periodNs / 2)
       timeNs = lastNs + periodNs;
-    else if (timeNs - lastNs > STILL_NS && timeNs - SteadyNs() < PAGE_LEAD_NS)
-      timeNs += periodNs;
+    else if (timeNs - lastNs > STILL_NS)
+    {
+      firstLeadNs = timeNs - SteadyNs();
+      if (*firstLeadNs < PAGE_LEAD_NS)
+        timeNs += periodNs;
+    }
     const int64_t nowMs = timeNs / 1000000 + presentOffsetMs;
     if (nowMs > pageMs)
     {
@@ -1680,6 +1706,12 @@ void CQtUiHost::Impl::Present()
         {
           std::lock_guard lock(undecidedLock);
           undecided.push_back(timeNs);
+          if (firstLeadNs)
+          {
+            const auto& edges = PresentInfo::FIRST_LEAD_EDGES_MS;
+            firstTargetNs = timeNs;
+            firstLead = std::ranges::upper_bound(edges, *firstLeadNs / 1000000) - edges.begin();
+          }
         }
         ++untaken;
         pagesSinceFrame = true;

@@ -10,6 +10,7 @@
 
 #include "QtUiBuffer.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -127,6 +128,11 @@ struct PresentInfo
   //! method; each such call waited for the next one.
   uint64_t unscheduled{0};
   std::map<std::string, uint64_t> unscheduledByName; //!< by IBackend method
+  //! The first pages after a still scene by how long before their presentation they were begun,
+  //! split at FIRST_LEAD_EDGES_MS (those begun under 7 ms before are drawn for the next one),
+  //! then shown on time, late, dropped, and late with the page after them late too.
+  static constexpr std::array<int, 5> FIRST_LEAD_EDGES_MS{3, 5, 7, 9, 12};
+  std::array<std::array<uint64_t, 4>, FIRST_LEAD_EDGES_MS.size() + 1> firstAfterStill{};
 };
 
 //! The scene's texture cache (CTextureCache).

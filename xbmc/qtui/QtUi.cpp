@@ -1145,6 +1145,18 @@ void CQtUi::LogStatistics()
               "frames synced without a page: {}; calls outside a rendezvous={}{}",
               info.published, info.shown, info.late, info.dropped, m_publishing,
               info.syncedWithoutPage, info.unscheduled, calls);
+    std::string first;
+    const auto& edges = PresentInfo::FIRST_LEAD_EDGES_MS;
+    for (size_t i = 0; i < info.firstAfterStill.size(); ++i)
+    {
+      const auto& [onTime, late, dropped, nextLate] = info.firstAfterStill[i];
+      first += i == 0 ? StringUtils::Format(" <{}", edges[0])
+               : i == edges.size() ? StringUtils::Format(" {}+", edges[i - 1])
+                                   : StringUtils::Format(" {}-{}", edges[i - 1], edges[i]);
+      first += StringUtils::Format(" {}/{}({})/{}", onTime, late, nextLate, dropped);
+    }
+    CLog::Log(LOGINFO, "QtUi: first pages after a still scene by lead in ms, on time/late (the "
+              "next page late too)/dropped:{}", first);
     if (const std::string early = EarlyKeys().TakeStatistics(); !early.empty())
       CLog::Log(LOGINFO, "QtUi: early keys {}", early);
   }
