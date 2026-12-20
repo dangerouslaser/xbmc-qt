@@ -445,6 +445,108 @@ void RunTv(SProbe& probe)
   host.CloseWindow(SEARCH);
   probe.advance(600);
   host.DestroyWindow(SEARCH);
+
+  backend.tv.recordings = backend.tv.timers = true;
+  const auto shut = [&](int window)
+  {
+    host.CloseWindow(window);
+    probe.advance(600);
+    host.DestroyWindow(window);
+  };
+  const auto open = [&](int window, const char* name, std::vector<ItemData> items,
+                        const std::string& path)
+  {
+    const std::string url = "media://" + std::to_string(window);
+    MediaWindowState& state = backend.mediaWindows[window];
+    backend.lists[url].items = std::move(items);
+    ++backend.lists[url].generation;
+    state.path = state.directory = path;
+    state.selected = 0;
+    ++state.selectSequence;
+    const bool opened = host.OpenWindow(window, name);
+    probe.settle();
+    backend.actions.clear();
+    backend.builtins.clear();
+    return opened;
+  };
+  const auto keys = [&](std::initializer_list<NavKey> list)
+  {
+    for (const NavKey key : list)
+    {
+      host.SendAction(key, 1, "");
+      probe.settle();
+    }
+  };
+  const auto activated = [&](int window, std::vector<int> wanted)
+  {
+    std::vector<int> got;
+    for (const auto& [url, row, how] : backend.actions)
+      if (url == "media://" + std::to_string(window))
+        got.push_back(row);
+    return got == wanted;
+  };
+  const auto opens = [&](const std::string& builtin)
+  {
+    return backend.builtins.size() == 1 && backend.builtins[0].second == builtin;
+  };
+
+  // Recordings: a title's folder and a recording; Up from the first row is the header.
+  constexpr int RECORDINGS = 10701;
+  ItemData folder = row("pvr://recordings/tv/active/Title/", "Title");
+  folder.isFolder = true;
+  folder.totalEpisodes = 3;
+  ItemData recording = row("pvr://recordings/tv/active/Other.pvr", "Other");
+  recording.startTime = probe.now() - 2 * slot;
+  recording.endTime = probe.now() - slot;
+  check(open(RECORDINGS, "MyPVRRecordings", {folder, recording}, "pvr://recordings/tv/active/"),
+        "the native recordings window opens", host.GetError());
+  keys({NavKey::Select, NavKey::Down, NavKey::Select, NavKey::Up, NavKey::Up, NavKey::Right,
+        NavKey::Select});
+  check(activated(RECORDINGS, {0, 1}) && opens("ActivateWindow(TVTimers)"),
+        "recordings: Enter opens a folder or a recording; Up from the first row is the header",
+        std::to_string(backend.actions.size()) + " actions, " +
+            std::to_string(backend.builtins.size()) + " built-ins");
+  // nothing recorded: the header has the focus
+  shut(RECORDINGS);
+  check(open(RECORDINGS, "MyPVRRecordings", {}, "pvr://recordings/tv/active/"),
+        "the recordings window opens empty", host.GetError());
+  keys({NavKey::Left, NavKey::Select});
+  check(opens("ActivateWindow(TVGuide)"), "with no recordings the header has the focus",
+        std::to_string(backend.builtins.size()) + " built-ins");
+  shut(RECORDINGS);
+
+  // Timers: Kodi's "Add timer..." is the line's button, not a row of the list.
+  constexpr int TIMERS = 10703;
+  const ItemData add = row("pvr://timers/addtimer/", "Add timer...");
+  ItemData timer = row("pvr://timers/tv/timers/1/1", "Timer");
+  timer.startTime = probe.now() + slot;
+  timer.endTime = probe.now() + 2 * slot;
+  timer.timerState = "scheduled";
+  check(open(TIMERS, "MyPVRTimers", {add, timer, timer}, "pvr://timers/tv/timers/"),
+        "the native timers window opens", host.GetError());
+  keys({NavKey::Select, NavKey::Up, NavKey::Select, NavKey::Up, NavKey::Right, NavKey::Select});
+  check(activated(TIMERS, {1, 0}) && opens("ActivateWindow(TVTimerRules)"),
+        "timers: the first timer has the focus; Up is \"Add timer...\", then the header",
+        std::to_string(backend.actions.size()) + " actions, " +
+            std::to_string(backend.builtins.size()) + " built-ins");
+  shut(TIMERS);
+  check(open(TIMERS, "MyPVRTimers", {add}, "pvr://timers/tv/timers/"),
+        "the timers window opens empty", host.GetError());
+  keys({NavKey::Down, NavKey::Select});
+  check(activated(TIMERS, {0}), "with no timers \"Add timer...\" has the focus",
+        std::to_string(backend.actions.size()) + " actions");
+  shut(TIMERS);
+
+  // Timer rules: a rule is a folder of its timers; Enter opens it.
+  constexpr int RULES = 10710;
+  ItemData rule = row("pvr://timers/tv/rules/1/7", "Rule");
+  rule.isFolder = rule.isRule = true;
+  check(open(RULES, "MyPVRTimers", {add, rule}, "pvr://timers/tv/rules/"),
+        "the native timer rules window opens", host.GetError());
+  keys({NavKey::Select});
+  check(activated(RULES, {1}), "Enter on a rule opens it",
+        std::to_string(backend.actions.size()) + " actions");
+  shut(RULES);
 }
 
 } // namespace NATIVE_PROBE
