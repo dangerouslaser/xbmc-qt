@@ -370,6 +370,14 @@ public:
     Up, //!< to a parent of the last one
   };
   Q_ENUM(Navigation)
+  //! A guide search's options, the SEARCH_* bits
+  enum SearchOption
+  {
+    SearchDescription = SEARCH_DESCRIPTION,
+    SearchIgnoreFinished = SEARCH_IGNORE_FINISHED,
+    SearchIgnoreRecordings = SEARCH_IGNORE_RECORDINGS,
+  };
+  Q_ENUM(SearchOption)
 
   explicit CMediaWindow(QObject* parent = nullptr);
   ~CMediaWindow() override;
@@ -449,6 +457,9 @@ public:
   //! The window's filter dialog where it has one, else the keyboard to filter by text
   Q_INVOKABLE void openFilter();
   Q_INVOKABLE void search();
+  //! A PVR search window's guide search for \p text with \p options (SearchOption bits); with
+  //! no text the keyboard asks for it. properties.searchterm and .searchoptions show the search.
+  Q_INVOKABLE void searchGuide(const QString& text, int options);
 
   void Apply(const MediaWindowState& state);
 

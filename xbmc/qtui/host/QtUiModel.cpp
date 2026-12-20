@@ -937,6 +937,11 @@ void CMediaWindow::search()
   Command(MediaCommand::Search);
 }
 
+void CMediaWindow::searchGuide(const QString& text, int options)
+{
+  Command(MediaCommand::SearchGuide, options, text);
+}
+
 void CMediaWindow::setCurrentIndex(int row)
 {
   if (!m_live || row < 0 || row >= m_live->count() || row == m_live->m_currentIndex)

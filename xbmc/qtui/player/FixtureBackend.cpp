@@ -1142,8 +1142,8 @@ void CFixtureBackend::SendMediaCommand(int handle,
     return;
   OpenedList& opened = m_opened[handle];
   MediaWindowState& state = opened.mediaState;
-  static const std::array<std::string, 7> names{"sort",   "order",          "view",  "watched",
-                                                "filter", "open filter", "search"};
+  static const std::array<std::string, 8> names{"sort",   "order",       "view",   "watched",
+                                                "filter", "open filter", "search", "search guide"};
   Log("command " + names[static_cast<int>(command)] + " " + std::to_string(value) +
       (text.empty() ? "" : " " + text));
   switch (command)
@@ -1177,6 +1177,16 @@ void CFixtureBackend::SendMediaCommand(int handle,
     case MediaCommand::Filter:
       state.filter = text;
       break;
+    case MediaCommand::SearchGuide:
+    {
+      // the fixture's rows are the results; only the search shown changes
+      std::erase_if(state.properties, [](const auto& p)
+                    { return p.first == "searchterm" || p.first == "searchoptions"; });
+      state.properties.emplace_back("searchterm", text);
+      state.properties.emplace_back("searchoptions", std::to_string(value));
+      state.list = {state.list.generation + 1, false};
+      return;
+    }
     default:
       return;
   }

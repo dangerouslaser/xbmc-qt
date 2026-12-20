@@ -17,6 +17,7 @@
 #include "ViewHooks.h"
 #include "dialogs/GUIDialogBusy.h"
 #include "guilib/GUIComponent.h"
+#include "guilib/GUIKeyboardFactory.h"
 #include "guilib/GUIMessage.h"
 #include "guilib/GUIWindowManager.h"
 #include "guilib/IGUIContainer.h"
@@ -24,6 +25,8 @@
 #include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
 #include "input/keymaps/keyboard/KeyIDs.h"
+#include "pvr/epg/EpgSearchFilter.h"
+#include "pvr/windows/GUIWindowPVRSearch.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "threads/Thread.h"
@@ -31,6 +34,7 @@
 #include "utils/SortUtils.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
+#include "utils/Variant.h"
 #include "view/GUIViewControl.h"
 #include "view/GUIViewState.h"
 #include "windows/GUIMediaWindow.h"
@@ -148,6 +152,19 @@ void ReadDirectory(SView& entry, const CFileItemList& items, int windowId)
   state.properties.clear();
   for (const auto& [name, value] : items.GetProperties())
     state.properties.emplace_back(name, value.asString());
+  if (const auto* window = dynamic_cast<PVR::CGUIWindowPVRSearchBase*>(Window(windowId)))
+  {
+    // before the first search, a new search's options
+    const auto shown = window->GetSearchFilter();
+    const PVR::CPVREpgSearchFilter fresh(false);
+    const PVR::CPVREpgSearchFilter& filter = shown ? *shown : fresh;
+    const int options = (filter.ShouldSearchInDescription() ? SEARCH_DESCRIPTION : 0) |
+                        (filter.ShouldIgnoreFinishedBroadcasts() ? SEARCH_IGNORE_FINISHED : 0) |
+                        (filter.ShouldIgnorePresentRecordings() ? SEARCH_IGNORE_RECORDINGS : 0);
+    if (shown)
+      state.properties.emplace_back("searchterm", filter.GetSearchTerm());
+    state.properties.emplace_back("searchoptions", std::to_string(options));
+  }
 }
 
 //! As CGUIBaseContainer::UpdateScrollByLetter() makes its letter offsets.
@@ -511,6 +528,30 @@ bool CMediaWindowSource::Command(MediaCommand command, int value, const std::str
     }
     case MediaCommand::OpenFilter:
       return window->OnAction(CAction(ACTION_FILTER));
+    case MediaCommand::SearchGuide:
+    {
+      auto* search = dynamic_cast<PVR::CGUIWindowPVRSearchBase*>(window);
+      if (!search)
+        return false;
+      std::string term = text;
+      if (term.empty())
+      {
+        const auto filter = search->GetSearchFilter();
+        term = filter ? filter->GetSearchTerm() : "";
+        // "Search guide"
+        if (!CGUIKeyboardFactory::ShowAndGetInput(term, CVariant{19142}, false) || term.empty())
+          return false;
+      }
+      search->Search(
+          [&term, value](PVR::CPVREpgSearchFilter& filter)
+          {
+            filter.SetSearchTerm(term);
+            filter.SetSearchInDescription(value & SEARCH_DESCRIPTION);
+            filter.SetIgnoreFinishedBroadcasts(value & SEARCH_IGNORE_FINISHED);
+            filter.SetIgnorePresentRecordings(value & SEARCH_IGNORE_RECORDINGS);
+          });
+      return true;
+    }
   }
   return false;
 }

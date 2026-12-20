@@ -326,7 +326,16 @@ enum class MediaCommand
   Filter, //!< show the items whose labels have text in them
   OpenFilter, //!< open the window's filter: its filter dialog, or else the keyboard
   Search, //!< open the window's search
+  //! a PVR search window's guide search for text, with value's SEARCH_* options; without text,
+  //! the keyboard asks for it
+  SearchGuide,
 };
+
+//! A guide search's options; a PVR search window shows its search as the properties
+//! "searchterm" (none before the first search) and "searchoptions"
+constexpr int SEARCH_DESCRIPTION = 1; //!< in the plot too
+constexpr int SEARCH_IGNORE_FINISHED = 2; //!< not programmes that have ended
+constexpr int SEARCH_IGNORE_RECORDINGS = 4; //!< not those being recorded
 
 //! A media window (videos, music, programs, ...) as its controller last showed it.
 struct MediaWindowState
