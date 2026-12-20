@@ -90,6 +90,29 @@ public:
   //! The row's programmes, as its programmes role has them
   Q_INVOKABLE QVariantList programmesOf(int row) const;
 
+  /*!
+   * \name The row's programmes one field at a time, by index (0..programmeCount()-1), in start
+   * order: for a view that reads them often, as they make no list and no map. Out of range:
+   * 0, -1 or empty.
+   * @{
+   */
+  Q_INVOKABLE int programmeCount(int row) const;
+  //! The first programme that ends after \p time; programmeCount() if none does
+  Q_INVOKABLE int programmeAt(int row, double time) const;
+  //! The index of the programme with that id; -1 if none
+  Q_INVOKABLE int programmeIndex(int row, int id) const;
+  Q_INVOKABLE int programmeId(int row, int i) const;
+  Q_INVOKABLE double programmeStart(int row, int i) const;
+  Q_INVOKABLE double programmeEnd(int row, int i) const;
+  Q_INVOKABLE QString programmeTitle(int row, int i) const;
+  Q_INVOKABLE QString programmeEpisode(int row, int i) const;
+  Q_INVOKABLE QString programmePlot(int row, int i) const;
+  Q_INVOKABLE bool programmePlayable(int row, int i) const;
+  Q_INVOKABLE bool programmeTimer(int row, int i) const;
+  //! A number that changes with the programme's times, title, playable and timer
+  Q_INVOKABLE double programmeStamp(int row, int i) const;
+  //! @}
+
   void Apply(const TvState& state);
   void ApplyGuide(const TvGuide& guide);
 
@@ -106,6 +129,8 @@ Q_SIGNALS:
 
 private:
   int RowOf(int64_t key) const;
+  const std::vector<TvProgramme>* ProgrammesOfRow(int row) const;
+  const TvProgramme* ProgrammeOf(int row, int i) const;
 
   bool m_radio{false};
   bool m_ready{false};

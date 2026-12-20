@@ -16,18 +16,17 @@ FocusScope {
 
     // What the focused row shows, from its delegate.
     readonly property Item row: list.currentItem
-    readonly property var programmes: row ? row.programmes : []
-    readonly property int nowIndex: programmeAt(programmes, now)
-    readonly property var current: nowIndex >= 0 ? programmes[nowIndex] : null
+    readonly property int rowRev: row ? row.rev : 0
+    readonly property int nowIndex: row ? row.nowIndex : -1
+    readonly property var current: row ? row.current : null
 
     property int headerFocus: -1
     property string digits: ""
 
-    function programmeAt(list, time) {
-        for (let i = 0; i < list.length; ++i)
-            if (list[i].start <= time && time < list[i].end)
-                return i
-        return -1
+    // The row's programme on at time; -1 if none
+    function programmeAt(row, time) {
+        const i = tv.programmeAt(row, time)
+        return i < tv.programmeCount(row) && tv.programmeStart(row, i) <= time ? i : -1
     }
     function progress(p) {
         return p ? Math.min(Math.max((now - p.start) / (p.end - p.start), 0), 1) : 0
@@ -369,19 +368,20 @@ FocusScope {
             }
             Repeater {
                 id: next
-                model: win.nowIndex >= 0 ? win.programmes.slice(win.nowIndex + 1, win.nowIndex + 5) : []
+                model: win.nowIndex >= 0 ? Math.min(4, tv.programmeCount(win.row.index) - win.nowIndex - 1) : 0
                 Row {
-                    required property var modelData
+                    required property int index
+                    readonly property int at: win.nowIndex + 1 + index
                     Text {
                         width: 150
-                        text: Style.clockOf(modelData.start)
+                        text: { win.rowRev; return Style.clockOf(tv.programmeStart(win.row.index, parent.at)) }
                         font.family: Style.font
                         font.pixelSize: 24
                         color: Style.dimText
                     }
                     Text {
                         width: 390
-                        text: modelData.title
+                        text: { win.rowRev; return tv.programmeTitle(win.row.index, parent.at) }
                         font.family: Style.font
                         font.pixelSize: 24
                         elide: Text.ElideRight
@@ -442,12 +442,14 @@ FocusScope {
             required property bool archive
             required property bool recording
             required property int guide
-            // read on creation; after a guide answer, by the window's reader
-            property var programmes: []
+            // Its programmes are read from tv by index (rev changes when the
+            // row takes them up): on creation; after a guide answer, by the
+            // window's reader.
+            property int rev: 0
             property bool stale: false
             function fetch() {
                 stale = false
-                programmes = tv.programmesOf(index)
+                ++rev
             }
             onGuideChanged: {
                 stale = true
@@ -455,9 +457,12 @@ FocusScope {
             }
             Component.onCompleted: fetch()
             readonly property bool lit: ListView.isCurrentItem && !groups.open && win.headerFocus < 0
+            readonly property int nowIndex: { rev; return win.programmeAt(index, win.now) }
             readonly property var current: {
-                const i = win.programmeAt(programmes, win.now)
-                return i >= 0 ? programmes[i] : null
+                rev
+                const i = nowIndex
+                return i < 0 ? null : { start: tv.programmeStart(index, i), end: tv.programmeEnd(index, i),
+                                        title: tv.programmeTitle(index, i), plot: tv.programmePlot(index, i) }
             }
             width: list.width
             height: 88

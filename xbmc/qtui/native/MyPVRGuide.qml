@@ -109,26 +109,34 @@ FocusScope {
     // update keeps it; by its time while the row has no such programme. Up
     // and Down keep the time, as Kodi's guide does.
     readonly property Item row: list.currentItem
-    readonly property var programmes: row ? row.programmes : []
     property int focusId: 0
     property real focusTime: now
     readonly property int prog: {
-        const i = programmes.findIndex(p => p.id === focusId)
-        return i >= 0 ? i : programmeAt(programmes, focusTime)
+        if (!row)
+            return -1
+        row.rev
+        const r = row.index, n = tv.programmeCount(r)
+        if (n === 0)
+            return -1
+        const i = tv.programmeIndex(r, focusId)
+        return i >= 0 ? i : Math.min(tv.programmeAt(r, focusTime), n - 1)
     }
-    readonly property var focused: prog >= 0 ? programmes[prog] : null
-    function programmeAt(list, t) {
-        for (let i = 0; i < list.length; ++i)
-            if (t < list[i].end)
-                return i
-        return list.length - 1
+    readonly property var focused: {
+        if (prog < 0)
+            return null
+        row.rev
+        const r = row.index
+        return { id: tv.programmeId(r, prog), start: tv.programmeStart(r, prog),
+                 end: tv.programmeEnd(r, prog), title: tv.programmeTitle(r, prog),
+                 episode: tv.programmeEpisode(r, prog), plot: tv.programmePlot(r, prog),
+                 playable: tv.programmePlayable(r, prog), timer: tv.programmeTimer(r, prog) }
     }
     function focusOn(i) {
-        const p = programmes[i]
-        if (!p)
+        if (!row || i < 0 || i >= tv.programmeCount(row.index))
             return
-        focusId = p.id
-        focusTime = Math.max(p.start, Math.min(focusTime, p.end - 1))
+        const r = row.index
+        focusId = tv.programmeId(r, i)
+        focusTime = Math.max(tv.programmeStart(r, i), Math.min(focusTime, tv.programmeEnd(r, i) - 1))
     }
     function keepVisible() {
         const p = focused
@@ -290,7 +298,7 @@ FocusScope {
         case Qt.Key_Left:
         case Qt.Key_Right:
             if (prog >= 0) {
-                focusOn(Math.min(Math.max(prog + (event.key === Qt.Key_Right ? 1 : -1), 0), programmes.length - 1))
+                focusOn(Math.min(Math.max(prog + (event.key === Qt.Key_Right ? 1 : -1), 0), tv.programmeCount(row.index) - 1))
                 focusTime = focused.start
                 keepVisible()
             }
@@ -559,12 +567,14 @@ FocusScope {
             required property bool archive
             required property bool recording
             required property int guide
-            // read on creation and reuse; after a guide answer, by the filler
-            property var programmes: []
+            // Its programmes are read from tv by index (rev changes when the
+            // row takes them up): on creation and reuse; after a guide
+            // answer, by the filler.
+            property int rev: 0
             property bool stale: false
             function fetch() {
                 stale = false
-                programmes = tv.programmesOf(index)
+                ++rev
                 update()
             }
             readonly property bool current: ListView.isCurrentItem
@@ -577,35 +587,33 @@ FocusScope {
             property var spareLabels: []
             property var pending: []
             property Item litCell: null
+            // pending: indices of the programmes to place
             function update() {
-                const list = programmes
-                const from = win.keptFrom, to = win.keptTo
-                let lo = 0, hi = list.length
-                while (lo < hi) {
-                    const m = (lo + hi) >> 1
-                    if (list[m].end > from)
-                        hi = m
-                    else
-                        lo = m + 1
-                }
+                const row = index, n = tv.programmeCount(row)
+                const to = win.keptTo
+                const a = win.viewTarget, b = win.viewTarget + win.span
                 const kept = {}
-                const todo = []
-                for (let i = lo; i < list.length && list[i].start < to; ++i) {
-                    const p = list[i]
-                    kept[p.id] = true
-                    const c = cells[p.id]
-                    if (!c || c.start !== p.start || c.end !== p.end || c.title !== p.title
-                            || c.playable !== p.playable || c.timer !== p.timer)
-                        todo.push(p)
+                const todo = [], away = []
+                for (let i = tv.programmeAt(row, win.keptFrom); i < n; ++i) {
+                    const start = tv.programmeStart(row, i)
+                    if (start >= to)
+                        break
+                    const id = tv.programmeId(row, i)
+                    kept[id] = true
+                    const c = cells[id]
+                    if (!c || c.stamp !== tv.programmeStamp(row, i)) {
+                        const end = tv.programmeEnd(row, i)
+                        away.push(end <= a ? a - end : start >= b ? start - b : 0)
+                        todo.push(i)
+                    }
                 }
                 for (const id in cells)
                     if (!kept[id])
                         release(id)
                 // what is in view first, then outward from it
-                const a = win.viewTarget, b = win.viewTarget + win.span
-                const away = p => p.end <= a ? a - p.end : p.start >= b ? p.start - b : 0
-                todo.sort((p, q) => away(p) - away(q))
-                pending = todo
+                const order = todo.map((i, k) => k)
+                order.sort((x, y) => away[x] - away[y])
+                pending = order.map(k => todo[k])
                 if (todo.length > 0)
                     win.fill(channel)
             }
@@ -635,31 +643,33 @@ FocusScope {
                 const a = Math.min(win.viewStart, win.viewTarget)
                 const b = Math.max(win.viewStart, win.viewTarget) + win.span
                 for (let i = 0; i < pending.length && (Date.now() < until || win.owed); )
-                    if (!near || pending[i].end > a && pending[i].start < b) {
+                    if (!near || tv.programmeEnd(index, pending[i]) > a && tv.programmeStart(index, pending[i]) < b) {
                         win.owed = false
                         place(pending.splice(i, 1)[0])
                     } else
                         ++i
                 return Date.now() < until || win.owed
             }
-            function place(p) {
-                let c = cells[p.id]
+            function place(i) {
+                const row = index, id = tv.programmeId(row, i)
+                let c = cells[id]
                 if (!c) {
                     c = spare.length > 0 ? spare.pop() : cellMaker.createObject(strip)
-                    cells[p.id] = c
+                    cells[id] = c
                 }
-                c.start = p.start
-                c.end = p.end
-                c.title = p.title
-                c.playable = p.playable
-                c.timer = p.timer
-                c.past = p.end <= win.now
-                c.lit = p.id === litId
+                c.start = tv.programmeStart(row, i)
+                c.end = tv.programmeEnd(row, i)
+                c.title = tv.programmeTitle(row, i)
+                c.playable = tv.programmePlayable(row, i)
+                c.timer = tv.programmeTimer(row, i)
+                c.stamp = tv.programmeStamp(row, i)
+                c.past = c.end <= win.now
+                c.lit = id === litId
                 if (c.lit)
                     litCell = c
                 c.visible = true
                 // a title only where one fits
-                const wide = (p.end - p.start) * win.pxPerMs - 4 - 14 > 48
+                const wide = (c.end - c.start) * win.pxPerMs - 4 - 14 > 48
                 if (wide && !c.label) {
                     c.label = spareLabels.length > 0 ? spareLabels.pop() : labelMaker.createObject(titles)
                     c.label.cell = c
@@ -696,18 +706,14 @@ FocusScope {
                     litCell.lit = true
             }
             // the programme on now
-            readonly property var onNow: {
-                const list = programmes, t = win.now
-                let lo = 0, hi = list.length
-                while (lo < hi) {
-                    const m = (lo + hi) >> 1
-                    if (list[m].end > t)
-                        hi = m
-                    else
-                        lo = m + 1
-                }
-                return lo < list.length && list[lo].start <= t ? list[lo] : null
+            readonly property int onNow: {
+                rev
+                const t = win.now, i = tv.programmeAt(index, t)
+                return i < tv.programmeCount(index) && tv.programmeStart(index, i) <= t ? i : -1
             }
+            readonly property real onNowStart: { rev; return onNow >= 0 ? tv.programmeStart(index, onNow) : 0 }
+            readonly property real onNowEnd: { rev; return onNow >= 0 ? tv.programmeEnd(index, onNow) : 0 }
+            readonly property int onNowId: { rev; return onNow >= 0 ? tv.programmeId(index, onNow) : -1 }
             width: list.width
             height: 72
 
@@ -768,13 +774,13 @@ FocusScope {
                     // on now: how far
                     Rectangle {
                         z: 1
-                        visible: channel.onNow !== null
-                        x: channel.onNow ? (channel.onNow.start - win.origin) * win.pxPerMs : 0
+                        visible: channel.onNow >= 0
+                        x: channel.onNow >= 0 ? (channel.onNowStart - win.origin) * win.pxPerMs : 0
                         y: parent.height - 4
-                        width: channel.onNow ? Math.max(Math.min((win.now - channel.onNow.start) * win.pxPerMs,
-                                                                 (channel.onNow.end - channel.onNow.start) * win.pxPerMs - 4), 0) : 0
+                        width: channel.onNow >= 0 ? Math.max(Math.min((win.now - channel.onNowStart) * win.pxPerMs,
+                                                                      (channel.onNowEnd - channel.onNowStart) * win.pxPerMs - 4), 0) : 0
                         height: 4
-                        color: channel.onNow && channel.onNow.id === channel.litId ? Style.text : Style.accent
+                        color: channel.onNow >= 0 && channel.onNowId === channel.litId ? Style.text : Style.accent
                     }
                     Item {
                         id: titles
@@ -792,6 +798,7 @@ FocusScope {
             property real start
             property real end
             property string title
+            property real stamp: -1
             property bool playable
             property bool timer
             property bool past

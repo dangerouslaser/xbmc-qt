@@ -12,6 +12,8 @@
 #include "QtUiState.h"
 
 #include <algorithm>
+#include <functional>
+#include <string>
 #include <utility>
 
 #include <QtCore/QVariantMap>
@@ -206,6 +208,107 @@ QVariantList CTvModel::programmesOf(int row) const
       list.append(ProgrammeMap(programme));
   }
   return list;
+}
+
+const std::vector<TvProgramme>* CTvModel::ProgrammesOfRow(int row) const
+{
+  if (row < 0 || row >= count())
+    return nullptr;
+  const auto it = m_programmes.find(m_state.channels[row].key);
+  return it != m_programmes.end() ? &it->second : nullptr;
+}
+
+const TvProgramme* CTvModel::ProgrammeOf(int row, int i) const
+{
+  const std::vector<TvProgramme>* programmes = ProgrammesOfRow(row);
+  return programmes && i >= 0 && i < static_cast<int>(programmes->size()) ? &(*programmes)[i]
+                                                                           : nullptr;
+}
+
+int CTvModel::programmeCount(int row) const
+{
+  const std::vector<TvProgramme>* programmes = ProgrammesOfRow(row);
+  return programmes ? static_cast<int>(programmes->size()) : 0;
+}
+
+int CTvModel::programmeAt(int row, double time) const
+{
+  const std::vector<TvProgramme>* programmes = ProgrammesOfRow(row);
+  if (!programmes)
+    return 0;
+  const auto it = std::ranges::upper_bound(*programmes, static_cast<int64_t>(time), {},
+                                           &TvProgramme::end);
+  return static_cast<int>(it - programmes->begin());
+}
+
+int CTvModel::programmeIndex(int row, int id) const
+{
+  const std::vector<TvProgramme>* programmes = ProgrammesOfRow(row);
+  if (!programmes)
+    return -1;
+  const auto it = std::ranges::find(*programmes, static_cast<unsigned int>(id), &TvProgramme::id);
+  return it != programmes->end() ? static_cast<int>(it - programmes->begin()) : -1;
+}
+
+int CTvModel::programmeId(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme ? static_cast<int>(programme->id) : 0;
+}
+
+double CTvModel::programmeStart(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme ? static_cast<double>(programme->start) : 0;
+}
+
+double CTvModel::programmeEnd(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme ? static_cast<double>(programme->end) : 0;
+}
+
+QString CTvModel::programmeTitle(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme ? QString::fromStdString(programme->title) : QString();
+}
+
+QString CTvModel::programmeEpisode(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme ? QString::fromStdString(programme->episode) : QString();
+}
+
+QString CTvModel::programmePlot(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme ? QString::fromStdString(programme->plot) : QString();
+}
+
+bool CTvModel::programmePlayable(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme && programme->playable;
+}
+
+bool CTvModel::programmeTimer(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  return programme && programme->timer;
+}
+
+double CTvModel::programmeStamp(int row, int i) const
+{
+  const TvProgramme* programme = ProgrammeOf(row, i);
+  if (!programme)
+    return -1;
+  size_t hash = std::hash<std::string>{}(programme->title);
+  for (const int64_t value : {programme->start, programme->end,
+                              int64_t{programme->playable} | int64_t{programme->timer} << 1})
+    hash = hash * 1000003 ^ std::hash<int64_t>{}(value);
+  // exact as a double
+  return static_cast<double>(hash & ((uint64_t{1} << 53) - 1));
 }
 
 int CTvModel::RowOf(int64_t key) const

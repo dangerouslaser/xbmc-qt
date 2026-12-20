@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <sys/stat.h>
+#include <utility>
 
 using namespace KODI::QTUI;
 
@@ -66,6 +67,15 @@ FocusScope {
                 break
             case "want":
                 tv.want(0, 5, 1000, 5000)
+                break
+            case "fields":
+                root.log("fields", [tv.programmeCount(1), tv.programmeAt(1, 3500), tv.programmeAt(1, 99999),
+                                    tv.programmeIndex(1, 13), tv.programmeIndex(1, 99),
+                                    tv.programmeId(1, 1), tv.programmeStart(1, 1), tv.programmeEnd(1, 1),
+                                    tv.programmeTitle(1, 1), tv.programmePlayable(1, 1), tv.programmeTimer(1, 1),
+                                    tv.programmeId(1, 9), "[" + tv.programmeTitle(1, 9) + "]",
+                                    tv.programmeCount(2), tv.programmeCount(7)].join("|"))
+                root.log("stamps", [tv.programmeStamp(1, 0), tv.programmeStamp(1, 1)].join("|"))
                 break
             case "group":
                 tv.group = 2
@@ -172,6 +182,17 @@ void RunTv(SProbe& probe)
         "each row gets its channel's programmes in that time",
         Join(Logs(backend, "programmes")));
 
+  const auto fields = [&]
+  {
+    backend.builtins.clear();
+    host.SendAction(NavKey::None, 1, "fields");
+    const std::vector<std::string> f = Logs(backend, "fields"), s = Logs(backend, "stamps");
+    return std::pair{f.empty() ? std::string() : f.back(), s.empty() ? std::string() : s.back()};
+  };
+  const auto [fieldsBefore, stampsBefore] = fields();
+  check(fieldsBefore == "2|1|2|-1|-1|12|3000|4000|B2|false|false|0|[]|0|0",
+        "a row's programmes read one field at a time, as the role has them", fieldsBefore);
+
   // An update of the guide changes that row's programmes in place: no row is made again, and
   // the view keeps its focus and scroll.
   host.SendAction(NavKey::None, 1, "scroll");
@@ -186,6 +207,14 @@ void RunTv(SProbe& probe)
         "a guide update changes the row's programmes in place",
         Join(Logs(backend, "programmes")) + " made " + Join(Logs(backend, "made")));
   check(report() == before, "a guide update keeps the view's focus and scroll", report());
+  const auto [fieldsAfter, stampsAfter] = fields();
+  const auto stamp = [](const std::string& stamps, bool second)
+  { return second ? stamps.substr(stamps.find('|') + 1) : stamps.substr(0, stamps.find('|')); };
+  check(fieldsAfter == "3|1|3|2|-1|12|3000|4000|B2 (moved)|false|false|0|[]|0|0" &&
+            stamp(stampsAfter, false) == stamp(stampsBefore, false) &&
+            stamp(stampsAfter, true) != stamp(stampsBefore, true),
+        "after a guide update the fields are the new ones, and only a changed programme's stamp changes",
+        fieldsAfter + " stamps " + stampsBefore + " -> " + stampsAfter);
 
   // A channel's own change (now recording) is a change of its row, not a reset.
   backend.builtins.clear();
