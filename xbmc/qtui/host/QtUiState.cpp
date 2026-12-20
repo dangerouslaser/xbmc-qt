@@ -301,7 +301,8 @@ void CKodiSystem::Notify()
 
 QObject* CKodiAddons::status(const QString& addonId)
 {
-  return m_hub.AddonEntry(addonId);
+  // a binding may ask on a frame, between rendezvous
+  return m_hub.AddonEntry(addonId, true);
 }
 
 // Kodi.volume
@@ -1076,18 +1077,35 @@ CWindowEntry* CStateHub::WindowEntry(const QString& window)
   return entry;
 }
 
-CAddonEntry* CStateHub::AddonEntry(const QString& addonId)
+CAddonEntry* CStateHub::AddonEntry(const QString& addonId, bool later)
 {
   const StateKey key{StateKeyKind::Addon, {}, addonId.toStdString()};
   if (key.key.empty())
     return nullptr;
+  const auto watch = [this, key](CAddonEntry* entry)
+  {
+    entry->Apply(Watch(key));
+    entry->Notify();
+  };
   auto it = m_addonEntries.find(key);
   if (it != m_addonEntries.end())
+  {
+    if (!later && std::erase(m_addonsLater, it->second))
+      watch(it->second);
     return it->second;
+  }
   auto* entry = Owned(new CAddonEntry(key, this));
-  entry->Apply(Watch(key));
-  entry->Notify();
   m_addonEntries.emplace(key, entry);
+  if (later && m_backend &&
+      m_backend->Later(
+          [hub = QPointer<CStateHub>(this), entry, watch]
+          {
+            if (hub && std::erase(hub->m_addonsLater, entry))
+              watch(entry);
+          }))
+    m_addonsLater.push_back(entry);
+  else
+    watch(entry);
   return entry;
 }
 

@@ -786,7 +786,9 @@ public:
   //! The entry of a watched value, made and watched on first use.
   CStateEntry* Entry(const StateKey& key);
   CWindowEntry* WindowEntry(const QString& window);
-  CAddonEntry* AddonEntry(const QString& addonId);
+  //! \param later between rendezvous, the watch starts at the next one; until then the entry
+  //!        is not installed and not enabled
+  CAddonEntry* AddonEntry(const QString& addonId, bool later = false);
 
   //! Count a user of a domain that is read only while used.
   void Subscribe(uint32_t domain, int delta);
@@ -855,6 +857,7 @@ private:
   std::vector<CStateEntry*> m_changedEntries;
   std::vector<CWindowEntry*> m_changedWindows;
   std::vector<CAddonEntry*> m_changedAddons;
+  std::vector<CAddonEntry*> m_addonsLater; //!< made between rendezvous, watched at the next
 
   std::map<int, QPointer<CTvModel>> m_tvs;
   std::map<int, QPointer<CItemListModel>> m_lists;

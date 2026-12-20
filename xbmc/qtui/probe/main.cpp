@@ -1883,6 +1883,16 @@ Item {
     property bool itemsActive: false
     WindowItems { control: 50; active: root.itemsActive }
     Timer { running: root.itemsAsk; interval: 50; onTriggered: root.itemsActive = true }
+    // An add-on's status a timer asks for, and what it said then
+    property bool addonAsk: false
+    property var addon: null
+    property var addonAtOnce
+    Timer {
+        running: root.addonAsk; interval: 50
+        onTriggered: { root.addon = Kodi.addons.status("script.probe"); root.addonAtOnce = root.addon.enabled }
+    }
+    property bool addonReport: false
+    onAddonReportChanged: Kodi.execute("addon " + root.addonAtOnce + " " + root.addon.enabled)
     property bool report: false
     onReportChanged: Kodi.execute("report " + root.madeValue + " " + (made.object ? made.object.value : null)
                                   + " [" + root.askedPlot + "] [" + root.plot + "]")
@@ -2430,6 +2440,18 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
         "waiting for it",
         std::to_string(itemsEarly) + " opened before it, " + std::to_string(itemsOpened) +
             " after; " + std::to_string(itemsWaits) + " calls waited");
+
+  backend.native.state.Set("addon.enabled.script.probe", "true", now);
+  const auto [watchedEarly, watched, addonWaits] =
+      between("addonAsk", [&] { return static_cast<int>(backend.native.state.Watched()); });
+  host.SetRootProperty("addonReport", true);
+  const std::string addonReport =
+      backend.native.builtins.empty() ? std::string() : backend.native.builtins.back().second;
+  Check(watchedEarly == 0 && watched == 1 && addonWaits == 0 && addonReport == "addon false true",
+        "an add-on's status asked for between calls is not enabled at once and Kodi's after the "
+        "driver's next call, the Qt thread not waiting for it",
+        std::to_string(watchedEarly) + " watched before it, " + std::to_string(watched) +
+            " after; " + std::to_string(addonWaits) + " calls waited; " + addonReport);
 
   const auto [closedEarly, closed, closeWaits] =
       between("leave", [&] { return backend.native.closed; });
