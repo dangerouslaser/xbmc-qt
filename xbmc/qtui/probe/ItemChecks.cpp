@@ -1136,6 +1136,46 @@ void RunChangedRows(SProbe& probe)
             !ChangedRows(had, other, row) && !ChangedRows(had, std::vector<ItemData>{}, row),
         "a list read again with other keys, in another order or of another length is a new list",
         "");
+
+  // Library items listed again come without art until the thumb loader fills them.
+  for (ItemData& item : had)
+    item.art = {{"poster", "image://" + item.key + "/poster"}};
+  const auto relisted = [&](const std::vector<ItemRow>& loaded, const std::vector<bool>& filled)
+  {
+    std::vector<ItemData> rows = had;
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+      ItemData& item = rows[i];
+      item.art = filled[i] ? loaded[i].art : ItemArt{};
+      HoldArt(item, filled[i], &had[i]);
+    }
+    return ChangedRows(had, rows, row);
+  };
+  std::vector<ItemRow> loaded(had.begin(), had.end());
+  const std::vector<bool> none(had.size(), false);
+  const std::vector<bool> all(had.size(), true);
+  const auto waiting = relisted(loaded, none);
+  const auto unchanged = relisted(loaded, all);
+  loaded[0].art = {{"poster", "image://other"}};
+  loaded[2].art = {};
+  const auto art = relisted(loaded, all);
+  had[0].art = loaded[0].art;
+  had[2].art = loaded[2].art;
+  const auto after = relisted(loaded, all);
+  check(waiting && waiting->empty() && unchanged && unchanged->empty() && art &&
+            *art == std::vector<size_t>{0, 2} && after && after->empty(),
+        "a library item listed again keeps its art until the loader fills it, then sends a "
+        "changed or removed art once",
+        "");
+
+  ItemData added = Row(9);
+  HoldArt(added, false, nullptr);
+  ItemData kept = had[1];
+  kept.art = {};
+  HoldArt(kept, true, &had[1]);
+  check(added.art.empty() && kept.art.empty(),
+        "an item the loader has not filled with no row before, or filled with no art, has none",
+        "");
 }
 
 void RunItems(SProbe& probe)

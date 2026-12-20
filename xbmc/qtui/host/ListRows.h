@@ -41,4 +41,15 @@ std::optional<std::vector<size_t>> ChangedRows(const Rows& had, const Rows& next
   return changed;
 }
 
+/*!
+ * \brief A library item listed again has no art until Kodi's thumb loader has been at it. Until
+ * then its row keeps the art of \p had, the row of the same key read before, so the art is not
+ * sent away and back; once \p filled, the row has the art the loader found, none included.
+ */
+inline void HoldArt(ItemRow& row, bool filled, const ItemRow* had)
+{
+  if (!filled && had)
+    row.art = had->art;
+}
+
 } // namespace KODI::QTUI

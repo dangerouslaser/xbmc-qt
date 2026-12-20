@@ -70,6 +70,7 @@
 #include "utils/URIUtils.h"
 #include "utils/XBMCTinyXML.h"
 #include "utils/log.h"
+#include "video/VideoInfoTag.h"
 #include "windowing/GraphicContext.h"
 #include "windows/GUIMediaWindow.h"
 #include "windowing/WinSystem.h"
@@ -80,11 +81,23 @@
 #include <cstring>
 #include <iterator>
 #include <optional>
+#include <string_view>
+#include <unordered_map>
 
 using namespace KODI::QTUI;
 
 namespace
 {
+
+//! A library video item whose art Kodi's thumb loader has yet to fill.
+bool ArtPending(const CGUIListItem& listItem)
+{
+  if (!listItem.IsFileItem())
+    return false;
+  const auto& item = static_cast<const CFileItem&>(listItem);
+  return item.HasVideoInfoTag() && item.GetVideoInfoTag()->m_iDbId > -1 &&
+         !item.GetProperty("libraryartfilled").asBoolean();
+}
 
 const std::string& TypeName(CGUIControl::GUICONTROLTYPES type)
 {
@@ -935,7 +948,10 @@ void CGuilibBackend::UpdateRows(StateBatch& batch, bool playing)
             (!readPlaying || IsPlaying(*row.item, list.windowId) == row.sent.isPlaying))
           continue;
         row.generation = row.item->GetInfoGeneration();
-        ReadRow(*row.item, list.windowId, row.sent);
+        ItemRow read;
+        ReadRow(*row.item, list.windowId, read);
+        HoldArt(read, !ArtPending(*row.item), &row.sent);
+        row.sent = std::move(read);
         list.handover.reset();
       }
     }
@@ -948,6 +964,7 @@ bool CGuilibBackend::ReadAgain(List& list, int handle, size_t row, StateBatch& b
   RowUpdate update{handle, list.rowsGeneration, static_cast<int>(row), {}};
   list.rows[row].generation = item.GetInfoGeneration();
   ReadRow(item, list.windowId, update.item);
+  HoldArt(update.item, !ArtPending(item), &list.rows[row].sent);
   if (!details && update.item == list.rows[row].sent)
     return false;
   list.rows[row].sent = update.item;
@@ -1086,7 +1103,8 @@ void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
 
 void CGuilibBackend::PrepareLists()
 {
-  m_retired.clear();
+  constexpr size_t RETIRED_PER_FRAME = 512;
+  m_retired.resize(m_retired.size() - std::min(m_retired.size(), RETIRED_PER_FRAME));
   const uint32_t changes = TakeRowChanges();
   if (changes & STATE_MEDIA_WINDOW)
     UpdateMediaWindows(m_prepared);
@@ -1112,14 +1130,31 @@ void CGuilibBackend::PrepareLists()
   }
 }
 
+void CGuilibBackend::Retire(std::vector<Row>& rows)
+{
+  std::ranges::move(rows, std::back_inserter(m_retired));
+  rows.clear();
+}
+
 void CGuilibBackend::ReadMediaRows(List& list, int handle, StateBatch& batch)
 {
+  const std::vector<Row>& before = list.next ? *list.next : list.rows;
+  std::unordered_map<std::string_view, const ItemRow*> had;
   std::vector<Row> rows;
   rows.reserve(list.items.size());
   for (const auto& item : list.items)
   {
     Row& row = rows.emplace_back(Row{item, item->GetInfoGeneration(), {}});
     ReadRow(*item, list.windowId, row.sent);
+    if (!ArtPending(*item))
+      continue;
+    if (had.empty())
+    {
+      for (const Row& old : before)
+        had.emplace(old.sent.key, &old.sent);
+    }
+    const auto it = had.find(row.sent.key);
+    HoldArt(row.sent, false, it != had.end() ? it->second : nullptr);
   }
 
   // The same items listed again, as after playback, stay the list the scene has: it is sent
@@ -1144,6 +1179,7 @@ void CGuilibBackend::ReadMediaRows(List& list, int handle, StateBatch& batch)
       {
         for (const size_t i : *changed)
           batch.rows.push_back({handle, list.rowsGeneration, static_cast<int>(i), rows[i].sent});
+        Retire(list.rows);
         list.rows = std::move(rows);
         return;
       }
@@ -1196,7 +1232,7 @@ std::vector<ItemRow> CGuilibBackend::GetListItems(int handle)
   {
     if (list->next)
     {
-      m_retired.push_back(std::move(list->rows));
+      Retire(list->rows);
       list->rows = std::move(*list->next);
       list->next.reset();
       list->rowsGeneration = list->generation;

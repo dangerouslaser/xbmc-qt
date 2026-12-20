@@ -275,9 +275,11 @@ private:
   std::unique_ptr<CStateTracker> m_state;
   //! Media window states and row updates PrepareLists() read, for TakeStateChanges()
   StateBatch m_prepared;
-  //! Rows GetListItems() replaced, freed by PrepareLists(): their items may be the last
+  //! Rows replaced, freed by PrepareLists() a few a frame: their items may be the last
   //! references to a directory's CFileItems
-  std::vector<std::vector<Row>> m_retired;
+  std::vector<Row> m_retired;
+  //! Moves a list's rows to m_retired.
+  void Retire(std::vector<Row>& rows);
   SubtitleState m_subtitles;
   bool m_subtitlesChanged{false};
 
