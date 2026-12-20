@@ -774,7 +774,10 @@ void CStateTracker::ReadPlayerDetails(StateBatch& batch)
       auto url = IMAGE_FILES::CImageFileURL::FromFile(file, "video");
       url.AddOption("chapter", std::to_string(i + 1));
       if (offsetMs > 0)
+      {
         url.AddOption("offset", std::to_string(offsetMs));
+        url.AddOption("end", std::to_string(endMs));
+      }
       details.chapters[i].thumb = url.ToCacheKey();
     }
 

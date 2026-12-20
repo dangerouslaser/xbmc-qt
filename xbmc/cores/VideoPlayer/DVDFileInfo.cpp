@@ -100,10 +100,14 @@ bool CDVDFileInfo::SeekAndDecodeFirstPicture(CDVDDemux& demuxer,
                                              int videoStream,
                                              int64_t seekTo_ms,
                                              VideoPicture& picture,
-                                             int& packetsTried)
+                                             int& packetsTried,
+                                             bool backwards,
+                                             int64_t before_ms)
 {
-  if (!demuxer.SeekTime(static_cast<double>(seekTo_ms), true))
+  if (!demuxer.SeekTime(static_cast<double>(seekTo_ms), backwards))
     return false;
+
+  bool first = true;
 
   CDVDVideoCodec::VCReturn iDecoderState = CDVDVideoCodec::VC_NONE;
 
@@ -121,6 +125,17 @@ bool CDVDFileInfo::SeekAndDecodeFirstPicture(CDVDDemux& demuxer,
       CDVDDemuxUtils::FreeDemuxPacket(pPacket);
       continue;
     }
+
+    if (first && before_ms > 0)
+    {
+      const double time = pPacket->pts != DVD_NOPTS_VALUE ? pPacket->pts : pPacket->dts;
+      if (time == DVD_NOPTS_VALUE || DVD_TIME_TO_MSEC(time) >= before_ms)
+      {
+        CDVDDemuxUtils::FreeDemuxPacket(pPacket);
+        return false;
+      }
+    }
+    first = false;
 
     codec.AddData(*pPacket);
     CDVDDemuxUtils::FreeDemuxPacket(pPacket);
@@ -452,7 +467,8 @@ std::unique_ptr<CTexture> PictureToTexture(const VideoPicture& picture, const CD
 
 std::unique_ptr<CTexture> CDVDFileInfo::ExtractThumbToTexture(const CFileItem& fileItem,
                                                               int chapterNumber,
-                                                              int offsetMs)
+                                                              int offsetMs,
+                                                              int64_t chapterEndMs)
 {
   if (!CanExtract(fileItem))
     return {};
@@ -534,8 +550,18 @@ std::unique_ptr<CTexture> CDVDFileInfo::ExtractThumbToTexture(const CFileItem& f
                  redactPath);
 
       VideoPicture picture = {};
-      if (SeekAndDecodeFirstPicture(*demuxer, *pVideoCodec, nVideoStream, nSeekTo, picture,
-                                    packetsTried))
+      // Past the chapter's start, the keyframe at or before it can be the chapter's first; the
+      // one after it is taken if it is still in the chapter.
+      bool forward = false;
+      if (seekToChapter && offsetMs > 0 && chapterEndMs > nSeekTo)
+      {
+        forward = SeekAndDecodeFirstPicture(*demuxer, *pVideoCodec, nVideoStream, nSeekTo,
+                                            picture, packetsTried, false, chapterEndMs);
+        if (!forward)
+          pVideoCodec->Reset();
+      }
+      if (forward || SeekAndDecodeFirstPicture(*demuxer, *pVideoCodec, nVideoStream, nSeekTo,
+                                               picture, packetsTried))
         result = PictureToTexture(picture, hint);
       else
         CLog::LogF(LOGDEBUG, "decode failed in {} after {} packets.", redactPath, packetsTried);

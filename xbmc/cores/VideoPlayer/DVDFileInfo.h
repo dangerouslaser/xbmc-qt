@@ -26,16 +26,20 @@ struct VideoPicture;
 class CDVDFileInfo
 {
 public:
-  //! \p offsetMs: how far past the chapter's start, when \p chapterNumber is given
+  //! \p offsetMs: how far past the chapter's start, when \p chapterNumber is given;
+  //! \p chapterEndMs: where that chapter ends, 0 if not known
   static std::unique_ptr<CTexture> ExtractThumbToTexture(const CFileItem& fileItem,
                                                          int chapterNumber = 0,
-                                                         int offsetMs = 0);
+                                                         int offsetMs = 0,
+                                                         int64_t chapterEndMs = 0);
 
   /*!
    * @brief Seek the demuxer to a position and decode the first picture that is not dropped.
    * @param seekTo_ms position to seek to, in milliseconds
    * @param[out] picture the decoded picture
    * @param[out] packetsTried incremented once per packet read
+   * @param backwards seek to the keyframe at or before \p seekTo_ms, else at or after it
+   * @param before_ms if not 0, fail when the first video packet is not before this position
    * @return true when a picture was decoded
    */
   static bool SeekAndDecodeFirstPicture(CDVDDemux& demuxer,
@@ -43,7 +47,9 @@ public:
                                         int videoStream,
                                         int64_t seekTo_ms,
                                         VideoPicture& picture,
-                                        int& packetsTried);
+                                        int& packetsTried,
+                                        bool backwards = true,
+                                        int64_t before_ms = 0);
 
   /*!
    * @brief Can a thumbnail image and file stream details be extracted from this file item?
