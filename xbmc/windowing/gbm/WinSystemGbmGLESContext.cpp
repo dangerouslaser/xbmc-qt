@@ -249,7 +249,7 @@ bool CWinSystemGbmGLESContext::SetFullScreen(bool fullScreen,
 namespace
 {
 // Debugging: the rows of a linear scanout buffer the display shows, written as they are.
-void DumpScanout(gbm_bo* bo, const std::string& path)
+void DumpScanout(gbm_bo* bo, int64_t pts, const std::string& path)
 {
   const int fd = bo ? gbm_bo_get_fd(bo) : -1;
   if (fd < 0)
@@ -268,10 +268,70 @@ void DumpScanout(gbm_bo* bo, const std::string& path)
     ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
     fclose(file);
   }
-  CLog::Log(LOGINFO, "Scanout dump: {} {}", path, file ? "written" : "failed");
+  CLog::Log(LOGINFO, "Scanout dump: {} {} (pts={})", path, file ? "written" : "failed", pts);
   if (map != MAP_FAILED)
     munmap(map, size);
   close(fd);
+}
+
+// A tiled one's planes (new descriptors, closed by DumpScanoutGL): the CPU cannot read its layout.
+CEGLImage::EglAttrs ScanoutPlanes(gbm_bo* bo)
+{
+  CEGLImage::EglAttrs attrs;
+  attrs.width = static_cast<int>(gbm_bo_get_width(bo));
+  attrs.height = static_cast<int>(gbm_bo_get_height(bo));
+  attrs.format = gbm_bo_get_format(bo);
+  const int planes = gbm_bo_get_plane_count(bo);
+  for (int i = 0; i < std::min(planes, CEGLImage::MAX_NUM_PLANES); ++i)
+    attrs.planes[i] = {gbm_bo_get_fd_for_plane(bo, i), static_cast<int>(gbm_bo_get_offset(bo, i)),
+                       static_cast<int>(gbm_bo_get_stride_for_plane(bo, i)), gbm_bo_get_modifier(bo)};
+  return attrs;
+}
+
+// Read through GL in the same bytes as DumpScanout: imported with its modifier and read back from
+// a framebuffer. The GL context must be current.
+void DumpScanoutGL(EGLDisplay display, const CEGLImage::EglAttrs& attrs, int64_t pts,
+                   const std::string& path)
+{
+  CEGLImage image(display);
+  std::vector<uint8_t> pixels;
+  GLint framebuffer = 0, texture = 0;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+  GLuint tex = 0, fbo = 0;
+  if (attrs.planes[0].fd >= 0 && image.CreateImage(attrs))
+  {
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    image.UploadImage(GL_TEXTURE_2D);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+    {
+      pixels.resize(size_t{4} * attrs.width * attrs.height);
+      glReadPixels(0, 0, attrs.width, attrs.height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+      // RGBA to XRGB8888's bytes (B, G, R, X)
+      for (size_t i = 0; i < pixels.size(); i += 4)
+        std::swap(pixels[i], pixels[i + 2]);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    image.DestroyImage();
+  }
+  for (const auto& plane : attrs.planes)
+    if (plane.fd >= 0)
+      close(plane.fd);
+  FILE* file = !pixels.empty() ? fopen(path.c_str(), "wb") : nullptr;
+  if (file)
+  {
+    fwrite(pixels.data(), 1, pixels.size(), file);
+    fclose(file);
+  }
+  CLog::Log(LOGINFO, "Scanout dump: {} {} (pts={}, modifier {:#x}, through GL)", path,
+            file ? "written" : "failed", pts, attrs.planes[0].modifier);
 }
 } // namespace
 
@@ -334,6 +394,13 @@ void CWinSystemGbmGLESContext::PresentRender(bool rendered, bool videoLayer)
       CWinSystemGbm::OnResetDisplay();
     }
   };
+
+  {
+    std::unique_lock lock(m_scanoutDumpLock);
+    if (m_scanoutDumpPlanes)
+      DumpScanoutGL(GetEGLDisplay(), *std::exchange(m_scanoutDumpPlanes, {}), m_scanoutDumpPts,
+                    std::exchange(m_scanoutDump, {}));
+  }
 
   if (m_presenter)
   {
@@ -566,8 +633,22 @@ bool CWinSystemGbmGLESContext::PresentDVFrame()
     if (presented)
     {
       std::unique_lock lock(m_scanoutDumpLock);
-      if (!m_scanoutDump.empty())
-        DumpScanout(m_dvBridge->GetPrivateScanout(), std::exchange(m_scanoutDump, {}));
+      int64_t pts = 0;
+      gbm_bo* bo = m_dvBridge->GetPrivateScanout(&pts);
+      const uint64_t modifier = bo ? gbm_bo_get_modifier(bo) : DRM_FORMAT_MOD_INVALID;
+      if (bo && !m_scanoutDump.empty() && !m_scanoutDumpPlanes)
+      {
+        if (modifier == DRM_FORMAT_MOD_LINEAR || modifier == DRM_FORMAT_MOD_INVALID)
+          DumpScanout(bo, pts, std::exchange(m_scanoutDump, {}));
+        // GL is the main thread's: it reads the presenter's picture in its next PresentRender
+        else if (m_presenter && m_presenter->OnPresenterThread())
+        {
+          m_scanoutDumpPlanes = ScanoutPlanes(bo);
+          m_scanoutDumpPts = pts;
+        }
+        else
+          DumpScanoutGL(GetEGLDisplay(), ScanoutPlanes(bo), pts, std::exchange(m_scanoutDump, {}));
+      }
     }
     if (packetStaged)
       TunnelHDR10PlusPresented(presented);

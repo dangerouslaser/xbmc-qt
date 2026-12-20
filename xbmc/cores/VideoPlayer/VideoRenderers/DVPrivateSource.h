@@ -44,6 +44,7 @@ public:
    * without waiting for its flip (CDRMAtomic::FlipPageTransactional). */
   void Presented(bool success, bool queued = false);
   gbm_bo* ScanoutBuffer() const;
+  int64_t ScanoutPts() const { return m_preparedPts; }
   /* The enhancement layer upscaling of this adapter's engine: read from the
    * setting once, before the engine starts, and kept while that engine lives.
    * The chroma siting chosen for each picture and the engine's contract must

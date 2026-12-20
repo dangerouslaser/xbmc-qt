@@ -76,7 +76,8 @@ public:
                     bool flipY, float saturation, unsigned gamma, bool wideColour);
   // queued: the display took the picture without waiting for its flip.
   bool Presented(bool success, bool queued = false);
-  gbm_bo* GetPrivateScanout();
+  // pts: the picture's, when asked for
+  gbm_bo* GetPrivateScanout(int64_t* pts = nullptr);
   bool DisplayReplaced();
   // The last PrepareHardware() failed because the engine could not import the GUI buffer.
   bool TakeOverlayRefused();

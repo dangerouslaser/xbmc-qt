@@ -276,10 +276,11 @@ bool CDVBridgeGLES::PackGraphics(unsigned int guiTexture, unsigned int framebuff
   return m_packed || Failure("graphics-pack");
 }
 
-gbm_bo* CDVBridgeGLES::GetPrivateScanout()
+gbm_bo* CDVBridgeGLES::GetPrivateScanout(int64_t* pts)
 {
   if (!m_sourceFrame || !m_prepared || !m_source) return nullptr;
   auto* bo = m_source->ScanoutBuffer();
+  if (pts) *pts = m_source->ScanoutPts();
   if (bo) m_packed = true;
   return bo;
 }

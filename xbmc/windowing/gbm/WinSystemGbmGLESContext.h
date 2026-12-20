@@ -13,6 +13,7 @@
 #include "WinSystemGbmEGLContext.h"
 #include "cores/VideoPlayer/VideoRenderers/FrameBufferObject.h"
 #include "rendering/gles/RenderSystemGLES.h"
+#include "utils/EGLImage.h"
 #include "utils/EGLUtils.h"
 
 #include <EGL/egl.h>
@@ -304,6 +305,9 @@ private:
   unsigned char m_dvPlainVideo = 0;
   std::mutex m_scanoutDumpLock;
   std::string m_scanoutDump;
+  // A tiled picture the presenter thread committed, for the main thread to read
+  std::optional<CEGLImage::EglAttrs> m_scanoutDumpPlanes;
+  int64_t m_scanoutDumpPts = 0;
 
   // The GUI as the engine is given it (its buffer, or none when empty).
   DVPrivateOverlay GuiOverlay(unsigned slot, bool empty, uint64_t writes) const;
