@@ -314,6 +314,7 @@ void CGuilibBackend::UnloadSkin()
   m_windowManager.RemoveMsgTarget(this);
   m_posted.clear();
   m_lists.clear();
+  m_parked.clear();
   m_itemLabels.clear();
   m_bools.clear();
   m_boolHandles.clear();
@@ -837,9 +838,18 @@ int CGuilibBackend::OpenList(int windowId, const ListSpec& spec)
   const int handle = m_nextList++;
   List& list = m_lists[handle];
   list.windowId = windowId;
-  list.provider = std::make_shared<CListProvider>(&content, windowId);
   list.dynamic = (spec.path + spec.target + spec.sortBy + spec.sortOrder + spec.browse)
                      .find('$') != std::string::npos;
+  list.content = spec.path + '\n' + spec.target + '\n' + spec.sortBy + '\n' + spec.sortOrder +
+                 '\n' + spec.browse + '\n' + std::to_string(spec.limit);
+  if (const auto parked = m_parked.find({windowId, list.content}); parked != m_parked.end())
+  {
+    list.provider = std::move(parked->second);
+    list.reopened = true;
+    m_parked.erase(parked);
+  }
+  else
+    list.provider = std::make_shared<CListProvider>(&content, windowId);
   NotifyStateChanged(STATE_LISTS);
   return handle;
 }
@@ -851,6 +861,8 @@ void CGuilibBackend::CloseList(int handle)
     return;
   if (it->second.control)
     --m_windowItems;
+  if (const List& list = it->second; list.provider && !list.dynamic)
+    m_parked[{list.windowId, list.content}] = list.provider;
   // a posted item action keeps the provider until it has run
   m_lists.erase(it);
 }
@@ -859,10 +871,12 @@ void CGuilibBackend::UpdateLists(StateBatch& batch, bool dynamic)
 {
   for (auto& [handle, list] : m_lists)
   {
-    if (!list.provider || (!list.provider->TakeChanged() && !(dynamic && list.dynamic)))
+    const bool reopened = std::exchange(list.reopened, false);
+    if (!list.provider ||
+        (!list.provider->TakeChanged() && !reopened && !(dynamic && list.dynamic)))
       continue;
     // as a container does every frame it is processed: starts and collects the directory jobs
-    if (list.provider->Update(false))
+    if (list.provider->Update(false) || reopened)
     {
       std::vector<std::shared_ptr<CGUIListItem>> items;
       list.provider->Fetch(items);

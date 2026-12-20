@@ -175,6 +175,8 @@ private:
     //! Items of the window itself (OpenWindowItems()): 0 its own item, else a container's.
     std::optional<int> control;
     bool dynamic{false}; //!< its spec has info labels
+    std::string content; //!< its spec, the key it is parked under
+    bool reopened{false}; //!< a parked provider taken back, its items not yet sent
     std::vector<std::shared_ptr<CGUIListItem>> items; //!< the provider's, as last fetched
     std::vector<Row> rows; //!< as GetListItems() last returned them
     uint32_t rowsGeneration{0}; //!< the generation rows are of
@@ -254,6 +256,9 @@ private:
 
   std::unordered_map<int, List> m_lists;
   int m_nextList{0};
+  //! Providers of closed lists by window and spec, kept as a container keeps its provider
+  //! while its window is away: a list opened again refetches only once an event invalidated it.
+  std::map<std::pair<int, std::string>, std::shared_ptr<CListProvider>> m_parked;
   std::map<int, std::unique_ptr<CTvSource>> m_tvs;
   int m_windowItems{0}; //!< open lists of OpenWindowItems()
   unsigned int m_listsDue{0};
