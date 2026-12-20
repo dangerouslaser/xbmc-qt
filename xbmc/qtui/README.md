@@ -407,6 +407,19 @@ regions in `Process()`, which a native window skips.
 yblod skin's bar over the top of the video (title, chapter, clock, end
 time), which opens with the seek bar: the native OSD and seek bar carry
 all of it at the bottom.
+Up from the OSD's bar shows the chapters (`native/ChapterStrip.qml`) in
+place of the title block, the facts and the times row, which are gone
+while the chapters have focus: the bar's head and the playing chapter's
+mark say where playback is, and the bar shows where Select lands (time
+and distance; the focused tile names the chapter). Select jumps there and
+gives focus back to the bar. A chapter's picture is Kodi's extracted
+frame, keyed as the bookmarks dialog keys it, and is asked for only with
+`myvideos.extractchapterthumbs` on (`thumb` is empty otherwise, and the
+tiles are cards with name and time). Pictures are asked for one at a
+time, the focused tile's first, then the others on screen outward from
+it, none for tiles off screen or once the chapters have closed; a tile
+is the card until its picture fades in. A scrim rises with the strip so
+that its names stand on at least the darkness of the title block.
 While either is up, the subtitles showing are kept above it: each sets
 the top of its panel in `SubtitleRoom`, which sends the lower one as
 `setSubtitleLimit(y)` (scene pixels of 1080, -1 for none). The host moves
@@ -469,7 +482,7 @@ Objects of the singleton `Kodi` (all read-only properties):
 | `system` | `profileName`, `profileThumb`, `hasPvrClient`, `discPresent`, `discLabel` | |
 | `addons` | | `status(id)` |
 | `volume` | `level` (0..1), `percent`, `muted` | `setLevel(level)`, `toggleMute()` |
-| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters`, `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSubtitleLimit(y)`, `setSpeed(speed)`, `next()`, `previous()` |
+| `player` | `active`, `playing`, `paused`, `hasVideo`, `hasAudio`, `hasGame`, `isRemote`, `isLive`, `caching`, `canSeek`, `canPause`, `speed`, `tempo`, `seeking`, `seekStep` (s), `cacheLevel`, `endTime`; `position`, `seconds`, `duration`, `remaining` (ms but `seconds`), `progress` (0..1), `cached`, `seekTarget` (-1 if none), `seekPending`, `chapter`; `chapters` (`{name, start, end, thumb}`), `audioStreams`, `audioStream`, `subtitleStreams`, `subtitleStream`, `subtitlesOn`, `video`, `hasMenu`, `playlistPosition`, `playlistLength`, `live`; `item` | `playPause()`, `stop()`, `seekTo(ms)`, `seekBy(ms)`, `playChapter(index)`, `setAudioStream(id)`, `setSubtitle(id)` (-1 hides), `setSubtitleLimit(y)`, `setSpeed(speed)`, `next()`, `previous()` |
 | `player.item` | a `MediaItem`: the item field table, `key`, `art` (map) | `loadDetails()` |
 | `settings` | | `setting(id)`, `set(id, value)` |
 

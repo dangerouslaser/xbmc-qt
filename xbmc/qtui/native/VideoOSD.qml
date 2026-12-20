@@ -34,6 +34,7 @@ FocusScope {
             button = buttons.indexOf(player.canPause ? "play" : "stop")
             picker = ""
             scrub = -1
+            chaptersShown = false
             leaving.stop()
             arrival.restart()
         } else {
@@ -60,12 +61,16 @@ FocusScope {
         onFinished: osd.busy = false
     }
 
-    // What has focus: "bar" or "buttons"; `button` is the focused button,
-    // `picker` the stream list open over one ("audio", "subtitle").
+    // What has focus: "chapters", "bar" or "buttons"; `button` is the
+    // focused button, `picker` the stream list open over one ("audio",
+    // "subtitle"), `chapterRow` the focused chapter.
     property string region: "buttons"
     property int button: 0
     property string picker: ""
     property int pickerRow: 0
+    property int chapterRow: 0
+    // The chapters have been shown since the OSD opened: kept to fade out.
+    property bool chaptersShown: false
 
     // A seek being chosen on the bar, in ms, or -1; it is made once the keys
     // rest, or at once by Select.
@@ -180,6 +185,23 @@ FocusScope {
         height: parent.height
         opacity: osd.appear
 
+        // The chapters' names stand on as much darkness as the title block.
+        Rectangle {
+            id: stripScrim
+            readonly property real ramp: 220
+            x: -content.x
+            y: chapterLoader.y + (chapterLoader.item ? chapterLoader.item.labelsTop : 0) - ramp
+            width: osd.width
+            height: content.height - y
+            opacity: chapterLoader.opacity
+            visible: opacity > 0
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#00000000" }
+                GradientStop { position: stripScrim.ramp / stripScrim.height; color: "#80000000" }
+                GradientStop { position: 1; color: "#80000000" }
+            }
+        }
+
         PlayerPanel {
             id: panel
             y: transportRow.y - 36 - height
@@ -187,13 +209,42 @@ FocusScope {
             Binding {
                 target: SubtitleRoom
                 property: "osd"
-                value: osd.open ? panel.y + panel.coverTop - 16 : -1
+                value: !osd.open ? -1
+                       : osd.region === "chapters" ? chapterLoader.y - 16
+                       : panel.y + panel.coverTop - 16
             }
             width: parent.width
             following: osd.visible && osd.appear > 0
-            scrubTarget: osd.scrub
+            // the focused chapter's start, while the chapters have focus
+            scrubTarget: osd.region === "chapters" && osd.chapterRow < player.chapters.length
+                         ? player.chapters[osd.chapterRow].start : osd.scrub
             barLit: osd.region === "bar"
             quiet: osd.picker !== ""
+            cleared: osd.region === "chapters"
+            // the focused tile says it
+            targetNamed: osd.region !== "chapters"
+        }
+
+        // Over the bar, in place of the title and what it is.
+        Loader {
+            id: chapterLoader
+            active: osd.chaptersShown
+            width: parent.width
+            // its bottom clear of the seek's callout over the bar
+            y: panel.y + 186 - height
+            height: item ? item.height : 0
+            opacity: osd.region === "chapters" ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Style.quick } }
+            sourceComponent: ChapterStrip {
+                chapters: player.chapters
+                current: panel.chapter
+                focused: osd.chapterRow
+                position: panel.position
+                duration: player.duration
+                bleed: content.x
+                open: osd.open && osd.region === "chapters"
+            }
         }
 
         Row {
@@ -366,6 +417,7 @@ FocusScope {
             return
         }
         event.accepted = picker !== "" ? pickerKey(event.key)
+                         : region === "chapters" ? chapterKey(event.key)
                          : region === "bar" ? barKey(event.key)
                          : buttonKey(event.key)
     }
@@ -410,6 +462,12 @@ FocusScope {
             region = "buttons"
             return true
         case Qt.Key_Up:
+            if (player.chapters.length > 1) {
+                commitScrub()
+                chapterRow = Math.max(panel.chapter, 0)
+                chaptersShown = true
+                region = "chapters"
+            }
             return true
         case Qt.Key_Back:
             if (scrub < 0)
@@ -420,6 +478,28 @@ FocusScope {
         case Qt.Key_PageUp:
         case Qt.Key_PageDown:
             return skipChapter(key === Qt.Key_PageUp ? 1 : -1)
+        }
+        return false
+    }
+
+    function chapterKey(key) {
+        switch (key) {
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            chapterRow = Math.min(Math.max(chapterRow + (key === Qt.Key_Right ? 1 : -1), 0),
+                                  player.chapters.length - 1)
+            return true
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            player.playChapter(chapterRow)
+            region = "bar"
+            return true
+        case Qt.Key_Down:
+        case Qt.Key_Back:
+            region = "bar"
+            return true
+        case Qt.Key_Up:
+            return true
         }
         return false
     }

@@ -14,6 +14,11 @@ Item {
     property bool barLit: false
     // Something is open over the panel (a stream list): it steps back.
     property bool quiet: false
+    // Something takes the place of what it shows above the times (the
+    // chapters): it clears it.
+    property bool cleared: false
+    // The seek's callout names its chapter.
+    property bool targetNamed: true
     readonly property alias bar: bar
     // The top of what it shows, from its own top: the kicker rises above it.
     readonly property real coverTop: kickerRow.visible ? kickerRow.y : 0
@@ -72,7 +77,7 @@ Item {
         id: kickerRow
         y: -height - 20
         spacing: 14
-        visible: panel.kicker !== ""
+        visible: panel.kicker !== "" && !panel.cleared
 
         Row {
             anchors.verticalCenter: parent.verticalCenter
@@ -97,7 +102,7 @@ Item {
         id: heading
         width: Math.min(720, parent.width)
         height: 130
-        opacity: panel.quiet ? 0.4 : 1
+        opacity: panel.cleared ? 0 : panel.quiet ? 0.4 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
         Image {
@@ -145,7 +150,7 @@ Item {
         y: heading.height + 18
         height: 32
         spacing: 22
-        opacity: panel.quiet ? 0 : 1
+        opacity: panel.quiet || panel.cleared ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
         Text {
@@ -226,6 +231,7 @@ Item {
         cached: panel.following ? panel.player.cached : 0
         chapters: panel.player.chapters
         target: panel.target
+        namesChapter: panel.targetNamed
         lit: panel.barLit
     }
 }

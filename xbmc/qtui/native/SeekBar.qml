@@ -14,6 +14,8 @@ Item {
     property var chapters: []
     // Where a seek will land, or -1.
     property real target: -1
+    // The callout names the chapter the seek lands in.
+    property bool namesChapter: true
     // Focused for scrubbing: a taller playhead.
     property bool lit: false
 
@@ -101,7 +103,8 @@ Item {
         // One line: the time, how far, and the chapter there.
         Rectangle {
             id: callout
-            readonly property string chapter: bar.targetChapter >= 0 ? bar.chapters[bar.targetChapter].name : ""
+            readonly property string chapter: bar.namesChapter && bar.targetChapter >= 0
+                                              ? bar.chapters[bar.targetChapter].name : ""
             x: Math.min(Math.max(-width / 2, -ghost.x), bar.width - ghost.x - width)
             y: -height - 4
             width: line.width + 40

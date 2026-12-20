@@ -568,6 +568,9 @@ struct ChapterInfo
 {
   std::string name;
   int64_t startMs{0};
+  //! The image of the chapter's start, extracted when first asked for; empty when the
+  //! setting myvideos.extractchapterthumbs is off
+  std::string thumb;
 
   bool operator==(const ChapterInfo&) const = default;
 };

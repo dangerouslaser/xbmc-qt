@@ -28,6 +28,7 @@
 #include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
 #include "guilib/WindowIDs.h"
+#include "imagefiles/ImageFileURL.h"
 #include "input/WindowTranslator.h"
 #include "interfaces/AnnouncementManager.h"
 #include "jobs/JobManager.h"
@@ -715,11 +716,21 @@ void CStateTracker::ReadPlayerDetails(StateBatch& batch)
   if (player->IsPlaying())
   {
     const int chapters = player->GetChapterCount();
+    const bool thumbs = CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+        CSettings::SETTING_MYVIDEOS_EXTRACTCHAPTERTHUMBS);
+    const std::string file = thumbs ? g_application.CurrentFileItem().GetDynPath() : "";
     for (int i = 1; i <= chapters; ++i)
     {
       ChapterInfo& chapter = details.chapters.emplace_back();
       player->GetChapterName(chapter.name, i);
       chapter.startMs = std::max<int64_t>(player->GetChapterPos(i), 0) * 1000;
+      // as the bookmarks dialog has them, so both share the texture cache's entries
+      if (thumbs)
+      {
+        auto url = IMAGE_FILES::CImageFileURL::FromFile(file, "video");
+        url.AddOption("chapter", std::to_string(i));
+        chapter.thumb = url.ToCacheKey();
+      }
     }
 
     using KODI::VIDEO::CVideoStreamSelect;

@@ -399,7 +399,8 @@ bool CFixtureBackend::Load(const std::string& skinDir,
       const QJsonObject o = value.toObject();
       details.chapters.push_back(
           {o.value("name").toString().toStdString(),
-           static_cast<int64_t>(o.value("start").toDouble())});
+           static_cast<int64_t>(o.value("start").toDouble()),
+           o.value("thumb").toString().toStdString()});
     }
     const auto streams = [](const QJsonArray& array)
     {

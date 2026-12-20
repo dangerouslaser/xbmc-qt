@@ -397,7 +397,8 @@ QVariantList CKodiPlayer::chapters() const
     const int64_t end = i + 1 < chapters.size() ? chapters[i + 1].startMs : m_sample.totalMs;
     list.append(QVariantMap{{"name", QString::fromStdString(chapters[i].name)},
                             {"start", static_cast<qint64>(chapters[i].startMs)},
-                            {"end", static_cast<qint64>(end)}});
+                            {"end", static_cast<qint64>(end)},
+                            {"thumb", QString::fromStdString(chapters[i].thumb)}});
   }
   return list;
 }
