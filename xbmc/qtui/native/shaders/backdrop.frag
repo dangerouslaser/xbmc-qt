@@ -4,6 +4,8 @@
 // focused item's fanart, whole and sharp in the hero area at the top right,
 // fading into the background towards the text on its left and the rows
 // below it. Two fanart images make a crossfade, each with its own zoom.
+// Around a fanart the background keeps its brightness and takes that
+// fanart's colour.
 // Without fanart the hero area takes a soft light in the accent colour.
 // Under the hero's text, the clock and the rows' headers a scrim in each
 // fanart's own dark hue is as strong as that fanart needs; it crossfades
@@ -32,6 +34,8 @@ layout(std140, binding = 0) uniform buf {
   vec4 scrimTintA;
   vec4 scrimTintB;
   vec4 scrimTintNone;
+  vec4 washA;     // fanart A's colour at full brightness
+  vec4 washB;
 };
 
 layout(binding = 1) uniform sampler2D base;
@@ -68,6 +72,13 @@ void main()
     art += fanart(fanartB, areaB, zoomB, uv) * weightB;
 
   float none = 1.0 - weightA - weightB;
+  if (none < 1.0)
+  {
+    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    vec3 wash = (washA.rgb * weightA + washB.rgb * weightB) / (weightA + weightB);
+    vec3 washed = wash * (dot(colour.rgb, luma) / max(dot(wash, luma), 0.05));
+    colour.rgb = mix(colour.rgb, washed, weightA + weightB);
+  }
   if (none > 0.0)
   {
     vec2 d = (uv - vec2(0.7, 0.26)) * vec2(1.0, 1.6);

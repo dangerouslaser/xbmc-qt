@@ -4,7 +4,8 @@ import Kodi
 // The skin's background with the focused item's fanart crossfading over it,
 // whole and sharp in the hero area at the top right (backdrop.frag). A new
 // fanart eases in with a slow settle from a slight zoom; nothing moves once
-// it has settled. Under the text drawn over it, a scrim in the fanart's own
+// it has settled. Around a fanart the background takes that fanart's
+// colour. Under the text drawn over it, a scrim in the fanart's own
 // darkest hue is as strong as that fanart needs for the text to read. glass
 // is a small copy of the result for frosted panels, redrawn only when the
 // backdrop changes.
@@ -68,6 +69,53 @@ Item {
         }
         return brightest <= scrimTarget ? 0
                                         : (brightest - scrimTarget) / (brightest - scrimTint)
+    }
+
+    // How colourful the background around a fanart gets, at most.
+    readonly property real washSaturation: 0.62
+
+    // The colour of an image at full brightness, for the background around
+    // it: that of the hue most of its colourful parts have. White for an
+    // image without colour.
+    function washFor(url) {
+        const cells = 8, hues = 12
+        const sums = []
+        for (let i = 0; i < hues; ++i)
+            sums.push({ r: 0, g: 0, b: 0, weight: 0 })
+        let all = 0
+        for (let i = 0; i < cells * cells; ++i) {
+            const tone = Kodi.imageTone(url, Qt.rect((i % cells) / cells, Math.floor(i / cells) / cells,
+                                                     1 / cells, 1 / cells))
+            if (!tone)
+                return "white"
+            const c = tone.color
+            all += c.hsvValue
+            if (c.hsvHue < 0)
+                continue
+            const weight = c.hsvSaturation * c.hsvValue
+            const sum = sums[Math.min(hues - 1, Math.floor(c.hsvHue * hues))]
+            sum.r += c.r * weight
+            sum.g += c.g * weight
+            sum.b += c.b * weight
+            sum.weight += weight
+        }
+        // With its neighbours: a hue on the border of two counts once.
+        let best = 0, most = 0
+        for (let i = 0; i < hues; ++i) {
+            const weight = sums[(i + hues - 1) % hues].weight / 2 + sums[i].weight + sums[(i + 1) % hues].weight / 2
+            if (weight > most) {
+                most = weight
+                best = i
+            }
+        }
+        const sum = sums[best]
+        if (sum.weight <= 0 || all <= 0)
+            return "white"
+        const mean = Qt.rgba(sum.r / sum.weight, sum.g / sum.weight, sum.b / sum.weight, 1)
+        // As colourful as the image is of that hue: none for a grey image
+        // with one coloured corner.
+        const share = Math.min(1, most / all * 4)
+        return Qt.hsva(mean.hsvHue, Math.min(washSaturation, mean.hsvSaturation * 1.5) * share, 1, 1)
     }
 
     readonly property alias glass: glass
@@ -137,6 +185,7 @@ Item {
             const k = root.scrimTint / top
             return Qt.rgba(c.r * k, c.g * k, c.b * k, 1)
         }
+        readonly property color wash: status === Image.Ready && url ? root.washFor(url) : "white"
 
         visible: false
         source: url ? Kodi.image(url) : ""
@@ -205,6 +254,8 @@ Item {
         property color scrimTintA: a.tint
         property color scrimTintB: b.tint
         property color scrimTintNone: Style.background
+        property color washA: a.wash
+        property color washB: b.wash
         property real weightA: a.weight
         property real weightB: b.weight
         property real zoomA: a.zoom
