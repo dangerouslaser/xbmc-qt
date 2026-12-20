@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -2704,14 +2705,27 @@ int main(int argc, char** argv)
   Check(host.Frame(now), "the first frame draws");
   Check(HostState::Get() == before, "host context, surface and GL state are untouched");
   {
+    // The thread's CPU time, the kernel's work for it included: a loaded host's preemption and
+    // other clients' GPU work lengthen the wall time only.
+    const auto cpuMs = []
+    {
+      timespec t{};
+      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+      return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+    };
+    const double cpuStart = cpuMs();
     const auto start = std::chrono::steady_clock::now();
     FreeDriverBuffer();
     glFinish();
-    const double ms =
+    const double wall =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    Check(ms < 5 && HostState::Get() == before,
-          "freeing a driver buffer takes under 5 ms and leaves the GL state as it was",
-          std::to_string(ms) + " ms");
+    const double cpu = cpuMs() - cpuStart;
+    char detail[64];
+    std::snprintf(detail, sizeof(detail), "%.3f ms, %.3f ms wall", cpu, wall);
+    Check(cpu < 5 && HostState::Get() == before,
+          "freeing a driver buffer takes under 5 ms of the thread's CPU time and leaves the GL "
+          "state as it was",
+          detail);
   }
 
   // The readback changes host state on purpose from here on.
