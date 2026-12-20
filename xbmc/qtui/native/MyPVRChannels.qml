@@ -80,7 +80,7 @@ FocusScope {
         heldRows -= steps
         return steps
     }
-    Delay { id: fastEnd; interval: 250; onTriggered: { win.fast = false; wantLater.restart() } }
+    Delay { id: fastEnd; interval: 250; onTriggered: { win.fast = false; win.wantGuide() } }
 
     // A channel number typed: that channel, once the digits rest.
     Delay {

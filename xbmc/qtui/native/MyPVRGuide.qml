@@ -16,7 +16,7 @@ FocusScope {
     property int headerFocus: -1
 
     // The grid: 2 h 30 min across, from viewStart.
-    readonly property real x0: 420
+    readonly property real x0: 440
     readonly property real gridWidth: width - 80 - x0
     readonly property real span: 150 * minute
     readonly property real pxPerMs: gridWidth / span
@@ -123,7 +123,7 @@ FocusScope {
         heldRows -= steps
         return steps
     }
-    Delay { id: fastEnd; interval: 250; onTriggered: { win.fast = false; wantLater.restart() } }
+    Delay { id: fastEnd; interval: 250; onTriggered: { win.fast = false; win.wantGuide() } }
 
     function setRow(i) {
         focusId = 0
@@ -138,12 +138,23 @@ FocusScope {
     readonly property bool atNow: viewTarget === Math.floor(now / halfHour) * halfHour
                                   && (!focused || focused.start <= now && now < focused.end)
 
-    // What Select does with the focused programme, as Kodi's smart select.
-    readonly property string selectAction: !focused ? ""
-                                           : focused.start <= now && now < focused.end ? "live"
-                                           : focused.playable ? "start"
-                                           : focused.end <= now ? "none"
-                                           : focused.timer ? "timer" : "record"
+    // What Select does with the focused programme, by Kodi's guide setting
+    // (EPG_SELECT_ACTION_*, Show information by default).
+    readonly property var selectSetting: Kodi.settings.setting("epg.selectaction")
+    readonly property bool onNow: focused !== null && focused.start <= now && now < focused.end
+    readonly property string selectAction: {
+        if (!focused)
+            return ""
+        switch (selectSetting.exists ? selectSetting.value : 2) {
+        case 0: return "menu"
+        case 1: return onNow ? "live" : "switch"
+        case 3: return focused.timer ? "untimer" : "rec"
+        case 4: return "recording"
+        case 5: return onNow ? "live" : focused.playable ? "start" : focused.end <= now ? "none"
+                                                              : focused.timer ? "timer" : "record"
+        default: return "info"
+        }
+    }
 
     Connections {
         target: Kodi
@@ -197,6 +208,8 @@ FocusScope {
         case Qt.Key_Down:
             setRow(list.currentIndex + stepsHeld(event) * (event.key === Qt.Key_Down ? 1 : -1))
             break
+        case Qt.Key_Home: setRow(0); break
+        case Qt.Key_End: setRow(tv.count - 1); break
         case Qt.Key_PageUp:
         case Qt.Key_PageDown: {
             const page = Math.floor(list.height / list.stride)
@@ -340,17 +353,30 @@ FocusScope {
             visible: win.selectAction !== ""
             width: 380
             height: 64
+            // an action that plays or records is filled; one that shows something is outlined
+            readonly property bool strong: win.selectAction !== "none" && win.selectAction !== "info"
+                                           && win.selectAction !== "menu"
             readonly property bool can: win.selectAction !== "none"
-            color: can ? Style.accent : "transparent"
-            border.color: can ? Style.accent : "#50f0f0f0"
+            color: strong ? Style.accent : "transparent"
+            border.color: strong ? Style.accent : can ? Style.text : "#50f0f0f0"
             border.width: 2
             Text {
                 anchors.centerIn: parent
-                text: win.selectAction === "live" ? (list.currentIndex === tv.playing ? "\u25cf  Watching" : "\u25cf  Watch live")
-                      : win.selectAction === "start" ? "\u25b6  Play from start"
-                      : win.selectAction === "none" ? "Ended \u00b7 no catchup"
-                      : win.selectAction === "timer" ? "\u25cf  Timer set"
-                      : "Record or switch"
+                text: {
+                    switch (win.selectAction) {
+                    case "live": return list.currentIndex === tv.playing ? "\u25cf  Watching" : "\u25cf  Watch live"
+                    case "switch": return Kodi.localize(36426)
+                    case "info": return Kodi.localize(36427)
+                    case "menu": return Kodi.localize(36425)
+                    case "rec": return "\u25cf  " + Kodi.localize(264)
+                    case "untimer": return Kodi.localize(19060)
+                    case "recording": return "\u25b6  " + Kodi.localize(19687)
+                    case "start": return "\u25b6  Play from start"
+                    case "none": return "Ended \u00b7 no catchup"
+                    case "timer": return "\u25cf  Timer set"
+                    default: return "Record or switch"
+                    }
+                }
                 font.family: Style.boldFont
                 font.bold: true
                 font.pixelSize: 22
@@ -362,7 +388,7 @@ FocusScope {
         Text {
             anchors.right: parent.right
             y: 116
-            visible: win.selectAction === "record" || win.selectAction === "timer"
+            visible: win.focused !== null && win.focused.start > win.now
             text: win.focused ? "Starts in " + win.duration(win.focused.start - win.now) : ""
             font.family: Style.font
             font.pixelSize: 22
@@ -518,19 +544,18 @@ FocusScope {
                     initialsSize: 21
                 }
                 Text {
-                    x: 120
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 62
+                    x: 122
+                    y: 7
                     text: channel.number
                     font.family: Style.boldFont
                     font.bold: true
-                    font.pixelSize: 23
+                    font.pixelSize: 19
                     color: Style.accent
                 }
                 Text {
-                    x: 182
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 182 - 10
+                    x: 122
+                    y: 32
+                    width: parent.width - 122 - 10
                     text: channel.name
                     font.family: Style.font
                     font.pixelSize: 23
@@ -618,13 +643,13 @@ FocusScope {
         }
     }
 
-    // Now, through the times and the rows.
+    // Now, in the times; in the rows the cells' progress bars carry it.
     Rectangle {
         visible: win.nowX >= win.x0 && win.nowX <= win.x0 + win.gridWidth
         x: win.nowX - 1
         y: 362
         width: 3
-        height: 1040 - y
+        height: 48
         color: Style.accent
     }
     // Now, when it is out of view: where it is.
