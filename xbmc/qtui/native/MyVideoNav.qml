@@ -18,6 +18,8 @@ FocusScope {
 
     property bool open
     property bool busy
+    // Its key handler answers moves ahead of Kodi's main loop.
+    readonly property bool earlyKeys: true
     // Open and close transition, 0..1.
     property real reveal: 0
     // Kodi's info dialog over the library: the library steps back for it,
