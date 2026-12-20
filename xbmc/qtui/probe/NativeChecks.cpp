@@ -10,13 +10,20 @@
 
 #include "QtUiHost.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <sys/stat.h>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QThread>
+#include <QtCore/private/qhooks_p.h>
 
 using namespace KODI::QTUI;
 
@@ -440,6 +447,38 @@ bool Green(const SRgba& p)
 {
   return p.r < 30 && p.g > 225 && p.b < 30 && p.a > 225;
 }
+
+//! While it lives, the QObjects made on the Qt thread are counted, and each takes \p cost of it:
+//! a slow host, on which the incubator's share of a frame holds only a few objects.
+class CSlowObjects
+{
+public:
+  explicit CSlowObjects(std::chrono::microseconds cost)
+  {
+    s_cost = cost;
+    s_previous = std::exchange(qtHookData[QHooks::AddQObject], reinterpret_cast<quintptr>(&Made));
+  }
+  ~CSlowObjects() { qtHookData[QHooks::AddQObject] = s_previous; }
+  int Count() const { return s_count; }
+
+private:
+  static void Made(QObject* object)
+  {
+    if (s_previous)
+      reinterpret_cast<void (*)(QObject*)>(s_previous)(object);
+    if (QThread::currentThread() != QCoreApplication::instance()->thread())
+      return;
+    ++s_count;
+    for (const auto end = std::chrono::steady_clock::now() + s_cost;
+         std::chrono::steady_clock::now() < end;)
+    {
+    }
+  }
+
+  static inline quintptr s_previous{0};
+  static inline std::chrono::microseconds s_cost{0};
+  static inline std::atomic<int> s_count{0};
+};
 
 } // namespace
 
@@ -914,6 +953,54 @@ void RunDialogs(SProbe& probe)
   backend.lists.erase("window://3");
   for (const int id : {1, 7})
     probe.setControl(id, {});
+  probe.settle();
+
+  // CGUIDialogVideoInfo: its item in list 0, the cast in list 50, opened once the rest is made
+  ItemData film = Item("A film");
+  film.title = film.label;
+  film.mediaType = "movie";
+  backend.lists["window://0"].items = {film};
+  backend.lists["window://0"].generation = 1;
+  CNativeBackend::List& cast = backend.lists["window://50"];
+  for (int i = 0; i < 12; ++i)
+  {
+    ItemData member = Item("Actor " + std::to_string(i));
+    member.label2 = "Role";
+    member.art = {{"thumb", member.path}};
+    cast.items.push_back(member);
+  }
+  cast.generation = 1;
+  check(host.IsNativeWindow("DialogVideoInfo") && host.OpenWindow(12003, "DialogVideoInfo"),
+        "the native video info dialog opens", host.GetError());
+  std::vector<int> made; // objects made per frame from the one that opens the cast
+  {
+    const CSlowObjects slow(std::chrono::microseconds(250));
+    for (int i = 0; i < 60; ++i)
+    {
+      const int before = slow.Count();
+      probe.advance(16);
+      if (backend.HandleOf("window://50") >= 0)
+        made.push_back(slow.Count() - before);
+    }
+  }
+  std::string perFrame;
+  int total = 0;
+  int most = 0;
+  for (const int n : made)
+  {
+    total += n;
+    most = std::max(most, n);
+    if (n > 0)
+      perFrame += std::to_string(n) + " ";
+  }
+  check(total >= 44 && most <= 100,
+        "the cast row is made over frames, a few objects a frame",
+        perFrame + "objects a frame at 0.25 ms each");
+  host.CloseWindow(12003);
+  probe.advance(600);
+  host.DestroyWindow(12003);
+  backend.lists.erase("window://0");
+  backend.lists.erase("window://50");
   probe.settle();
   host.SetDevicePixelRatio(1.0);
 }

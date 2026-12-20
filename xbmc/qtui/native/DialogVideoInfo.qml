@@ -126,7 +126,8 @@ FocusScope {
         section = "actions"
         actions.litId = ""
         actions.currentIndex = 0
-        cast.currentIndex = 0
+        if (castRow.item)
+            castRow.item.currentIndex = 0
         panel = ""
     }
 
@@ -572,7 +573,7 @@ FocusScope {
 
         Text {
             x: 96
-            y: cast.y - 40
+            y: castRow.y - 40
             visible: castList.count > 0
             opacity: dialog.appear
             text: Kodi.localize(dialog.isSet ? 20342 : 206)
@@ -582,30 +583,37 @@ FocusScope {
         }
 
         // The cast, or a set's films: the picture, and under it the name in
-        // up to two lines.
-        ListView {
-            id: cast
+        // up to two lines. Made by the incubator once the cast is there, so
+        // that its first delegates are made over frames, not in one.
+        Loader {
+            id: castRow
 
             x: 96
             y: actions.y + actions.height + 56
             width: dialog.width - 96
             height: 242
-            orientation: ListView.Horizontal
-            spacing: 16
-            interactive: false
-            highlightFollowsCurrentItem: false
-            cacheBuffer: 320
+            asynchronous: true
+            active: dialog.stage >= 4 && castList.count > 0
             opacity: dialog.appear
             transform: Translate { y: 40 * (1 - dialog.appear) }
-            model: castList
-            onCurrentIndexChanged: glide.schedule()
 
-            Glide {
-                id: glide
-                view: cast
-                before: 0
-                after: 96
-            }
+            sourceComponent: ListView {
+                id: cast
+
+                orientation: ListView.Horizontal
+                spacing: 16
+                interactive: false
+                highlightFollowsCurrentItem: false
+                cacheBuffer: 320
+                model: castList
+                onCurrentIndexChanged: glide.schedule()
+
+                Glide {
+                    id: glide
+                    view: cast
+                    before: 0
+                    after: 96
+                }
 
             delegate: Item {
                 id: member
@@ -719,6 +727,7 @@ FocusScope {
                     border.color: Style.accent
                     visible: member.lit
                 }
+            }
             }
         }
     }
@@ -989,8 +998,8 @@ FocusScope {
             event.accepted = true
             if (section === "actions")
                 step(actions, event.key === Qt.Key_Left ? -1 : 1)
-            else if (section === "cast")
-                step(cast, event.key === Qt.Key_Left ? -1 : 1)
+            else if (section === "cast" && castRow.item)
+                step(castRow.item, event.key === Qt.Key_Left ? -1 : 1)
             break
         case Qt.Key_Up:
             event.accepted = true
@@ -1014,8 +1023,8 @@ FocusScope {
                 panel = "plot"
             } else if (section === "actions" && actions.currentIndex >= 0 && actions.currentIndex < actionList.length) {
                 actionList[actions.currentIndex].run()
-            } else if (section === "cast" && castList.count > 0) {
-                castList.act(cast.currentIndex, "select")
+            } else if (section === "cast" && castRow.item) {
+                castList.act(castRow.item.currentIndex, "select")
             }
             break
         default:

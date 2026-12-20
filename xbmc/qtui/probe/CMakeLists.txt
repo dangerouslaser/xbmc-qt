@@ -14,10 +14,10 @@ add_subdirectory(../host host)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PROBE_GBM REQUIRED IMPORTED_TARGET gbm egl glesv2)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Qml)
+find_package(Qt6 REQUIRED COMPONENTS Core CorePrivate Qml)
 
 add_executable(qtui-probe main.cpp NativeChecks.cpp NativeChecks.h StateChecks.cpp ItemChecks.cpp TvChecks.cpp
                           ../player/StateStore.cpp ../player/StateStore.h)
 target_include_directories(qtui-probe PRIVATE ../player)
 target_compile_definitions(qtui-probe PRIVATE QT_NO_KEYWORDS)
-target_link_libraries(qtui-probe PRIVATE qtuihost Qt6::Core Qt6::Qml PkgConfig::PROBE_GBM)
+target_link_libraries(qtui-probe PRIVATE qtuihost Qt6::Core Qt6::CorePrivate Qt6::Qml PkgConfig::PROBE_GBM)
