@@ -517,6 +517,48 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     }
   }
 
+  const QJsonObject tv = fixture.value("tv").toObject();
+  for (const QJsonValue& v : tv.value("channels").toArray())
+  {
+    const QJsonObject o = v.toObject();
+    TvChannel channel;
+    channel.key = static_cast<int64_t>(m_tv.channels.size()) + 1;
+    channel.number = o.value("number").toString().toStdString();
+    channel.name = o.value("name").toString().toStdString();
+    channel.icon = o.value("icon").toString().toStdString();
+    channel.archive = o.value("archive").toBool();
+    channel.recording = o.value("recording").toBool();
+    if (o.value("playing").toBool())
+      m_tv.playing = channel.key;
+    m_tv.channels.push_back(channel);
+    std::vector<TvProgramme>& programmes = m_tv.programmes.emplace_back();
+    for (const QJsonValue& p : o.value("programmes").toArray())
+    {
+      const QJsonObject po = p.toObject();
+      TvProgramme programme;
+      programme.id = static_cast<unsigned int>(po.value("id").toInt());
+      programme.start = static_cast<int64_t>(po.value("start").toDouble());
+      programme.end = static_cast<int64_t>(po.value("end").toDouble());
+      programme.title = po.value("title").toString().toStdString();
+      programme.episode = po.value("episode").toString().toStdString();
+      programme.plot = po.value("plot").toString().toStdString();
+      programme.genre = po.value("genre").toString().toStdString();
+      programme.playable = po.value("playable").toBool();
+      programme.timer = po.value("timer").toBool();
+      programmes.push_back(std::move(programme));
+    }
+  }
+  for (const QJsonValue& v : tv.value("groups").toArray())
+  {
+    const QJsonObject o = v.toObject();
+    std::vector<int>& members = m_tv.members.emplace_back();
+    for (const QJsonValue& index : o.value("channels").toArray())
+      members.push_back(index.toInt());
+    m_tv.groups.push_back({o.value("id").toInt(), o.value("name").toString().toStdString(),
+                           static_cast<int>(members.size())});
+  }
+  m_tv.group = tv.value("group").toInt(m_tv.groups.empty() ? -1 : m_tv.groups.front().id);
+
   const QJsonObject expressions = fixture.value("expressions").toObject();
   for (auto it = expressions.begin(); it != expressions.end(); ++it)
     m_expressions[it.key().toStdString()] = it.value().toString().toStdString();
@@ -1292,6 +1334,12 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
   }
 
   bool changed = m_state.Take(batch);
+  TakeTv(batch);
+  if (!batch.tv.empty() || !batch.guides.empty())
+  {
+    batch.changed |= STATE_TV;
+    changed = true;
+  }
   if (!m_detailRequests.empty())
   {
     batch.details = std::move(m_detailRequests);
@@ -1566,6 +1614,86 @@ int CFixtureBackend::RequestItemDetails(const std::string& mediaType, int dbId)
   // answered with the next batch, as a job would
   m_detailRequests.emplace_back(++m_lastRequest, it->second);
   return m_lastRequest;
+}
+
+int CFixtureBackend::OpenTv(bool radio)
+{
+  m_tvs.emplace_back();
+  return static_cast<int>(m_tvs.size()) - 1;
+}
+
+void CFixtureBackend::CloseTv(int handle)
+{
+  if (handle >= 0 && handle < static_cast<int>(m_tvs.size()))
+    m_tvs[handle].open = false;
+}
+
+void CFixtureBackend::SetTvGroup(int handle, int groupId)
+{
+  Log("tv group " + std::to_string(groupId));
+  if (std::ranges::find(m_tv.groups, groupId, &TvGroup::id) != m_tv.groups.end())
+    m_tv.group = groupId;
+}
+
+void CFixtureBackend::WantTvGuide(int handle,
+                                  const std::vector<int64_t>& channels,
+                                  int64_t from,
+                                  int64_t to)
+{
+  if (handle < 0 || handle >= static_cast<int>(m_tvs.size()))
+    return;
+  OpenedTv& tv = m_tvs[handle];
+  tv.want = channels;
+  tv.from = from;
+  tv.to = to;
+}
+
+void CFixtureBackend::ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action)
+{
+  static const char* const NAMES[] = {"select", "switch", "info", "menu"};
+  const std::string number = channel >= 1 && channel <= static_cast<int64_t>(m_tv.channels.size())
+                                 ? m_tv.channels[channel - 1].number
+                                 : "?";
+  Log("tv " + std::string(NAMES[static_cast<int>(action)]) + " " + number + " " +
+      std::to_string(programme));
+}
+
+void CFixtureBackend::TakeTv(StateBatch& batch)
+{
+  TvState state;
+  state.groups = m_tv.groups;
+  state.group = m_tv.group;
+  state.playing = m_tv.playing;
+  const auto group = std::ranges::find(m_tv.groups, m_tv.group, &TvGroup::id);
+  if (group != m_tv.groups.end())
+    for (const int index : m_tv.members[group - m_tv.groups.begin()])
+      state.channels.push_back(m_tv.channels[index]);
+  for (size_t handle = 0; handle < m_tvs.size(); ++handle)
+  {
+    OpenedTv& tv = m_tvs[handle];
+    if (!tv.open)
+      continue;
+    if (!tv.sentOnce || tv.sent != state)
+    {
+      tv.sent = state;
+      tv.sentOnce = true;
+      batch.tv.emplace_back(static_cast<int>(handle), state);
+    }
+    for (const int64_t key : tv.want)
+    {
+      if (key < 1 || key > static_cast<int64_t>(m_tv.programmes.size()))
+        continue;
+      TvGuide guide{key, {}};
+      for (const TvProgramme& programme : m_tv.programmes[key - 1])
+        if (programme.end > tv.from && programme.start < tv.to)
+          guide.programmes.push_back(programme);
+      std::vector<TvProgramme>& sent = tv.guideSent[key];
+      if (sent == guide.programmes)
+        continue;
+      sent = guide.programmes;
+      batch.guides.emplace_back(static_cast<int>(handle), std::move(guide));
+    }
+  }
 }
 
 bool CFixtureBackend::ExecuteBuiltin(int windowId, const std::string& builtin)

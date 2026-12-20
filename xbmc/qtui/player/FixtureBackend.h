@@ -62,6 +62,14 @@ public:
   void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
   int OpenWindowItems(int windowId, int controlId) override;
   void ClickControl(int windowId, int controlId) override;
+  int OpenTv(bool radio) override;
+  void CloseTv(int handle) override;
+  void SetTvGroup(int handle, int groupId) override;
+  void WantTvGuide(int handle,
+                   const std::vector<int64_t>& channels,
+                   int64_t from,
+                   int64_t to) override;
+  void ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action) override;
   bool ExecuteBuiltin(int windowId, const std::string& builtin) override;
   std::string ExpandCondition(const std::string& condition) override;
   bool SetSetting(const std::string& id, const std::string& value) override;
@@ -197,6 +205,29 @@ private:
   int m_mediaView{0};
   std::vector<MediaSort> m_mediaSorts;
   std::vector<OpenedList> m_opened;
+  //! The fixture's "tv": channel keys are their index + 1
+  struct FixtureTv
+  {
+    std::vector<TvGroup> groups;
+    std::vector<std::vector<int>> members; //!< channel indexes of each group
+    std::vector<TvChannel> channels;
+    std::vector<std::vector<TvProgramme>> programmes;
+    int group{-1};
+    int64_t playing{0};
+  };
+  FixtureTv m_tv;
+  struct OpenedTv
+  {
+    bool open{true};
+    bool sentOnce{false};
+    TvState sent;
+    std::vector<int64_t> want;
+    int64_t from{0};
+    int64_t to{0};
+    std::map<int64_t, std::vector<TvProgramme>> guideSent;
+  };
+  std::vector<OpenedTv> m_tvs;
+  void TakeTv(StateBatch& batch);
   std::unordered_map<std::string, ItemDetails> m_details; //!< by item key
   std::vector<std::pair<int, ItemDetails>> m_detailRequests;
   int m_lastRequest{0};

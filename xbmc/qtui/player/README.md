@@ -246,6 +246,26 @@ A `MediaWindow` shows the lists too, starting at `mediaWindow.path`:
   and list the directory again, the selected item staying selected; the
   view command sets the view; open filter and search are printed only.
 
+### TV
+
+`"tv"` gives `TvModel` its channels and groups:
+
+```json
+"tv": {
+  "channels": [{"number": "101", "name": "One", "icon": "image://logo-101/",
+                "archive": true, "recording": false, "playing": true,
+                "programmes": [{"id": 1, "start": 1797019200000, "end": 1797022800000,
+                                "title": "News", "episode": "", "plot": "...",
+                                "genre": "", "playable": true, "timer": false}]}],
+  "groups": [{"id": 1, "name": "All channels", "channels": [0]}],
+  "group": 1
+}
+```
+
+A group's `channels` are indexes of `channels`; `group` is the one shown
+first. Setting the group shows it; `want()` is answered in the next
+frame; actions are printed (`tv select 105 7`).
+
 ### Textures
 
 `LoadImage` resolves, in order: an exact key of `images`; then
