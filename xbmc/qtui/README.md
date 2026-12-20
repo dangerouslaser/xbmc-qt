@@ -407,6 +407,16 @@ details, starts on the row Kodi selected, and gives it `act(row,
 dialog keeps its converted QML) shows heading 1 and text 9 and clicks
 buttons 11, 10 and 12.
 
+`VideoArea` is where a native window shows the playing video: Kodi draws
+it there below the scene, fitted as in full screen, so the window leaves
+the rectangle transparent (or dims it with alpha) and draws nothing there
+that samples what is behind it. The host gives Kodi the item's rectangle
+after the polish of a page in which it changed, and takes it back while
+the item is `active: false` or not visible, and when its window closes,
+is kept or goes. A window has one: of two in effect, the one given
+already stays. Hold `active: false` while the window animates in, or the
+video follows every frame of the animation.
+
 `native/VideoOSD.qml` and `native/DialogSeekBar.qml` are drawn over
 full-screen video, and `CGUIDialogVideoOSD` and `CGUIDialogSeekBar` stay
 their controllers: Kodi opens and closes them as before (the OSD by the

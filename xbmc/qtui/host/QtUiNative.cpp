@@ -19,6 +19,7 @@
 #include <atomic>
 #include <memory>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <list>
 #include <mutex>
@@ -354,6 +355,7 @@ void KODI::QTUI::RegisterNativeTypes(const char* uri)
   qmlRegisterType<CWindowItems>(uri, 1, 0, "WindowItems");
   qmlRegisterType<CTvModel>(uri, 1, 0, "TvModel");
   qmlRegisterType<CImageAdmission>(uri, 1, 0, "ImageAdmission");
+  qmlRegisterType<CVideoArea>(uri, 1, 0, "VideoArea");
   qmlRegisterUncreatableType<CActionEvent>(uri, 1, 0, "ActionEvent",
                                            QStringLiteral("delivered by Kodi.actionTriggered"));
 }
@@ -394,6 +396,45 @@ SAdmitted KODI::QTUI::AdmitImages()
     response->Admit();
   }
   return admitted;
+}
+
+// VideoArea
+
+CVideoArea::CVideoArea(QQuickItem* parent) : QQuickItem(parent)
+{
+}
+
+CVideoArea::~CVideoArea()
+{
+  if (SHostContext* context = HostContext())
+    std::erase(context->videoAreas, this);
+}
+
+void CVideoArea::componentComplete()
+{
+  QQuickItem::componentComplete();
+  m_windowId = WindowIdOf(this);
+  if (SHostContext* context = HostContext())
+    context->videoAreas.push_back(this);
+}
+
+void CVideoArea::setActive(bool active)
+{
+  if (m_active == active)
+    return;
+  m_active = active;
+  Q_EMIT activeChanged();
+  // Nothing drawn changes: a polish has the host draw and report it.
+  polish();
+}
+
+void CVideoArea::Ignored()
+{
+  if (m_ignored)
+    return;
+  m_ignored = true;
+  fprintf(stderr, "QtUi: window %d has more than one VideoArea in effect; one is not used\n",
+          m_windowId);
 }
 
 // ImageAdmission

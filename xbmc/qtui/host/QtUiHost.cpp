@@ -331,6 +331,12 @@ struct CQtUiHost::Impl
   QHash<QString, WindowKind> windowKinds;
   std::map<int, SWindow> windows;
   std::map<int, SWindow> kept; //!< closed native windows kept alive, hidden
+  struct SVideoArea
+  {
+    CVideoArea* item;
+    QRectF rect; //!< in screen pixels
+  };
+  std::map<int, SVideoArea> videoAreas; //!< by window, as last given to Kodi
   std::unique_ptr<CSubtitleItem> subtitles; //!< made for the first subtitles
   struct SPreparing
   {
@@ -456,6 +462,8 @@ struct CQtUiHost::Impl
   void PlaceWindow(SWindow& w);
   void ApplyOrder();
   void ApplyFocus();
+  //! Gives Kodi each window's video area that changed since the last time.
+  void ReportVideoAreas();
 };
 
 CQtUiHost::CQtUiHost() : m_impl(std::make_unique<Impl>())
@@ -481,6 +489,12 @@ void CQtUiHost::Impl::Stop()
 {
   if (presenter)
     EndPresenting();
+  for (const auto& [windowId, area] : videoAreas)
+  {
+    if (shared.backend)
+      shared.backend->SetVideoArea(windowId, 0, 0, 0, 0);
+  }
+  videoAreas.clear();
   if (!renderControl)
     return;
 
@@ -1241,6 +1255,46 @@ void CQtUiHost::Impl::FollowSubtitles()
                     it != windows.end() ? it->second.root.get() : nullptr);
 }
 
+void CQtUiHost::Impl::ReportVideoAreas()
+{
+  if (!shared.backend)
+    return;
+  std::map<int, SVideoArea> areas;
+  for (CVideoArea* area : shared.videoAreas)
+  {
+    const auto it = windows.find(area->WindowId());
+    if (it == windows.end() || !it->second.native || !area->active() || !area->isVisible() ||
+        area->width() <= 0 || area->height() <= 0)
+      continue;
+    const QVariant open = it->second.root->property("open");
+    if (open.isValid() && !open.toBool())
+      continue;
+    const QRectF scene = area->mapRectToScene(QRectF(0, 0, area->width(), area->height()));
+    SVideoArea found{area, QRectF(scene.topLeft() * dpr, scene.size() * dpr)};
+    const auto [chosen, first] = areas.try_emplace(it->first, found);
+    if (first)
+      continue;
+    // Of two in effect, the one given already stays.
+    const auto given = videoAreas.find(it->first);
+    if (given != videoAreas.end() && given->second.item == area)
+      std::swap(chosen->second, found);
+    found.item->Ignored();
+  }
+  for (const auto& [windowId, given] : videoAreas)
+  {
+    if (!areas.contains(windowId))
+      shared.backend->SetVideoArea(windowId, 0, 0, 0, 0);
+  }
+  for (const auto& [windowId, area] : areas)
+  {
+    const auto given = videoAreas.find(windowId);
+    if (given == videoAreas.end() || given->second.rect != area.rect)
+      shared.backend->SetVideoArea(windowId, area.rect.x(), area.rect.y(), area.rect.width(),
+                                   area.rect.height());
+  }
+  videoAreas = std::move(areas);
+}
+
 bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
 {
   Impl& d = *this;
@@ -1267,6 +1321,7 @@ bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
   d.pageWanted = false;
   const auto polled = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->polishItems();
+  d.ReportVideoAreas();
   const auto polished = stats ? std::chrono::steady_clock::now() : start;
   // Changes only hidden items show (a kept window letting go of its tiles) are synchronised,
   // so what they release goes, with no page: the one shown already is the same.

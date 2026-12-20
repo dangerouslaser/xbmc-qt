@@ -768,6 +768,11 @@ public:
   {
     native.SendPlayerCommand(command);
   }
+  // not OnDriver(): called on any thread
+  void SetVideoArea(int windowId, float x, float y, float width, float height) override
+  {
+    native.SetVideoArea(windowId, x, y, width, height);
+  }
   void SendMediaAction(int handle, int action, const std::string& text) override
   {
     OnDriver();
@@ -2758,6 +2763,51 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   store.Touch(STATE_PLAYER | STATE_PLAYBACK_CLOCK);
   host.Frame(now += 16);
 
+  // A video area a timer moves while the driver stalls is given to Kodi from the Qt thread,
+  // after the polish of the page that shows it moved.
+  store.Set("player.hasVideo", "true", now);
+  host.SetSkinDir(NATIVE_PROBE::VideoAreaSkin());
+  host.DestroyAllWindows();
+  Check(host.OpenWindow(602, "VideoMoves"), "a window whose video area a timer moves opens",
+        host.GetError());
+  const auto areasOf602 = [&]
+  {
+    std::vector<NATIVE_PROBE::CNativeBackend::VideoArea> out;
+    for (const auto& area : backend.native.VideoAreas())
+    {
+      if (area.windowId == 602)
+        out.push_back(area);
+    }
+    return out;
+  };
+  for (int i = 0; i < 6 && areasOf602().empty(); ++i)
+  {
+    host.Frame(now += 16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+  }
+  const uint64_t areaUnscheduled = host.GetPresentInfo().unscheduled;
+  const size_t areaPages = presenter.Pages().size();
+  WaitFor([&] { return areasOf602().size() >= 2; });
+  const auto moved = areasOf602();
+  WaitFor([&] { return presenter.Pages().size() > areaPages; });
+  // 100 of the window's 1080 lines
+  const bool movedRight =
+      moved.size() == 2 && std::abs(moved[1].x - moved[0].x - 100 * moved[0].width / 960) < 0.01;
+  Check(movedRight && presenter.Pages().size() > areaPages &&
+            host.GetPresentInfo().unscheduled == areaUnscheduled,
+        "with the driver stalled, a video area a timer moves is given to Kodi as the page that "
+        "shows it is drawn, no call waiting for Kodi",
+        std::to_string(moved.size()) + " given" +
+            (moved.size() == 2 ? ", moved " + std::to_string(moved[1].x - moved[0].x) + " of " +
+                                     std::to_string(moved[0].width) + " wide"
+                               : "") +
+            "; " + std::to_string(presenter.Pages().size() - areaPages) + " pages; " +
+            std::to_string(host.GetPresentInfo().unscheduled - areaUnscheduled) +
+            " calls waited");
+  host.DestroyAllWindows();
+  store.Set("player.hasVideo", "false", now);
+  host.Frame(now += 16);
+
   host.StopPresenting();
   const PresentInfo info = host.GetPresentInfo();
   Check(presenter.drawnOverHeld == 0 && presenter.fenceTimeouts == 0,
@@ -3305,6 +3355,7 @@ int main(int argc, char** argv)
   NATIVE_PROBE::RunItems(probe);
   NATIVE_PROBE::RunDialogs(probe);
   NATIVE_PROBE::RunTv(probe);
+  NATIVE_PROBE::RunVideoArea(probe);
 
   if (Snapshots())
   {

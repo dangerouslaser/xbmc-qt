@@ -175,6 +175,38 @@ private:
 };
 
 /*!
+ * \brief Where a native window shows the playing video (IBackend::SetVideoArea()): its own
+ * rectangle while it is active and visible and its window is open. It draws nothing.
+ */
+class CVideoArea : public QQuickItem
+{
+  Q_OBJECT
+  Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+
+public:
+  explicit CVideoArea(QQuickItem* parent = nullptr);
+  ~CVideoArea() override;
+
+  bool active() const { return m_active; }
+  void setActive(bool active);
+
+  int WindowId() const { return m_windowId; }
+  //! Another area of its window is in effect and used: this one is not, which is said once.
+  void Ignored();
+
+Q_SIGNALS:
+  void activeChanged();
+
+protected:
+  void componentComplete() override;
+
+private:
+  bool m_active{true};
+  bool m_ignored{false};
+  int m_windowId{0};
+};
+
+/*!
  * \brief ImageAdmission: lets items start their images while few are in flight, the most
  * wanted first.
  *

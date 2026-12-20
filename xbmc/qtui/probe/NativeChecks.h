@@ -124,6 +124,22 @@ public:
     std::lock_guard lock(m_commandMutex);
     return m_playerCommands;
   }
+  struct VideoArea
+  {
+    int windowId;
+    float x, y, width, height;
+  };
+  //! From any thread, as Kodi's.
+  void SetVideoArea(int windowId, float x, float y, float width, float height)
+  {
+    std::lock_guard lock(m_commandMutex);
+    m_videoAreas.push_back({windowId, x, y, width, height});
+  }
+  std::vector<VideoArea> VideoAreas()
+  {
+    std::lock_guard lock(m_commandMutex);
+    return m_videoAreas;
+  }
 
 private:
   std::map<int, std::string> m_handles;
@@ -142,6 +158,7 @@ private:
   int m_next{1};
   std::mutex m_commandMutex;
   std::vector<KODI::QTUI::PlayerCommand> m_playerCommands;
+  std::vector<VideoArea> m_videoAreas;
 };
 
 struct SRgba
@@ -183,5 +200,13 @@ void RunItems(SProbe& probe);
 void RunDialogs(SProbe& probe);
 //! TvModel: channels, groups, programmes asked for and changed in place, actions.
 void RunTv(SProbe& probe);
+//! VideoArea: what a native window gives Kodi as its video's rectangle, and when.
+void RunVideoArea(SProbe& probe);
+/*!
+ * \brief A skin directory whose native window VideoMoves has a VideoArea at (100, 108), 960x540
+ * in its 1080 lines, active with Kodi.player.hasVideo, that a timer moves 100 to the right
+ * 300 ms after the window opens.
+ */
+std::string VideoAreaSkin();
 
 } // namespace NATIVE_PROBE

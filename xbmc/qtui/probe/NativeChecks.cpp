@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -421,6 +422,60 @@ Item {
     property int skinWidth: 1920
     property int skinHeight: 1080
     Rectangle { width: 20; height: 20; color: "#ff00ff" }
+}
+)QML";
+
+// A native window with a video area in a frame, active while a video plays: Left moves both 100
+// to the right, Up hides their parent, Down makes a second area active, Right starts or stops an
+// animation elsewhere. With "moves", a timer moves them once, 300 ms after the window opens.
+const char* VIDEO_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    id: root
+    property bool open
+    property bool keepAlive: true
+    property bool moves: false
+    property real areaX: 100
+    property bool shown: true
+    property bool second: false
+    property bool spinning: false
+    focus: true
+
+    onOpenChanged: if (!open) closing.start()
+    NumberAnimation { id: closing; target: root; property: "opacity"; to: 0; duration: 300 }
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Left)
+            root.areaX += 100
+        else if (event.key === Qt.Key_Up)
+            root.shown = !root.shown
+        else if (event.key === Qt.Key_Down)
+            root.second = !root.second
+        else if (event.key === Qt.Key_Right)
+            root.spinning = !root.spinning
+        else
+            return
+        event.accepted = true
+    }
+
+    Item {
+        visible: root.shown
+        VideoArea { x: root.areaX; y: 108; width: 960; height: 540; active: Kodi.player.hasVideo }
+        Rectangle {
+            x: root.areaX - 4; y: 104; width: 968; height: 548
+            color: "transparent"; border.color: "white"; border.width: 4
+        }
+        VideoArea { width: 100; height: 100; active: root.second }
+    }
+    Rectangle {
+        y: 900; width: 20; height: 20; color: "white"
+        NumberAnimation on x {
+            running: root.spinning; from: 0; to: 400; duration: 400; loops: Animation.Infinite
+        }
+    }
+    Timer { running: root.moves && root.open; interval: 300; onTriggered: root.areaX += 100 }
 }
 )QML";
 
@@ -1008,6 +1063,168 @@ void RunDialogs(SProbe& probe)
   host.DestroyWindow(12003);
   backend.lists.erase("window://0");
   backend.lists.erase("window://50");
+  probe.settle();
+  host.SetDevicePixelRatio(1.0);
+}
+
+std::string VideoAreaSkin()
+{
+  char dirTemplate[] = "/tmp/qtui-video-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  mkdir((dir + "/native").c_str(), 0755);
+  const std::string qml = VIDEO_QML;
+  const auto variant = [&](const std::string& from, const std::string& to)
+  { return std::string(qml).replace(qml.find(from), from.size(), to); };
+  Write(dir + "/native/Video.qml", VIDEO_QML);
+  Write(dir + "/native/VideoGone.qml",
+        variant("keepAlive: true", "keepAlive: false").c_str());
+  Write(dir + "/native/VideoMoves.qml", variant("moves: false", "moves: true").c_str());
+  return dir;
+}
+
+void RunVideoArea(SProbe& probe)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  const auto check = probe.check;
+  using Area = CNativeBackend::VideoArea;
+
+  host.SetSkinDir(VideoAreaSkin());
+  host.SetDevicePixelRatio(2.0);
+  backend.state.Set("player.hasVideo", "true", probe.now());
+  const uint64_t unscheduled = host.GetPresentInfo().unscheduled;
+  // a native window's 1080 lines fill the output's
+  const double scale = std::round(probe.height / 2.0) / 1080 * 2;
+  const auto reports = [&](int windowId)
+  {
+    std::vector<Area> out;
+    for (const Area& area : backend.VideoAreas())
+    {
+      if (area.windowId == windowId)
+        out.push_back(area);
+    }
+    return out;
+  };
+  const auto at = [&](const Area& area, double x)
+  {
+    return std::abs(area.x - x * scale) < 0.01 && std::abs(area.y - 108 * scale) < 0.01 &&
+           std::abs(area.width - 960 * scale) < 0.01 && std::abs(area.height - 540 * scale) < 0.01;
+  };
+  const auto none = [](const Area& area) { return area.width == 0 && area.height == 0; };
+  const auto text = [](const std::vector<Area>& areas)
+  {
+    std::string out;
+    for (const Area& area : areas)
+    {
+      char buf[80];
+      std::snprintf(buf, sizeof(buf), " (%.1f,%.1f %.1fx%.1f)", area.x, area.y, area.width,
+                    area.height);
+      out += buf;
+    }
+    return std::to_string(areas.size()) + " given:" + out;
+  };
+
+  check(host.OpenWindow(600, "Video"), "a native window with a video area opens",
+        host.GetError());
+  probe.settle();
+  std::vector<Area> given = reports(600);
+  check(given.size() == 1 && at(given[0], 100),
+        "a VideoArea is given to Kodi once, as a rectangle of output pixels", text(given));
+
+  host.SendAction(NavKey::Right, 2, "right");
+  const int spun = probe.countDraws(20);
+  host.SendAction(NavKey::Right, 2, "right");
+  probe.settle();
+  given = reports(600);
+  check(spun >= 10 && given.size() == 1,
+        "pages drawn with the area where it was do not give it again",
+        std::to_string(spun) + " pages; " + text(given));
+
+  host.SendAction(NavKey::Left, 1, "left");
+  const int drew = probe.countDraws(1);
+  given = reports(600);
+  check(drew == 1 && given.size() == 2 && at(given[1], 200),
+        "a moved area is given to Kodi in the frame that draws it",
+        std::to_string(drew) + " drawn; " + text(given));
+
+  host.SendAction(NavKey::Down, 4, "down");
+  probe.settle();
+  given = reports(600);
+  host.SendAction(NavKey::Down, 4, "down");
+  probe.settle();
+  check(given.size() == 2, "a second area in effect in a window is not given", text(given));
+
+  backend.state.Set("player.hasVideo", "false", probe.now());
+  probe.settle();
+  given = reports(600);
+  const bool inactive = given.size() == 3 && none(given[2]);
+  backend.state.Set("player.hasVideo", "true", probe.now());
+  probe.settle();
+  given = reports(600);
+  check(inactive && given.size() == 4 && at(given[3], 200),
+        "an inactive area is taken back, and given again when active", text(given));
+
+  host.SendAction(NavKey::Up, 3, "up");
+  probe.settle();
+  given = reports(600);
+  const bool hidden = given.size() == 5 && none(given[4]);
+  host.SendAction(NavKey::Up, 3, "up");
+  probe.settle();
+  given = reports(600);
+  check(hidden && given.size() == 6 && at(given[5], 200),
+        "an area whose parent is hidden is taken back, and given again when shown",
+        text(given));
+
+  host.CloseWindow(600);
+  for (int i = 0; i < 10 && probe.countDraws(1) == 0; ++i)
+    ;
+  given = reports(600);
+  const bool closing = given.size() == 7 && none(given[6]);
+  probe.settle();
+  host.DestroyWindow(600);
+  probe.settle();
+  given = reports(600);
+  check(closing && given.size() == 7,
+        "a closing window's area is taken back when its exit is first drawn", text(given));
+
+  check(host.OpenWindow(600, "Video"), "the kept window opens again", host.GetError());
+  probe.settle();
+  given = reports(600);
+  const bool reopened = given.size() == 8 && at(given[7], 200);
+  host.DestroyWindow(600);
+  probe.settle();
+  given = reports(600);
+  check(reopened && given.size() == 9 && none(given[8]),
+        "a kept window's area is given when it opens again and taken back when it is kept",
+        text(given));
+
+  check(host.OpenWindow(601, "VideoGone"), "a window not kept alive opens", host.GetError());
+  probe.settle();
+  const size_t opened = reports(601).size();
+  host.DestroyWindow(601);
+  probe.settle();
+  given = reports(601);
+  check(opened == 1 && given.size() == 2 && none(given[1]),
+        "a destroyed window's area is taken back", text(given));
+
+  host.OpenWindow(600, "Video");
+  host.OpenWindow(601, "VideoGone");
+  probe.settle();
+  const size_t before600 = reports(600).size();
+  const size_t before601 = reports(601).size();
+  host.DestroyAllWindows();
+  probe.settle();
+  const std::vector<Area> all600 = reports(600);
+  const std::vector<Area> all601 = reports(601);
+  check(all600.size() == before600 + 1 && none(all600.back()) &&
+            all601.size() == before601 + 1 && none(all601.back()),
+        "destroying all windows takes back each window's area",
+        "600: " + text(all600) + "; 601: " + text(all601));
+
+  check(host.GetPresentInfo().unscheduled == unscheduled,
+        "no video area waits for Kodi: no call outside a rendezvous",
+        std::to_string(host.GetPresentInfo().unscheduled - unscheduled));
+  backend.state.Set("player.hasVideo", "false", probe.now());
   probe.settle();
   host.SetDevicePixelRatio(1.0);
 }

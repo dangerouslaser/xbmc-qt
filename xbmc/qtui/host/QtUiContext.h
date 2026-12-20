@@ -101,6 +101,7 @@ private:
 };
 
 class CStateHub;
+class CVideoArea;
 
 //! What the QML types share with the host. One host exists per process.
 struct SHostContext
@@ -113,6 +114,7 @@ struct SHostContext
   QString skinDir;
   //! path of a font file -> its family; fonts stay loaded for the process
   QHash<QString, QString> fontFamilies;
+  std::vector<CVideoArea*> videoAreas; //!< in the order they were made
 };
 
 //! QTUI_POLL_STATS=1: polling statistics on stderr.
