@@ -251,10 +251,11 @@ FocusScope {
         height: parent.height
         opacity: osd.appear
 
-        // The chapters' names stand on as much darkness as the title block.
+        // The chapters' names stand on as much darkness as the title block,
+        // from the top of the tiles over them.
         Rectangle {
             id: stripScrim
-            readonly property real ramp: 220
+            readonly property real ramp: Math.max(strip.item ? strip.item.labelsTop : 0, 60)
             x: -content.x
             readonly property Loader strip: osd.live ? channelLoader : chapterLoader
             y: strip.y + (strip.item ? strip.item.labelsTop : 0) - ramp
