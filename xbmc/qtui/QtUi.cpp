@@ -223,7 +223,15 @@ public:
       }
       if (!times->taken)
         m_host.PageTaken();
-      m_host.PageShown(shown, shown && shownNs - timeNs > periodNs / 2);
+      const bool late = shown && shownNs - timeNs > periodNs / 2;
+      m_host.PageShown(shown, late);
+      if ((late || !shown) && CFrameStats::Enabled())
+        CLog::Log(LOGINFO,
+                  "QtUi: page for {:.3f} ms {}: drawn from {:.1f} ms before it, published {:.1f}",
+                  timeNs / 1e6,
+                  shown ? StringUtils::Format("shown {:.1f} ms late", (shownNs - timeNs) / 1e6)
+                        : std::string("dropped"),
+                  (timeNs - times->start) / 1e6, (timeNs - times->published) / 1e6);
       if (shown && times->key)
         CLog::Log(LOGINFO,
                   "QtUi: key to page shown {:.1f} ms: drawn from {:.1f}, published {:.1f}, taken "
