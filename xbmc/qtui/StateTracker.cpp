@@ -249,6 +249,12 @@ void CStateTracker::BeginFrame(unsigned int frameTime,
     m_windows.swap(m_nextWindows);
     m_pending |= STATE_WINDOWS;
   }
+
+  // The player stops before its event comes: a window's video area goes in the first frame
+  // without the picture, not after it.
+  if (m_sent.player.active &&
+      !CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>()->IsPlaying())
+    m_pending |= STATE_PLAYER;
 }
 
 void CStateTracker::OnMessage(const CGUIMessage& message)
