@@ -209,12 +209,8 @@ FocusScope {
         }
     }
 
-    Rectangle {
+    TvBackdrop {
         anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#1b2a30" }
-            GradientStop { position: 1; color: "#0d1418" }
-        }
     }
 
     TvHeader {

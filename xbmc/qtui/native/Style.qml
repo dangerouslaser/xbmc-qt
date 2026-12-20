@@ -14,6 +14,8 @@ QtObject {
     // A dialog's panel, which nothing behind should show through.
     readonly property color dialog: "#182226"
     readonly property color glass: "#800b1418"
+    // Black over the playing video where it is a window's background.
+    readonly property color videoDim: "#bf000000"
 
     readonly property string font: Kodi.fontFamily("NotoSans-Regular.ttf")
     readonly property string boldFont: Kodi.fontFamily("NotoSans-Regular.bold.ttf")
