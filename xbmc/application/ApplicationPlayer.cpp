@@ -897,6 +897,19 @@ void CApplicationPlayer::Render(bool clear, uint32_t alpha, bool gui)
     player->Render(clear, alpha, gui);
 }
 
+bool CApplicationPlayer::TakeSubtitles(OVERLAY::SSubtitleFrame& frame)
+{
+  std::shared_ptr<IPlayer> player = GetInternal();
+  return player && player->TakeSubtitles(frame);
+}
+
+void CApplicationPlayer::LeaveSubtitles()
+{
+  std::shared_ptr<IPlayer> player = GetInternal();
+  if (player)
+    player->LeaveSubtitles();
+}
+
 bool CApplicationPlayer::CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result)
 {
   const std::shared_ptr<IPlayer> player = GetInternal();

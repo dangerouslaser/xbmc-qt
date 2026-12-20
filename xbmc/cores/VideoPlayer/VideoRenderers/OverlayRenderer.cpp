@@ -10,6 +10,7 @@
 #include "OverlayRenderer.h"
 
 #include "OverlayRendererUtil.h"
+#include "OverlaySnapshot.h"
 #include "ServiceBroker.h"
 #include "application/ApplicationComponents.h"
 #include "application/ApplicationPlayer.h"
@@ -27,6 +28,7 @@
 #include "windowing/WinSystem.h"
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <utility>
 
@@ -45,6 +47,59 @@ COverlay::COverlay()
 }
 
 COverlay::~COverlay() = default;
+
+void COverlay::PlaceImage(const CDVDOverlayImage& o, const CRect& rSource)
+{
+  if (o.source_width > 0 && o.source_height > 0)
+  {
+    m_pos = POSITION_RELATIVE;
+    m_x = (0.5f * o.width + o.x) / o.source_width;
+    m_y = (0.5f * o.height + o.y) / o.source_height;
+
+    const float subRatio{static_cast<float>(o.source_width) / o.source_height};
+    const float vidRatio{rSource.Width() / rSource.Height()};
+
+    // We always consider aligning 4/3 subtitles to the video,
+    // for example SD DVB subtitles (4/3) must be stretched on fullhd video
+
+    if (std::fabs(subRatio - vidRatio) < 0.001f || IsSquareResolution(subRatio))
+    {
+      m_align = ALIGN_VIDEO;
+      m_width = static_cast<float>(o.width) / o.source_width;
+      m_height = static_cast<float>(o.height) / o.source_height;
+    }
+    else
+    {
+      // We should have a re-encoded/cropped (removed black bars) video source.
+      // Then we cannot align to video otherwise the subtitles will be deformed
+      // better align to screen by keeping the aspect-ratio.
+      m_align = ALIGN_SCREEN_AR;
+      m_width = static_cast<float>(o.width);
+      m_height = static_cast<float>(o.height);
+      m_source_width = static_cast<float>(o.source_width);
+      m_source_height = static_cast<float>(o.source_height);
+    }
+  }
+  else
+  {
+    m_align = ALIGN_VIDEO;
+    m_pos = POSITION_ABSOLUTE;
+    m_x = static_cast<float>(o.x);
+    m_y = static_cast<float>(o.y);
+    m_width = static_cast<float>(o.width);
+    m_height = static_cast<float>(o.height);
+  }
+}
+
+void COverlay::PlaceSpu(const CDVDOverlaySpu& o, int min_x, int max_x, int min_y, int max_y)
+{
+  m_align = ALIGN_VIDEO;
+  m_pos = POSITION_ABSOLUTE;
+  m_x = static_cast<float>(min_x + o.x);
+  m_y = static_cast<float>(min_y + o.y);
+  m_width = static_cast<float>(max_x - min_x);
+  m_height = static_cast<float>(max_y - min_y);
+}
 
 void OVERLAY::MarkDirty()
 {
@@ -117,6 +172,7 @@ void CRenderer::Release(int idx)
 void CRenderer::ReleaseCache()
 {
   m_textureCache.clear();
+  m_snapshots.clear();
   m_textureid++;
 }
 
@@ -218,6 +274,165 @@ void CRenderer::Render(COverlay* o)
 {
   SRenderState state = PlaceOverlay(*o);
   o->Render(state);
+}
+
+namespace
+{
+// Larger glyph atlases are split into pages.
+constexpr int SNAPSHOT_ATLAS_SIZE = 4096;
+
+uint32_t Premultiply(uint32_t px)
+{
+  const uint32_t a = (px >> PIXEL_ASHIFT) & 0xff;
+  const auto channel = [px, a](int shift)
+  { return ((((px >> shift) & 0xff) * a + 127) / 255) << shift; };
+  return (a << PIXEL_ASHIFT) | channel(PIXEL_RSHIFT) | channel(PIXEL_GSHIFT) |
+         channel(PIXEL_BSHIFT);
+}
+
+//! A subtitle's content and its placement, with nothing to draw it.
+class COverlayContent : public COverlay
+{
+public:
+  void Render(SRenderState&) override {}
+
+  void Image(const CDVDOverlayImage& o, const CRect& rSource)
+  {
+    m_isHDROverlay = o.m_isHDROverlay;
+    std::vector<uint32_t>& rgba = m_content->rgba;
+    if (o.palette.empty())
+    {
+      rgba.resize(o.width * o.height);
+      for (int y = 0; y < o.height; ++y)
+      {
+        const auto* row = reinterpret_cast<const uint32_t*>(o.pixels.data() + y * o.linesize);
+        for (int x = 0; x < o.width; ++x)
+          rgba[y * o.width + x] = Premultiply(row[x]);
+      }
+    }
+    else
+    {
+      std::vector<uint32_t> palette;
+      if (ShouldConvertPQPaletteToSRGB(o.m_isHDROverlay))
+      {
+        palette = o.palette;
+        ConvertPQPaletteToSRGB(palette);
+      }
+      rgba.resize(o.width * o.height);
+      convert_rgba(o, true, rgba, palette.empty() ? nullptr : &palette);
+    }
+    m_content->width = o.width;
+    m_content->height = o.height;
+    PlaceImage(o, rSource);
+  }
+
+  void Spu(const CDVDOverlaySpu& o)
+  {
+    int min_x, max_x, min_y, max_y;
+    std::vector<uint32_t> full(o.width * o.height);
+    convert_rgba(o, true, min_x, max_x, min_y, max_y, full);
+    const int width = std::max(max_x - min_x, 0);
+    const int height = std::max(max_y - min_y, 0);
+    std::vector<uint32_t>& rgba = m_content->rgba;
+    rgba.resize(width * height);
+    for (int y = 0; y < height; ++y)
+      std::copy_n(full.begin() + (min_y + y) * o.width + min_x, width,
+                  rgba.begin() + y * width);
+    m_content->width = width;
+    m_content->height = height;
+    PlaceSpu(o, min_x, max_x, min_y, max_y);
+  }
+
+  bool Glyphs(ASS_Image* images, float width, float height)
+  {
+    m_align = ALIGN_SCREEN;
+    m_pos = POSITION_RELATIVE;
+    m_width = 1.0f;
+    m_height = 1.0f;
+    m_content->width = static_cast<int>(width);
+    m_content->height = static_cast<int>(height);
+    return m_content->width > 0 && m_content->height > 0 &&
+           convert_quad_pages(images, m_content->pages, SNAPSHOT_ATLAS_SIZE);
+  }
+
+  std::shared_ptr<SSubtitleContent> m_content{std::make_shared<SSubtitleContent>()};
+};
+} // namespace
+
+bool CRenderer::Snapshot(int idx, SSubtitleFrame& frame)
+{
+  frame.items.clear();
+  std::unique_lock lock(m_section);
+
+  CWinSystemBase* winSystem = CServiceBroker::GetWinSystem();
+  if (winSystem->GetGfxContext().GetStereoMode() != RenderStereoMode::OFF)
+    return false;
+  const bool hdrComposite = winSystem->IsHdrComposite() && !winSystem->UsesNativeGuiCoverage();
+
+  std::map<const CDVDOverlay*, SSnapshot> kept;
+  for (SElement& e : m_buffers[idx])
+  {
+    if (!e.overlay_dvd)
+      continue;
+    CDVDOverlay& o = *e.overlay_dvd;
+    if (!KODI::VIDEO::SUBTITLES::ShouldRenderStereoOverlay(o.m_stereoView, RenderStereoView::OFF,
+                                                           m_stereomode))
+      continue;
+
+    const bool libass = o.IsOverlayType(DVDOVERLAY_TYPE_TEXT) || o.IsOverlayType(DVDOVERLAY_TYPE_SSA);
+    const bool image = o.IsOverlayType(DVDOVERLAY_TYPE_IMAGE);
+    if (libass && !e.renderedImages)
+      continue;
+    if (!libass && !image && !o.IsOverlayType(DVDOVERLAY_TYPE_SPU))
+      continue;
+    if (image && hdrComposite && static_cast<const CDVDOverlayImage&>(o).m_isHDROverlay)
+    {
+      frame.items.clear();
+      return false;
+    }
+    // what the content was made from: libass's output, or how a PQ palette is converted
+    const unsigned int generation =
+        libass ? m_libassChanges
+               : image && ShouldConvertPQPaletteToSRGB(
+                              static_cast<const CDVDOverlayImage&>(o).m_isHDROverlay);
+
+    SSnapshot entry;
+    if (auto it = m_snapshots.find(&o); it != m_snapshots.end() && it->second.generation == generation)
+      entry = it->second;
+    else
+    {
+      auto content = std::make_shared<COverlayContent>();
+      if (libass)
+      {
+        if (!content->Glyphs(e.renderedImages, e.renderedFrameWidth, e.renderedFrameHeight))
+          continue;
+      }
+      else if (image)
+        content->Image(static_cast<const CDVDOverlayImage&>(o), m_rs);
+      else
+        content->Spu(static_cast<const CDVDOverlaySpu&>(o));
+      entry = {e.overlay_dvd, generation, content};
+    }
+    kept[&o] = entry;
+
+    const auto& placed = static_cast<const COverlayContent&>(*entry.content);
+    const SSubtitleContent& content = *placed.m_content;
+    const SRenderState state = PlaceOverlay(placed);
+    SSubtitlePlaced item{placed.m_content, state.x, state.y, state.width, state.height};
+    if (libass)
+    {
+      item.width /= content.width;
+      item.height /= content.height;
+    }
+    else if (placed.m_pos == COverlay::POSITION_RELATIVE)
+    {
+      item.x -= state.width * 0.5f;
+      item.y -= state.height * 0.5f;
+    }
+    frame.items.push_back(std::move(item));
+  }
+  m_snapshots.swap(kept);
+  return true;
 }
 
 SRenderState CRenderer::PlaceOverlay(const COverlay& o) const
@@ -551,6 +766,7 @@ void CRenderer::PrepareOverlays(int idx)
     {
       // Persist on the overlay so a skipped GUI render does not drop the change.
       ovAss.m_pendingChange = currentChange;
+      ++m_libassChanges;
       doMarkDirty = true;
     }
   }

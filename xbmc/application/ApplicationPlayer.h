@@ -31,6 +31,11 @@ struct VideoStreamInfo;
 struct SubtitleStreamInfo;
 struct TextCacheStruct_t;
 
+namespace OVERLAY
+{
+struct SSubtitleFrame;
+}
+
 class CApplicationPlayer : public IApplicationComponent
 {
 public:
@@ -57,6 +62,8 @@ public:
 
   void FrameMove();
   void Render(bool clear, uint32_t alpha = 255, bool gui = true);
+  bool TakeSubtitles(OVERLAY::SSubtitleFrame& frame);
+  void LeaveSubtitles();
   bool CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result);
   void FlushRenderer();
   void SetRenderViewMode(int mode, float zoom, float par, float shift, bool stretch);

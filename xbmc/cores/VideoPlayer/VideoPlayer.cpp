@@ -6272,6 +6272,16 @@ void CVideoPlayer::Render(bool clear, uint32_t alpha, bool gui)
   m_renderManager.Render(clear, 0, alpha, gui);
 }
 
+bool CVideoPlayer::TakeSubtitles(OVERLAY::SSubtitleFrame& frame)
+{
+  return m_renderManager.TakeSubtitles(frame);
+}
+
+void CVideoPlayer::LeaveSubtitles()
+{
+  m_renderManager.LeaveSubtitles();
+}
+
 bool CVideoPlayer::CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result)
 {
   return m_renderManager.CompositeVideoCapture(result);

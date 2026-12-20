@@ -81,6 +81,14 @@ public:
   void FrameMove();
   void FrameWait(std::chrono::milliseconds duration);
   void Render(bool clear, DWORD flags = 0, DWORD alpha = 255, bool gui = true);
+  /*!
+   * \brief Main thread, each frame the GUI draws the subtitles itself: the subtitles shown now,
+   *  which are then left to it whenever it draws the GUI outside the main loop.
+   * \return false when it cannot draw them all; the main loop draws them as before
+   */
+  bool TakeSubtitles(OVERLAY::SSubtitleFrame& frame);
+  //! The GUI no longer draws the subtitles.
+  void LeaveSubtitles() { m_subtitlesTaken = false; }
   bool CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result);
 
   RESOLUTION GetResolution();
@@ -183,6 +191,7 @@ protected:
   //! Owns the video tap's private FBO; render-thread only, reset in UnInit
   std::unique_ptr<KODI::RENDERING::CAPTURE::CCaptureBlit> m_captureBlit;
   OVERLAY::CRenderer m_overlays;
+  std::atomic<bool> m_subtitlesTaken{false};
   CDebugRenderer m_debugRenderer;
   mutable CCriticalSection m_statelock;
   CCriticalSection m_presentlock;

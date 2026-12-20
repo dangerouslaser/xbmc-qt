@@ -12,6 +12,7 @@ set(HEADERS BaseRenderer.h
             DebugInfo.h
             OverlayRenderer.h
             OverlayRendererUtil.h
+            OverlaySnapshot.h
             RenderFactory.h
             RenderFlags.h
             RenderInfo.h

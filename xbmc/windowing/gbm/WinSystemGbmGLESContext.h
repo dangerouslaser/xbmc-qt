@@ -127,11 +127,14 @@ public:
    * display that shows HDR when the base layer is HDR, else the SDR
    * conversion. */
   DVBRIDGE::OutputMode DVOutput();
-  bool TunnelHDR10Selected();  void SetDVBridgeOverlays(bool visible, bool hdr, bool debug)
+  bool TunnelHDR10Selected();
+  //! \p inPages: the GUI's pages draw every one that is \p visible.
+  void SetDVBridgeOverlays(bool visible, bool hdr, bool debug, bool inPages)
   {
     m_dvOverlays = visible;
     m_dvHDROverlays = hdr;
     m_dvDebugOverlay = debug;
+    m_dvOverlaysInPages = inPages;
   }
   bool RenderDVBridge(const CDVBridgeGLES::Layer& layer, const AVFrame* enhancement,
                        const CDVMetadataBuffer& metadata,
@@ -276,6 +279,7 @@ private:
   bool m_dvOverlays = true;
   bool m_dvHDROverlays = false;
   bool m_dvDebugOverlay = false;
+  bool m_dvOverlaysInPages = false;
   // One HDMI change per transition: a refresh switch for native output leaves its mode set
   // pending for the bridge's first commit (m_dvModesetDeferred), and a DV stop that a refresh
   // restore will follow keeps the signal until that mode change (m_dvExitPending). Both give

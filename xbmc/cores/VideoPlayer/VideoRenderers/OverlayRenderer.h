@@ -32,6 +32,8 @@ class CDVDOverlayText;
 
 namespace OVERLAY {
 
+  struct SSubtitleFrame;
+
   struct SRenderState
   {
     float x;
@@ -93,6 +95,11 @@ namespace OVERLAY {
     bool m_isHDROverlay{false};
 
   protected:
+    //! Where an image made from \p o goes, for a video of \p rSource.
+    void PlaceImage(const CDVDOverlayImage& o, const CRect& rSource);
+    //! Where the part of \p o from \p min_x, \p min_y to \p max_x, \p max_y goes.
+    void PlaceSpu(const CDVDOverlaySpu& o, int min_x, int max_x, int min_y, int max_y);
+
     /*!
      * \brief Given the resolution ratio determines if it is a 4/3 resolution
      * \param resRatio The resolution ratio (the results of width / height)
@@ -156,6 +163,15 @@ namespace OVERLAY {
      *  e.renderedImages reflects the previous frame's state.
      */
     bool HasVisibleOverlay(int idx) const;
+
+    /*!
+     * \brief The overlays of \p idx for a renderer other than this one: their content, made
+     *  only when it changes, and where they go for the current video rect. Call after
+     *  PrepareOverlays(idx).
+     * \return false, with \p frame empty, when one of them can only be drawn by this renderer
+     *  (stereoscopic output, a PQ image in the HDR composite)
+     */
+    bool Snapshot(int idx, SSubtitleFrame& frame);
     void SetVideoRect(CRect &source, CRect &dest, CRect &view);
     void SetStereoMode(const std::string &stereomode);
 
@@ -237,9 +253,19 @@ namespace OVERLAY {
       POSRESINFO_SAVE_CHANGES = -2,
     };
 
+    struct SSnapshot
+    {
+      std::shared_ptr<CDVDOverlay> overlay; // keeps the key's address from being reused
+      unsigned int generation{0};
+      std::shared_ptr<COverlay> content;
+    };
+
     mutable CCriticalSection m_section;
     std::vector<SElement> m_buffers[NUM_BUFFERS];
     std::map<unsigned int, std::shared_ptr<COverlay>> m_textureCache;
+    std::map<const CDVDOverlay*, SSnapshot> m_snapshots;
+    // counts libass's reported changes, which make a new snapshot
+    unsigned int m_libassChanges{0};
     static unsigned int m_textureid;
     CRect m_rv; // Frame size
     CRect m_rs; // Source size

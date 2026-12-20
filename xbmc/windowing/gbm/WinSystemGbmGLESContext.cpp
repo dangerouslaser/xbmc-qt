@@ -1084,7 +1084,8 @@ bool CWinSystemGbmGLESContext::OpenPages(uint32_t width, uint32_t height)
   if (!m_presenterGui)
   {
     // With video the pages are the engine's GUI overlay, while nothing else is drawn into it.
-    if (!m_nativeGuiCoverage || m_dvOverlays || m_overlayPagesRefused || m_guiHalf ||
+    if (!m_nativeGuiCoverage || (m_dvOverlays && !m_dvOverlaysInPages) ||
+        m_overlayPagesRefused || m_guiHalf ||
         width != static_cast<uint32_t>(m_nWidth) || height != static_cast<uint32_t>(m_nHeight))
       return false;
     m_overlayGuiWrites = m_guiWrites;
@@ -1102,9 +1103,10 @@ bool CWinSystemGbmGLESContext::OpenPages(uint32_t width, uint32_t height)
 
 bool CWinSystemGbmGLESContext::PagesOpen()
 {
-  // Subtitles and the debug overlay are drawn by the main loop.
+  // Subtitles the pages do not draw, and the debug overlay, are drawn by the main loop.
   return m_guiPages.ExternalOpen() &&
-         (m_presenterGui || (!m_dvOverlays && !m_overlayPagesRefused));
+         (m_presenterGui ||
+          ((!m_dvOverlays || m_dvOverlaysInPages) && !m_overlayPagesRefused));
 }
 
 bool CWinSystemGbmGLESContext::PublishPage(Page page)

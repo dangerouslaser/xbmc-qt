@@ -649,6 +649,30 @@ void CRenderManager::DeleteRenderer()
   }
 }
 
+bool CRenderManager::TakeSubtitles(OVERLAY::SSubtitleFrame& frame)
+{
+  int idx;
+  {
+    std::unique_lock lock(m_statelock);
+    if (m_renderState != STATE_CONFIGURED || !m_pRenderer)
+    {
+      m_subtitlesTaken = false;
+      return false;
+    }
+  }
+  {
+    std::unique_lock lock(m_presentlock);
+    idx = m_presentsource;
+  }
+  CRect src, dst, view;
+  m_pRenderer->GetVideoRect(src, dst, view);
+  m_overlays.SetVideoRect(src, dst, view);
+  // FrameMove() prepares them again later in this frame, which finds no change.
+  m_overlays.PrepareOverlays(idx);
+  m_subtitlesTaken = m_overlays.Snapshot(idx, frame);
+  return m_subtitlesTaken;
+}
+
 bool CRenderManager::CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result)
 {
   std::unique_lock lock(m_statelock);
@@ -783,7 +807,8 @@ void CRenderManager::Render(bool clear, DWORD flags, DWORD alpha, bool gui)
         CServiceBroker::GetWinSystem());
     if (window)
       window->SetDVBridgeOverlays(m_renderDebug || m_overlays.HasVisibleOverlay(m_presentsource),
-                                  m_overlays.HasHDROverlay(m_presentsource), m_renderDebug);
+                                  m_overlays.HasHDROverlay(m_presentsource), m_renderDebug,
+                                  m_subtitlesTaken && !m_renderDebug);
     // The window's presenter shows the frames: where they go is all that is done here.
     if (presenter)
       m_pRenderer->PlaceDVPicture();

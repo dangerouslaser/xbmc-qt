@@ -27,6 +27,11 @@ class CStreamDetails;
 class CAction;
 class IPlayerCallback;
 
+namespace OVERLAY
+{
+struct SSubtitleFrame;
+}
+
 namespace KODI::RENDERING::CAPTURE
 {
 struct CaptureResult;
@@ -242,6 +247,9 @@ public:
    \brief hook into render loop of render thread
    */
   virtual void Render(bool clear, uint32_t alpha = 255, bool gui = true) {}
+  //! The subtitles shown now, for a GUI that draws them; see CRenderManager::TakeSubtitles().
+  virtual bool TakeSubtitles(OVERLAY::SSubtitleFrame& frame) { return false; }
+  virtual void LeaveSubtitles() {}
   virtual bool CompositeVideoCapture(KODI::RENDERING::CAPTURE::CaptureResult& result)
   {
     return true;
