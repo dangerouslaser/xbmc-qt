@@ -131,6 +131,9 @@ Item {
 
     readonly property alias glass: glass
 
+    // How long a new fanart takes to come in and settle from its zoom.
+    readonly property int arrival: 350
+
     // Which slot shows the latest fanart: 0 is a, 1 is b.
     property int front: 0
     property string pending
@@ -149,8 +152,9 @@ Item {
 
     Delay {
         id: settle
-        // Lets focus rest before loading anything for it.
-        interval: 350
+        // Lets focus rest before loading anything for it: longer than a held
+        // key's repeat.
+        interval: 250
         onTriggered: root.show(root.fanart)
     }
 
@@ -235,22 +239,22 @@ Item {
                 target: fade.other
                 property: "weight"
                 to: 0
-                duration: 700
+                duration: root.arrival
                 easing.type: Easing.InOutQuad
             }
             NumberAnimation {
                 target: slot
                 property: "weight"
                 to: slot.url ? 1 : 0
-                duration: 700
+                duration: root.arrival
                 easing.type: Easing.InOutQuad
             }
             NumberAnimation {
                 target: slot
                 property: "zoom"
-                from: 1.06
+                from: 1.03
                 to: 1
-                duration: 1000
+                duration: root.arrival
                 easing.type: Easing.OutCubic
             }
         }
