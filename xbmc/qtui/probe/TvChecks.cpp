@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <sys/stat.h>
 #include <utility>
 
@@ -84,6 +85,38 @@ FocusScope {
                 tv.act(1, 12, "select")
                 tv.act(0, 0, "menu")
                 break
+            }
+        }
+    }
+}
+)QML";
+
+// The real guide, kept without a width until "size", as a window made ahead is until it is placed.
+const char* GUIDE_AHEAD_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    id: root
+    property bool open
+    Item {
+        id: holder
+        width: 0
+        height: 1080
+        Loader {
+            id: guide
+            width: holder.width
+            height: holder.height
+            focus: true
+            source: "MyPVRGuide.qml"
+        }
+    }
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name === "size") {
+                holder.width = root.width
+                guide.item.open = true
             }
         }
     }
@@ -247,6 +280,59 @@ void RunTv(SProbe& probe)
   host.DestroyWindow(800);
   probe.countDraws(2);
   check(backend.tvClosed == 1, "closing the window closes the TV model", {});
+
+  // The guide made ahead, as Kodi makes kept windows while idle: its first rows can be made and
+  // filled over frames before the window has its size, and still show their titles once it has.
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP the native guide (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  const std::string guideDir = dir + "/guide";
+  std::filesystem::create_directories(guideDir);
+  std::filesystem::copy(std::string(skin) + "/native", guideDir + "/native",
+                        std::filesystem::copy_options::recursive);
+  if (FILE* f = std::fopen((guideDir + "/native/GuideAhead.qml").c_str(), "w"))
+  {
+    std::fputs(GUIDE_AHEAD_QML, f);
+    std::fclose(f);
+  }
+  host.SetSkinDir(guideDir);
+  const int64_t slot = 30 * 60000;
+  const int64_t first = probe.now() / slot * slot - 2 * slot;
+  backend.tv.groups = {{1, "All", 12}};
+  backend.tv.group = 1;
+  backend.tv.channels.clear();
+  backend.tv.playing = 0;
+  for (int i = 0; i < 12; ++i)
+  {
+    const int64_t key = (7LL << 32) | (100 + i);
+    const std::string number = std::to_string(101 + i);
+    backend.tv.channels.push_back(Channel(key, number.c_str()));
+    auto& programmes = backend.programmes[key];
+    programmes.clear();
+    for (int k = 0; k < 12; ++k)
+      programmes.push_back(Programme(1000 * (i + 1) + k, first + k * slot, first + (k + 1) * slot,
+                                     "Programme"));
+  }
+  check(host.OpenWindow(10702, "GuideAhead"), "the guide opens unsized", host.GetError());
+  probe.advance(1500);
+  host.SendAction(NavKey::None, 1, "size");
+  probe.advance(1000);
+  probe.settle();
+  // the second row (the first has the focus): light title text on its dark cells
+  const double s = probe.height / 1080.0;
+  int light = 0;
+  for (const SRgba& p : probe.region(static_cast<int>(460 * s), static_cast<int>(495 * s),
+                                     static_cast<int>(1300 * s), static_cast<int>(30 * s)))
+    if (p.r > 180 && p.g > 180 && p.b > 180)
+      ++light;
+  check(light > 100, "a guide filled before it has its size shows its programmes' titles",
+        std::to_string(light) + " light pixels in the second row's titles");
+  host.CloseWindow(10702);
+  probe.advance(600);
+  host.DestroyWindow(10702);
 }
 
 } // namespace NATIVE_PROBE

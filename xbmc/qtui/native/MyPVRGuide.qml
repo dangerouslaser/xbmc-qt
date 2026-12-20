@@ -654,7 +654,7 @@ FocusScope {
                 const row = index, id = tv.programmeId(row, i)
                 let c = cells[id]
                 if (!c) {
-                    c = spare.length > 0 ? spare.pop() : cellMaker.createObject(strip)
+                    c = spare.length > 0 ? spare.pop() : cellMaker.createObject(strip, { row: channel })
                     cells[id] = c
                 }
                 c.start = tv.programmeStart(row, i)
@@ -668,12 +668,14 @@ FocusScope {
                 if (c.lit)
                     litCell = c
                 c.visible = true
-                // a title only where one fits
-                const wide = (c.end - c.start) * win.pxPerMs - 4 - 14 > 48
-                if (wide && !c.label) {
+                title(c)
+            }
+            // a title only where one fits
+            function title(c) {
+                if (c.wide && !c.label) {
                     c.label = spareLabels.length > 0 ? spareLabels.pop() : labelMaker.createObject(titles)
                     c.label.cell = c
-                } else if (!wide && c.label) {
+                } else if (!c.wide && c.label) {
                     c.label.cell = null
                     spareLabels.push(c.label)
                     c.label = null
@@ -804,7 +806,11 @@ FocusScope {
             property bool past
             property bool lit
             property Item label: null
+            property Item row: null
             readonly property bool dim: past && !playable
+            // follows the scale too: a window made ahead fills before it has its width
+            readonly property bool wide: (end - start) * win.pxPerMs - 4 - 14 > 48
+            onWideChanged: if (visible) row.title(this)
             visible: false
             x: (start - win.origin) * win.pxPerMs
             width: Math.max((end - start) * win.pxPerMs - 4, 0)
