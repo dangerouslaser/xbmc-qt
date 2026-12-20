@@ -2735,6 +2735,7 @@ int main(int argc, char** argv)
   bool threaded = false;
   bool compare = true;
   VulkanOptions options;
+  bool buffersGiven = false;
   for (int i = 1; i < argc; ++i)
   {
     const std::string arg = argv[i];
@@ -2750,7 +2751,10 @@ int main(int argc, char** argv)
     else if (arg == "--max-planes" && value)
       options.maxPlanes = std::atoi(argv[++i]);
     else if (arg == "--buffers" && value)
+    {
       options.bufferCount = std::atoi(argv[++i]);
+      buffersGiven = true;
+    }
     else if (arg == "--modifiers" && value)
     {
       for (char* m = std::strtok(argv[++i], ","); m; m = std::strtok(nullptr, ","))
@@ -2840,6 +2844,13 @@ int main(int argc, char** argv)
   options.drmFd = fd;
   options.eglDisplay = display;
   host.SetThreaded(threaded);
+  if (threaded && !vulkan)
+  {
+    // without --buffers, the four a threaded host has by default
+    if (!buffersGiven)
+      options.bufferCount = 4;
+    host.SetBufferOptions(options);
+  }
   const bool initialized = vulkan ? host.InitializeVulkan(options, WIDTH, HEIGHT, &backend)
                                   : host.Initialize(display, context, WIDTH, HEIGHT, &backend);
   if (!initialized || !host.LoadData(SCENE, "probe.qml"))
@@ -2855,7 +2866,7 @@ int main(int argc, char** argv)
                 info.planeCount, info.scanout ? "" : "no ", info.layoutWhy.empty() ? "" : "; ",
                 info.layoutWhy.c_str());
   }
-  if (vulkan)
+  if (buffers)
   {
     const VulkanInfo info = host.GetVulkanInfo();
     const bool listed = options.modifiers.empty() ||
