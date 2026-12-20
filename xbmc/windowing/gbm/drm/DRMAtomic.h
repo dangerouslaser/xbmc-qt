@@ -35,8 +35,9 @@ public:
   //! FlipPage(); false: the kernel did not take the page
   bool CommitPage(struct gbm_bo* bo, bool rendered, bool videoLayer, bool async);
   //! A blocking commit of a framebuffer of the output's size, shown once \p inFenceFd (-1: none)
-  //! has signalled; the fence is closed.
-  bool CommitFramebuffer(uint32_t fbId, int inFenceFd);
+  //! has signalled; the fence is closed. \p flipNs: the CLOCK_MONOTONIC time of the vertical
+  //! blank it was shown at (0: unknown).
+  bool CommitFramebuffer(uint32_t fbId, int inFenceFd, uint64_t& flipNs);
   bool SetVideoMode(const RESOLUTION_INFO& res, struct gbm_bo* bo) override;
   bool SetActive(bool active) override;
   void RequestModeset() override
@@ -121,8 +122,10 @@ private:
   uint64_t m_dvSnapshotBlob{0};
   uint32_t m_dvSnapshotConnector{0};
 
-  // CommitFramebuffer()'s in-fence, without an out-fence.
+  // CommitFramebuffer()'s fences.
   int m_pageInFenceFd{-1};
+  int m_pageOutFenceFd{-1};
+  bool m_pageCommit{false};
 
   bool m_need_modeset{true};
   bool m_dvScanoutStable{false};

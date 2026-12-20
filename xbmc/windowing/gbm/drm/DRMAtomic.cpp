@@ -65,6 +65,17 @@ void CollectDVKernelLog()
     pending.store(false);
   });
 }
+
+//! The time of the vertical blank an out-fence's flip was shown at; 0: not signalled.
+uint64_t FlipTimestamp(int fence)
+{
+  sync_fence_info flip{};
+  sync_file_info info{};
+  info.num_fences = 1;
+  info.sync_fence_info = reinterpret_cast<uint64_t>(&flip);
+  return ioctl(fence, SYNC_IOC_FILE_INFO, &info) == 0 && info.num_fences == 1 ? flip.timestamp_ns
+                                                                                : 0;
+}
 }
 
 void CDRMAtomic::ReportDVFailure(const char* stage, int error)
@@ -249,8 +260,13 @@ bool CDRMAtomic::DrmAtomicCommit(int fb_id, int flags, bool rendered, bool video
       AddProperty(m_crtc, "OUT_FENCE_PTR", reinterpret_cast<uint64_t>(&m_outFenceFd));
       AddProperty(outputPlane, "IN_FENCE_FD", m_inFenceFd);
     }
-    else if (m_pageInFenceFd != -1)
-      AddProperty(outputPlane, "IN_FENCE_FD", m_pageInFenceFd);
+    else
+    {
+      if (m_pageInFenceFd != -1)
+        AddProperty(outputPlane, "IN_FENCE_FD", m_pageInFenceFd);
+      if (m_pageCommit)
+        AddProperty(m_crtc, "OUT_FENCE_PTR", reinterpret_cast<uint64_t>(&m_pageOutFenceFd));
+    }
     // A queued flip is known to have completed by its out-fence. The buffer's own fence is
     // the engine's implicit one, which the kernel waits for as in a blocking commit.
     if (m_dvQueue)
@@ -427,12 +443,8 @@ void CDRMAtomic::DVFlipCompleted()
 {
   // The out-fence carries the time of the vertical blank the flip completed at: the number
   // of refreshes since the flip before it says whether every refresh got its new picture.
-  sync_fence_info fence{};
-  sync_file_info info{};
-  info.num_fences = 1;
-  info.sync_fence_info = reinterpret_cast<uint64_t>(&fence);
-  const bool timed = ioctl(m_dvFlipFence, SYNC_IOC_FILE_INFO, &info) == 0 && info.num_fences == 1 &&
-                     fence.timestamp_ns;
+  const uint64_t flipNs = FlipTimestamp(m_dvFlipFence);
+  const bool timed = flipNs != 0;
   close(m_dvFlipFence);
   m_dvFlipFence = -1;
   m_dvFlipDone = m_dvFlips.queued;
@@ -440,9 +452,9 @@ void CDRMAtomic::DVFlipCompleted()
                              ? m_mode->clock * 1000.0 / m_mode->htotal / m_mode->vtotal : 0.0;
   if (timed && refresh >= 1.0)
   {
-    const double waited = (static_cast<double>(fence.timestamp_ns) - static_cast<double>(m_dvFlipQueued)) / 1e6;
+    const double waited = (static_cast<double>(flipNs) - static_cast<double>(m_dvFlipQueued)) / 1e6;
     const long gap = m_dvFlipTime
-                         ? std::lround(static_cast<double>(fence.timestamp_ns - m_dvFlipTime) * refresh / 1e9)
+                         ? std::lround(static_cast<double>(flipNs - m_dvFlipTime) * refresh / 1e9)
                          : 1;
     m_dvFlips.waitMs += waited;
     m_dvFlips.waitMaxMs = std::max(m_dvFlips.waitMaxMs, waited);
@@ -453,8 +465,8 @@ void CDRMAtomic::DVFlipCompleted()
     }();
     if (trace)
       CLog::Log(LOGINFO, "DV flip: fb={} vblank_ns={} refreshes_since_last={} queued_to_vblank_ms={:.2f}",
-                m_dvFlipFb, fence.timestamp_ns, gap, waited);
-    m_dvFlipTime = fence.timestamp_ns;
+                m_dvFlipFb, flipNs, gap, waited);
+    m_dvFlipTime = flipNs;
   }
   if (m_dvFlips.queued % 600 == 0)
   {
@@ -640,7 +652,7 @@ bool CDRMAtomic::CommitPage(struct gbm_bo* bo, bool rendered, bool videoLayer, b
   return DrmAtomicCommit(!drm_fb ? 0 : drm_fb->fb_id, flags, rendered, videoLayer);
 }
 
-bool CDRMAtomic::CommitFramebuffer(uint32_t fbId, int inFenceFd)
+bool CDRMAtomic::CommitFramebuffer(uint32_t fbId, int inFenceFd, uint64_t& flipNs)
 {
   Claim();
   uint32_t flags = 0;
@@ -653,7 +665,23 @@ bool CDRMAtomic::CommitFramebuffer(uint32_t fbId, int inFenceFd)
   if (m_dvFlipFence >= 0)
     WaitDVFlip(1000);
   m_pageInFenceFd = inFenceFd;
-  return DrmAtomicCommit(static_cast<int>(fbId), flags, true, false);
+  // A request taken again after a refused test may have written one since.
+  if (m_pageOutFenceFd != -1)
+    close(std::exchange(m_pageOutFenceFd, -1));
+  m_pageCommit = true;
+  const bool committed = DrmAtomicCommit(static_cast<int>(fbId), flags, true, false);
+  m_pageCommit = false;
+  flipNs = 0;
+  if (m_pageOutFenceFd != -1)
+  {
+    // The kernel completes a blocking commit just before it signals the out-fence.
+    pollfd fence{m_pageOutFenceFd, POLLIN, 0};
+    if (poll(&fence, 1, 2) == 1)
+      flipNs = FlipTimestamp(m_pageOutFenceFd);
+    close(m_pageOutFenceFd);
+    m_pageOutFenceFd = -1;
+  }
+  return committed;
 }
 
 bool CDRMAtomic::InitDrm()

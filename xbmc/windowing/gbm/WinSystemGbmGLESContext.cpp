@@ -919,6 +919,7 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
 
   const auto commit = clock::now();
   bool shown = false;
+  uint64_t flipNs = 0;
   if (IGuiPageSink::Page* external = page->external.get())
   {
     if (external->taken)
@@ -927,7 +928,7 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
         m_guiPageFramebuffers->Get(*external, m_guiPageShown ? m_guiPageShown->bufferId : 0);
     const int fence = std::exchange(external->fenceFd, -1);
     if (fb)
-      shown = drm->CommitFramebuffer(fb, fence);
+      shown = drm->CommitFramebuffer(fb, fence, flipNs);
     else
     {
       if (fence >= 0)
@@ -943,6 +944,12 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
   uint64_t sequence = 0, vblank = 0;
   if (drm->VBlank(sequence, vblank))
     m_guiVBlankNs = static_cast<int64_t>(vblank);
+  // The commit may return a refresh after the one it was shown at.
+  if (flipNs && flipNs <= vblank && m_presenterPeriodNs > 0)
+  {
+    sequence -= std::llround(static_cast<double>(vblank - flipNs) / m_presenterPeriodNs);
+    vblank = flipNs;
+  }
   if (page->external)
   {
     if (page->external->decided)
