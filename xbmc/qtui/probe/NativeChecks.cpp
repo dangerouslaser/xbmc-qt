@@ -10,7 +10,6 @@
 
 #include "QtUiHost.h"
 
-#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -757,7 +756,7 @@ void Run(SProbe& probe)
   check(!host.IsWindowBusy(10000), "and done after its transition", "");
 
   // Kept hidden, Home lets go of its rows 4 s later, a step at a time, each step 100 ms after
-  // the last and drawing a page at most, none for 500 ms after a key. Its Timers run on the wall
+  // the last, none for 500 ms after a key, and draws no page for it. Its Timers run on the wall
   // clock, so frames come 16 ms apart, as from Kodi's main loop, and each part is judged against
   // the time that passed: a starved probe sleeps longer than it asks.
   using Clock = std::chrono::steady_clock;
@@ -788,22 +787,18 @@ void Run(SProbe& probe)
   const size_t held = pages.size();
   const bool keptOver = lists();
   const auto stepping = Clock::now();
+  const uint64_t synced = host.GetPresentInfo().syncedWithoutPage;
   pages.clear();
   while (lists() && Clock::now() < stepping + std::chrono::seconds(10))
     frame();
-  double closest = 1e9;
-  for (size_t i = 1; i < pages.size(); ++i)
-    closest = std::min(
-        closest, std::chrono::duration<double, std::milli>(pages[i] - pages[i - 1]).count());
+  const uint64_t syncedSteps = host.GetPresentInfo().syncedWithoutPage - synced;
   const auto steppedMs =
       std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - stepping);
-  // pages closer than half a step apart are two for one step
-  check((kept || keptMs.count() >= 4000) && !lists() && closest >= 50,
-        "a hidden Home lets go of its lists after a while, a step at a time, drawing little",
+  check((kept || keptMs.count() >= 4000) && !lists() && pages.empty() && syncedSteps > 0,
+        "a hidden Home lets go of its lists after a while, a step at a time, with no page",
         std::string(kept ? "" : "let go after " + std::to_string(keptMs.count()) + " ms; ") +
             std::to_string(steppedMs.count()) + " ms, " + std::to_string(pages.size()) +
-            " pages, the closest two " +
-            (pages.size() > 1 ? std::to_string(closest) + " ms" : "-") + " apart");
+            " pages, " + std::to_string(syncedSteps) + " frames synced without one");
   check(keptOver && held == 0, "a key holds the steps for a while",
         std::to_string(held) + " pages in 450 ms after a key");
   host.OpenWindow(10000, "Home");

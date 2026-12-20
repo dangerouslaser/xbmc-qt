@@ -306,6 +306,8 @@ public:
     return true;
   }
 
+  bool BeginSync(QQuickWindow&) override { return m_qtContext->makeCurrent(m_surface.get()); }
+
   void Release() override
   {
     ReleaseTargets();

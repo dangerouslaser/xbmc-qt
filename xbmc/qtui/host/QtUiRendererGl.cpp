@@ -125,6 +125,9 @@ public:
     return true;
   }
 
+  bool BeginSync(QQuickWindow& window) override { return BeginFrame(window); }
+  void EndSync() override { m_frame.reset(); }
+
   void Release() override
   {
     if (m_texture != 0)

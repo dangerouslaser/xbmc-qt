@@ -58,7 +58,9 @@
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickRenderControl>
 #include <QtQuick/QQuickWindow>
+#include <QtQuick/private/qquickitem_p.h>
 #include <QtQuick/private/qquickpixmap_p.h>
+#include <QtQuick/private/qquickwindow_p.h>
 
 Q_IMPORT_PLUGIN(KodiQtUiPlatformPlugin)
 
@@ -335,6 +337,8 @@ struct CQtUiHost::Impl
   double dpr{1.0};
   bool sceneChanged{false};
   bool renderRequested{false};
+  //! A page asked for by the host (a resize, a window opened or gone), whatever changed.
+  bool pageWanted{false};
   std::string error;
 
   bool threaded{false};
@@ -361,6 +365,9 @@ struct CQtUiHost::Impl
   std::atomic<uint64_t> shown{0};
   std::atomic<uint64_t> late{0};
   std::atomic<uint64_t> dropped{0};
+  std::atomic<uint64_t> syncedWithoutPage{0};
+  bool ChangesShown() const;
+  const QQuickItem* WindowRoot(const QQuickItem* item) const;
 
   //! The presentation the last page published will be shown at, at the earliest.
   int64_t LastPageShownNs(int64_t periodNs);
@@ -621,7 +628,7 @@ bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend
   d.defaultImportPaths = d.engine->importPathList();
   if (d.dpr != 1.0)
     d.ApplySize();
-  d.sceneChanged = true;
+  d.sceneChanged = d.pageWanted = true;
   return true;
 }
 
@@ -647,7 +654,7 @@ bool CQtUiHost::Impl::Load(QQmlComponent& component)
 
   QFocusEvent focus(QEvent::FocusIn);
   QCoreApplication::sendEvent(window.get(), &focus);
-  sceneChanged = true;
+  sceneChanged = pageWanted = true;
   return true;
 }
 
@@ -787,7 +794,7 @@ void CQtUiHost::Impl::ApplySize()
     root->setSize(logical);
   for (auto& [id, w] : windows)
     PlaceWindow(w);
-  sceneChanged = true;
+  sceneChanged = pageWanted = true;
 }
 
 void CQtUiHost::Impl::PlaceWindow(SWindow& w)
@@ -915,7 +922,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
       d.windows.emplace(windowId, std::move(w));
       d.ApplyOrder();
       SetInputWindow(windowId);
-      d.sceneChanged = true;
+      d.sceneChanged = d.pageWanted = true;
       return true;
     }
   }
@@ -959,7 +966,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
   d.ApplyOrder();
   if (native)
     SetInputWindow(windowId);
-  d.sceneChanged = true;
+  d.sceneChanged = d.pageWanted = true;
   return true;
 }
 
@@ -1073,7 +1080,7 @@ void CQtUiHost::DestroyWindow(int windowId)
     d.kept.insert_or_assign(windowId, std::move(it->second));
   }
   d.windows.erase(it);
-  d.sceneChanged = true;
+  d.sceneChanged = d.pageWanted = true;
 }
 
 void CQtUiHost::DestroyAllWindows()
@@ -1083,7 +1090,7 @@ void CQtUiHost::DestroyAllWindows()
   m_impl->windows.clear();
   m_impl->preparing.reset();
   m_impl->kept.clear();
-  m_impl->sceneChanged = true;
+  m_impl->sceneChanged = m_impl->pageWanted = true;
 }
 
 void CQtUiHost::SetWindowOrder(const std::vector<int>& windowIds)
@@ -1186,14 +1193,40 @@ bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
   if (d.deviceMissing || (!d.sceneChanged && !d.renderRequested))
     return false;
 
-  if (!d.renderer->BeginFrame(*d.window))
-    return false;
-
+  const bool pageWanted = d.pageWanted || d.renderRequested;
+  // Cleared before polishing: what polishing changes (afterAnimating, updatePolish) asks for
+  // the next frame.
   d.sceneChanged = false;
   d.renderRequested = false;
+  d.pageWanted = false;
   const auto polled = stats ? std::chrono::steady_clock::now() : start;
   d.renderControl->polishItems();
   const auto polished = stats ? std::chrono::steady_clock::now() : start;
+  // Changes only hidden items show (a kept window letting go of its tiles) are synchronised,
+  // so what they release goes, with no page: the one shown already is the same.
+  if (!pageWanted && !d.ChangesShown())
+  {
+    if (!d.renderer->BeginSync(*d.window))
+    {
+      d.sceneChanged = true;
+      return false;
+    }
+    d.renderControl->beginFrame();
+    d.renderControl->sync();
+    d.renderControl->endFrame();
+    d.textures->Collect();
+    d.renderer->EndSync();
+    ++d.syncedWithoutPage;
+    return false;
+  }
+
+  if (!d.renderer->BeginFrame(*d.window))
+  {
+    d.sceneChanged = true;
+    d.pageWanted = pageWanted;
+    return false;
+  }
+
   d.renderControl->beginFrame();
   d.renderControl->sync();
   const auto synced = stats ? std::chrono::steady_clock::now() : start;
@@ -1229,6 +1262,45 @@ bool CQtUiHost::Impl::Draw(int64_t nowMs, SFrameTimes& t)
               uploads, bytes / 1024, Ms(end - synced), admitted.images, admitted.bytes / 1024);
   }
   return true;
+}
+
+const QQuickItem* CQtUiHost::Impl::WindowRoot(const QQuickItem* item) const
+{
+  while (item && item->parentItem() && item->parentItem() != window->contentItem())
+    item = item->parentItem();
+  return item;
+}
+
+bool CQtUiHost::Impl::ChangesShown() const
+{
+  const auto shows = [](const QQuickItem* item)
+  {
+    for (; item; item = item->parentItem())
+    {
+      if (!item->isVisible() || item->opacity() <= 0.0)
+        return false;
+    }
+    return true;
+  };
+  const QQuickItem* first = QQuickWindowPrivate::get(window.get())->dirtyItemList;
+  // nothing dirty: a frame asked for by other means, drawn as ever
+  if (!first)
+    return true;
+  for (const QQuickItem* item = first; item;
+       item = QQuickItemPrivate::get(item)->nextDirtyItem)
+  {
+    const QQuickItemPrivate* p = QQuickItemPrivate::get(item);
+    // drawn into a layer or a ShaderEffectSource, which can show it while it is hidden, unless
+    // its whole window is hidden: native windows' effects show their own items
+    if (p->extra.isAllocated() && p->extra->recursiveEffectRefCount > 0 &&
+        shows(WindowRoot(item)))
+      return true;
+    const bool toggled =
+        p->dirtyAttributes & (QQuickItemPrivate::Visible | QQuickItemPrivate::OpacityValue);
+    if (shows(item->parentItem()) && (shows(item) || toggled))
+      return true;
+  }
+  return false;
 }
 
 bool CQtUiHost::IsAnimating() const
@@ -1303,7 +1375,7 @@ void CQtUiHost::Impl::RecoverDevice(int64_t nowMs)
   }
   deviceMissing = false;
   ApplySize();
-  sceneChanged = true;
+  sceneChanged = pageWanted = true;
 }
 
 bool CQtUiHost::SendKey(int qtKey, const std::string& text)
@@ -1485,7 +1557,7 @@ bool CQtUiHost::StartPresenting(IPagePresenter* presenter)
   // A buffer the presenter lets go of can take the next page.
   d.buffers->SetOnRelease([thread = d.thread] { thread->Wake(); });
   // A page at once, even of a still scene: a capture draws the page shown last.
-  d.sceneChanged = true;
+  d.sceneChanged = d.pageWanted = true;
   return true;
 }
 
@@ -1553,6 +1625,7 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   info.shown = m_impl->shown;
   info.late = m_impl->late;
   info.dropped = m_impl->dropped;
+  info.syncedWithoutPage = m_impl->syncedWithoutPage;
   info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
   if (m_thread)
     info.unscheduledByName = m_thread->UnscheduledByName();

@@ -57,6 +57,9 @@ public:
   virtual bool BeginFrame(QQuickWindow& window) = 0;
   //! After QQuickRenderControl::endFrame(): hand the frame on. \return false if it failed
   virtual bool EndFrame() = 0;
+  //! Around a frame that is synchronised and not rendered: no target, nothing handed on.
+  virtual bool BeginSync(QQuickWindow&) { return true; }
+  virtual void EndSync() {}
 
   //! The device was lost (or a loss was simulated) in the last frame.
   virtual bool DeviceLost() const { return false; }

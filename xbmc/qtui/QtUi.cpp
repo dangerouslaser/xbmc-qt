@@ -1139,9 +1139,9 @@ void CQtUi::LogStatistics()
     for (const auto& [name, count] : info.unscheduledByName)
       calls += StringUtils::Format(" {}={}", name, count);
     CLog::Log(LOGINFO, "QtUi: pages published={} shown={} late={} dropped={}, publishing={}; "
-              "calls outside a rendezvous={}{}",
-              info.published, info.shown, info.late, info.dropped, m_publishing, info.unscheduled,
-              calls);
+              "frames synced without a page: {}; calls outside a rendezvous={}{}",
+              info.published, info.shown, info.late, info.dropped, m_publishing,
+              info.syncedWithoutPage, info.unscheduled, calls);
     if (const std::string early = EarlyKeys().TakeStatistics(); !early.empty())
       CLog::Log(LOGINFO, "QtUi: early keys {}", early);
   }

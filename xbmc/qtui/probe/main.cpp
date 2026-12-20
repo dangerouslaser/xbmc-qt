@@ -1378,6 +1378,76 @@ Item {
 }
 )";
 
+// Hidden changes: a hidden group (A) that shrinks and changes colour, a hidden rectangle that a
+// visible ShaderEffectSource shows, a layer while the whole window is hidden.
+const char* HIDDEN_QML = R"(
+import QtQuick
+
+Item {
+    id: root
+    property bool hideAll: false
+    property bool cyan: false
+    visible: !hideAll
+    property bool showA: false
+    property bool shrink: false
+    property bool yellow: false
+    property bool magenta: false
+    Rectangle { width: 1000; height: 1000; color: "black" }
+    Item {
+        visible: root.showA
+        Rectangle { width: 100; height: 100; color: root.yellow ? "yellow" : "red" }
+        Repeater {
+            model: root.shrink ? 5 : 20
+            Rectangle {
+                required property int index
+                x: 200 + index * 10; width: 8; height: 8; color: "white"
+            }
+        }
+    }
+    Rectangle { id: fed; visible: false; width: 100; height: 100
+                color: root.magenta ? "magenta" : "blue" }
+    ShaderEffectSource { x: 300; y: 300; width: 100; height: 100; sourceItem: fed; live: true }
+    Item { x: 500; width: 100; height: 100; layer.enabled: true
+           Rectangle { anchors.fill: parent; color: root.cyan ? "cyan" : "green" } }
+}
+)";
+
+void HiddenChecks(KODI::QTUI::CQtUiHost& host, const CReader& reader, int64_t& now)
+{
+  host.LoadData(HIDDEN_QML, "hidden.qml");
+  Settle(host, now);
+  const Pixel fedBefore = reader.At(350, 350);
+  const uint64_t synced = host.GetPresentInfo().syncedWithoutPage;
+  host.SetRootProperty("shrink", true);
+  host.SetRootProperty("yellow", true);
+  const bool drew = host.Frame(now += 16);
+  Check(!drew && host.GetPresentInfo().syncedWithoutPage > synced &&
+            reader.At(350, 350).Near(0, 0, 255, 255),
+        "a frame whose changes are all hidden is synchronised without a page",
+        std::string(drew ? "drawn" : "not drawn") + ", " + fedBefore.Str());
+  host.SetRootProperty("magenta", true);
+  Settle(host, now);
+  const Pixel fed = reader.At(350, 350);
+  Check(fed.Near(255, 0, 255, 255), "a hidden item a visible effect shows is drawn", fed.Str());
+  host.SetRootProperty("showA", true);
+  Settle(host, now);
+  const Pixel a = reader.At(50, 50), kept = reader.At(244, 4), gone = reader.At(254, 4);
+  Check(a.Near(255, 255, 0, 255) && kept.Near(255, 255, 255, 255) && gone.Near(0, 0, 0, 255),
+        "the first page after frames without one has their changes",
+        a.Str() + " " + kept.Str() + " " + gone.Str());
+
+  host.SetRootProperty("hideAll", true);
+  Settle(host, now);
+  host.SetRootProperty("cyan", true);
+  const bool layerDrew = host.Frame(now += 16);
+  host.SetRootProperty("hideAll", false);
+  Settle(host, now);
+  const Pixel layer = reader.At(550, 50);
+  Check(!layerDrew && layer.Near(0, 255, 255, 255),
+        "a layer in a hidden window changes with no page, and shows its change when shown",
+        std::string(layerDrew ? "drawn, " : "not drawn, ") + layer.Str());
+}
+
 // For the Vulkan checks: one square in four colours.
 const char* VK_SCENE = R"(
 import QtQuick
@@ -2811,6 +2881,7 @@ int main(int argc, char** argv)
   }
   if (buffers)
     VulkanChecks(host, backend, reader, import, now, kodiDir, vulkan);
+  HiddenChecks(host, reader, now);
   TimerChecks(host, backend, now, {}, "with a frame every 16 ms");
   host.LoadData(SCENE, "probe.qml");
   Settle(host, now);

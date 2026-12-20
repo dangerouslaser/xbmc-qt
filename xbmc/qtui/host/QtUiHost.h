@@ -120,6 +120,8 @@ struct PresentInfo
   uint64_t shown{0};
   uint64_t late{0}; //!< shown, after the presentation they were drawn for
   uint64_t dropped{0}; //!< not shown
+  //! Frames whose changes were all to hidden items: synchronised, no page drawn.
+  uint64_t syncedWithoutPage{0};
   //! The scene asked the application for something while the driver was not in a host
   //! method; each such call waited for the next one.
   uint64_t unscheduled{0};
