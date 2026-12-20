@@ -406,11 +406,16 @@ void CEarlyKeys::Process()
       early = Predict(key, onKey, raw);
 
     // a keyboard's move, before the main loop has begun it and with no key of Kodi's before it
+    // (CEC keys are only compared until the real remote's are known to agree)
+    early.cec = raw.cec;
+    const bool answerable = m_answerFunction && !m_barrier && early.verdict == Verdict::Early &&
+                            onKey && !m_main.contains(raw.seq);
     bool kodis = true;
     if (release)
       kodis = !m_downAnswered; // a key Kodi had may act on its release
-    else if (m_answerFunction && !m_barrier && early.verdict == Verdict::Early &&
-             onKey && !raw.cec && !m_main.contains(raw.seq))
+    else if (answerable && raw.cec)
+      early.wouldAnswer = true;
+    else if (answerable)
     {
       const AnswerFunction answer = m_answerFunction;
       m_answering = raw.seq;
@@ -457,6 +462,25 @@ void CEarlyKeys::Compare(uint64_t seq, const SEarly& early, const SMain& main)
 
   if (main.nested)
     Count("nested");
+  if (early.cec)
+  {
+    Count("cec");
+    if (early.wouldAnswer)
+    {
+      Count("cec.would_answer");
+      const bool agree = main.delivered && main.action == early.action &&
+                         main.keymapWindow == early.keymapWindow &&
+                         main.window == early.inputWindow;
+      Count(agree ? "cec.agree" : "cec.mismatch");
+      if (!agree)
+        CLog::Log(LOGWARNING,
+                  "QtUi: early CEC key {} (code {:#x}) for window {}/{}: action {}, the main "
+                  "loop's {} in {}/{}{}",
+                  seq, early.code, early.keymapWindow, early.inputWindow, early.action,
+                  main.action, main.keymapWindow, main.window,
+                  main.delivered ? "" : " (not delivered)");
+    }
+  }
   switch (early.answer)
   {
     case Answer::Accepted:

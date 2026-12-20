@@ -138,6 +138,8 @@ private:
     unsigned int held{0};
     Verdict verdict{Verdict::Off};
     Answer answer{Answer::None};
+    bool cec{false};
+    bool wouldAnswer{false}; //!< a CEC key the keyboard's rules would have answered
     Clock::time_point tapped;
     Clock::time_point seen;
   };
