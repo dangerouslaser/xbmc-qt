@@ -394,7 +394,15 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
                               size_t size, int64_t pts, const dv_source_geometry& geometry, const dv_source_input& input,
                               const DVPrivateOverlay* overlay, uint64_t sequence, bool mayHold)
 {
-  m_ready = false;
+  // A picture prepared and never presented gives its slot back, as a refused commit does:
+  // left ready, it would keep every later picture from a slot.
+  if (m_ready)
+  {
+    if (++m_unpresented <= 3 || m_unpresented % 600 == 0)
+      CLog::Log(LOGWARNING, "Private source: pts={} was prepared and not presented ({} so far)",
+                m_preparedPts, m_unpresented);
+    Presented(false, false);
+  }
   if (m_unsafe) return -1;
   SettleFlip();
   // Done Vulkan frames give their surfaces back; at most two stay in flight.
@@ -443,6 +451,12 @@ int CDVPrivateSource::Prepare(void* display, unsigned surface, CVideoBuffer* own
   const auto started = std::chrono::steady_clock::now();
   if (!m_scanout->Begin(m_serial + 1, pts))
   {
+    const dv_scanout_slots& slots = m_scanout->Slots();
+    if (++m_noSlot <= 3 || m_noSlot % 600 == 0)
+      CLog::Log(LOGERROR, "Private source: no scanout slot for pts={} ({} so far): writing={} "
+                "ready={} queued={} current={} quarantined={}",
+                pts, m_noSlot, slots.writing, slots.ready, slots.queued, slots.current,
+                slots.quarantined);
     ReleaseInputs();
     return -1;
   }

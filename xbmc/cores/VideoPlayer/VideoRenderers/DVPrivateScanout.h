@@ -55,6 +55,7 @@ public:
   // picture has to carry a metadata refresh.
   int Front() const { return m_slots.queued >= 0 ? m_slots.queued : m_slots.current; }
   bool NextRefresh() const { return m_slots.refresh != 0; }
+  const dv_scanout_slots& Slots() const { return m_slots; }
 private:
   dv_scanout_slots m_slots{};
   dv_scanout_lease m_lease{};

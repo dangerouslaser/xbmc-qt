@@ -108,6 +108,8 @@ private:
     int slot{-1};
   } m_shown, m_preparing;
   uint64_t m_held{0};
+  uint64_t m_unpresented{0};
+  uint64_t m_noSlot{0};
   // Pictures the engine did not take since it last took one, from the first one's pts
   // (CDVPrivateVulkan::TitleRefused).
   unsigned m_refused{0};
