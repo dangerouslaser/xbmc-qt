@@ -14,6 +14,8 @@ Item {
     property point direction: Qt.point(1, 0)
     // A key is held.
     property bool repeating: false
+    // The item is shown at once, with nothing on its way in or out.
+    property bool instant: false
 
     readonly property string key: item ? item.key : ""
     property int front: 0
@@ -22,12 +24,22 @@ Item {
     readonly property real textHeight: Math.max(a.textHeight, b.textHeight)
 
     onKeyChanged: Qt.callLater(hero.update)
+    onInstantChanged: if (instant) update()
     onItemChanged: if (item && item.key === shown) (front === 0 ? a : b).item = item
 
     // The key of the item on the front page.
     property string shown
 
     function update() {
+        if (instant) {
+            shown = key
+            const page = front === 0 ? a : b
+            const other = front === 0 ? b : a
+            other.rest(1)
+            page.item = item
+            page.rest(0)
+            return
+        }
         if (key === shown)
             return
         shown = key
@@ -112,6 +124,12 @@ Item {
             arrival.wait = quick ? 0 : 90
             arrival.duration = quick ? 140 : 400
             arrival.start()
+        }
+
+        function rest(at) {
+            arrival.stop()
+            departure.stop()
+            phase = at
         }
 
         function leave(towards, quick) {
@@ -216,7 +234,10 @@ Item {
                     height: logo.paintedHeight
                     visible: logo.status === Image.Ready
                     opacity: visible ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: Style.quick } }
+                    Behavior on opacity {
+                        enabled: !hero.instant
+                        NumberAnimation { duration: Style.quick }
+                    }
 
                     property var source: logo
 

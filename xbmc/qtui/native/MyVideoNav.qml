@@ -77,10 +77,21 @@ FocusScope {
     // The rows of a previous visit are not shown again: the window gives
     // its list anew when it opens.
     property bool stale: false
+    // From when the window is hidden until it has opened again on its items:
+    // the hero and backdrop are at the focused item at once, not moving to it.
+    property bool opening: true
+    function opened() {
+        if (!stale && !revealing)
+            opening = false
+    }
     onVisibleChanged: {
         if (!visible) {
             stale = true
+            opening = true
             options.open = false
+            repeatEnd.stop()
+            repeating = false
+            fast = false
         } else {
             releasedTiles = 0
             released = 0
@@ -120,7 +131,10 @@ FocusScope {
         id: revealAnimation
         target: nav
         property: "reveal"
-        onFinished: nav.revealing = false
+        onFinished: {
+            nav.revealing = false
+            nav.opened()
+        }
     }
 
     MediaWindow {
@@ -130,6 +144,7 @@ FocusScope {
         // jump) are not moves the user should see.
         onWindowSelected: {
             nav.stale = false
+            nav.opened()
             if (!nav.rearranging && nav.wall)
                 nav.wall.place(true)
             if (nav.jumping) {
@@ -325,6 +340,7 @@ FocusScope {
         to = Math.max(0, Math.min(media.count - 1, to))
         if (to === media.currentIndex)
             return
+        opening = false
         direction = towards
         repeating = event.isAutoRepeat
         if (repeating)
@@ -339,7 +355,7 @@ FocusScope {
         interval: 250
         onTriggered: {
             nav.repeating = false
-            if (!speed.running)
+            if (!nav.wall || !nav.wall.gliding)
                 nav.fast = false
         }
     }
@@ -537,6 +553,7 @@ FocusScope {
         active: nav.released < 2
         opacity: 0.35 + 0.65 * nav.reveal
         sourceComponent: Backdrop {
+            instant: nav.opening
             fanart: nav.stale ? "" : nav.lent && Handoff.fanart ? Handoff.fanart
                                      : nav.heroItem && (nav.heroItem.art.fanart || nav.heroItem.art.landscape)
                                        || (nav.shownLevel ? nav.shownLevel.art["tvshow.fanart"] || "" : "")
@@ -660,6 +677,7 @@ FocusScope {
         opacity: nav.shown
         sourceComponent: Hero {
             item: nav.heroless ? null : nav.heroItem
+            instant: nav.opening
             direction: nav.direction
             repeating: nav.repeating || nav.fast
         }
@@ -1368,6 +1386,7 @@ FocusScope {
                 // in the dense wall it scrolls out at the top.
                 readonly property var level: levelView.level
                 readonly property var shape: levelView.shape
+                readonly property bool gliding: speed.running
                 readonly property int pageRows: Math.max(1, (shape.heroless ? Math.floor : Math.round)((nav.height - shape.wallTop) / shape.rowHeight))
 
                 x: shape.episodes ? nav.width - 96 - cellWidth : (nav.width - shape.columns * cellWidth + shape.gap) / 2
