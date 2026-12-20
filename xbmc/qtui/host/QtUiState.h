@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <QtCore/QDateTime>
@@ -516,6 +517,8 @@ public:
 
   void Apply(const PlayerState& state);
   void ApplySample(const PlaybackSample& sample, int64_t nowMs);
+  //! liveWindowChanged emissions since the last call, for the statistics
+  int TakeWindowChanges() { return std::exchange(m_windowChanges, 0); }
   void ApplyDetails(const PlayerDetails& details);
   //! Derive the time of the frame at \p nowMs; an earlier time than the last is not taken.
   void Advance(int64_t nowMs);
@@ -584,6 +587,7 @@ private:
   int64_t m_oldTotal{0};
   int64_t m_oldOrigin{0};
   int64_t m_oldBufferStart{0};
+  int m_windowChanges{0};
   int64_t m_position{0};
   int64_t m_seekTarget{-1};
   int64_t m_cached{0};
@@ -842,6 +846,7 @@ private:
   std::chrono::steady_clock::duration m_statsTime{};
   int m_statsFrames{0};
   int m_statsBatches{0};
+  int m_statsSamples{0};
 };
 
 /*!

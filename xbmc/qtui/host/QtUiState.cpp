@@ -626,6 +626,7 @@ void CKodiPlayer::Advance(int64_t nowMs)
   {
     m_oldOrigin = m_sample.originEpochMs;
     m_oldBufferStart = m_sample.minMs;
+    ++m_windowChanges;
     Q_EMIT liveWindowChanged();
   }
 
@@ -883,13 +884,15 @@ void CStateHub::Update(int64_t nowMs)
     {
       using Ms = std::chrono::duration<double, std::milli>;
       std::fprintf(stderr,
-                   "QtUi state: frames=%d batches=%d ms/frame=%.4f entries=%zu elements=%zu "
-                   "lists=%zu conditions=%zu subscribed=0x%x\n",
-                   m_statsFrames, m_statsBatches, Ms(m_statsTime).count() / m_statsFrames,
+                   "QtUi state: frames=%d batches=%d samples=%d window=%d ms/frame=%.4f "
+                   "entries=%zu elements=%zu lists=%zu conditions=%zu subscribed=0x%x\n",
+                   m_statsFrames, m_statsBatches, m_statsSamples, m_player->TakeWindowChanges(),
+                   Ms(m_statsTime).count() / m_statsFrames,
                    m_entries.size() + m_windowEntries.size() + m_addonEntries.size(),
                    m_stats.elements, m_lists.size(), m_stats.conditions, m_subscribed);
       m_statsFrames = 0;
       m_statsBatches = 0;
+      m_statsSamples = 0;
       m_statsTime = {};
     }
   }
@@ -915,7 +918,10 @@ void CStateHub::Apply(const StateBatch& batch)
   if (changed & STATE_PLAYER)
     m_player->Apply(batch.player);
   if (changed & STATE_PLAYBACK_CLOCK)
+  {
     m_player->ApplySample(batch.playback, m_now);
+    ++m_statsSamples;
+  }
   if (changed & STATE_PLAYING_ITEM)
     m_player->Item()->Apply(batch.playingItem);
   if (changed & STATE_PLAYER_DETAILS)
