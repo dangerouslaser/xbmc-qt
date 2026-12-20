@@ -221,6 +221,11 @@ public:
   {
     return Serve(__func__, [&] { return m_backend.TakeStateChanges(batch); });
   }
+  //! Not served: the backend keeps it for the main loop, so the Qt thread never waits for it.
+  void SetVideoArea(int windowId, float x, float y, float width, float height) override
+  {
+    m_backend.SetVideoArea(windowId, x, y, width, height);
+  }
 
 private:
   IBackend& m_backend;

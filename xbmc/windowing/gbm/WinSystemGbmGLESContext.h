@@ -83,6 +83,7 @@ public:
 #ifdef HAVE_DVBRIDGE
   // KODI_PRESENT_THREAD: with no video, the presenter shows pages drawn outside the main loop.
   IGuiPageSink* GetGuiPageSink() override { return m_presenter ? this : nullptr; }
+  bool PresenterGaveBack() const override { return m_presenterGaveBack; }
   std::vector<uint64_t> ScanoutModifiers(uint32_t format) override;
   bool NextPageTime(int64_t& timeNs, int64_t& periodNs) override;
   bool OpenPages(uint32_t width, uint32_t height) override;
@@ -370,6 +371,7 @@ private:
   std::atomic<int64_t> m_guiVBlankNs{0};
   bool m_guiRefreshIdle{false}; // presenter: a refresh since the last page committed had none
   bool m_presenterWasEngaged{false};
+  bool m_presenterGaveBack{false};
   std::atomic<bool> m_presenterRefused{false};
   unsigned m_presenterUnprepared{0};
   XbmcThreads::EndTime<> m_presenterRetry;

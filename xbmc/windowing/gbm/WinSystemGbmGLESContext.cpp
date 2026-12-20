@@ -697,6 +697,7 @@ void CWinSystemGbmGLESContext::EngagePresenter()
   m_presenterUnprepared = 0;
   m_presenterSource.load()->SetPresenterEngaged(true);
   m_presenterWasEngaged = true;
+  m_presenterGaveBack = false;
   m_presenter->Engage();
 }
 
@@ -736,7 +737,10 @@ void CWinSystemGbmGLESContext::ResumeFromPresenter()
   m_guiSlotDrawn = false;
   m_presenterWasEngaged = false;
   if (m_presenter->TakeYielded())
+  {
     m_presenterRetry.Set(3s);
+    m_presenterGaveBack = true;
+  }
   if (m_presenterRefused.exchange(false))
   {
     if (m_presenterRefusedPage)

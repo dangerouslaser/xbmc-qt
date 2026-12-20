@@ -315,6 +315,8 @@ public:
   virtual bool IsHdrComposite() const { return false; }
   virtual bool UsesNativeGuiCoverage() const { return false; }
   virtual bool CanReuseGuiComposite() const { return false; }
+  //! The video presenter has given the output back to the main loop and is not engaged again.
+  virtual bool PresenterGaveBack() const { return false; }
 
   /*!
    * \brief Gets debug info from video renderer for use in "Debug Info OSD" (Alt + O)

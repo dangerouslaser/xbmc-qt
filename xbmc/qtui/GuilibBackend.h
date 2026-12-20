@@ -13,6 +13,7 @@
 #include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiBackend.h"
 #include "qtui/host/QtUiSubtitleLift.h"
+#include "utils/Geometry.h"
 
 #include <deque>
 #include <functional>
@@ -116,6 +117,9 @@ public:
   StateValue WatchState(const StateKey& key) override;
   void SendPlayerCommand(const PlayerCommand& command) override;
   bool TakeStateChanges(StateBatch& batch) override;
+  void SetVideoArea(int windowId, float x, float y, float width, float height) override;
+  //! The area SetVideoArea() last gave the window, empty for none.
+  CRect GetVideoArea(int windowId) const;
 
   bool OnMessage(CGUIMessage& message) override;
 
@@ -271,6 +275,8 @@ private:
 
   std::mutex m_commandMutex;
   std::vector<PlayerCommand> m_commands; //!< from any thread, applied on the GUI thread
+  mutable std::mutex m_videoAreaMutex;
+  std::unordered_map<int, CRect> m_videoAreas; //!< from any thread
   int m_subtitleLimit{-1}; //!< PlayerCommandKind::SubtitleLimit's last value
   CSubtitleLift m_subtitleLift;
 

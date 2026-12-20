@@ -22,6 +22,7 @@
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIControl.h"
+#include "guilib/GUITexture.h"
 #include "guilib/GUIWindow.h"
 #include "guilib/GUIWindowManager.h"
 #include "guilib/WindowIDs.h"
@@ -999,6 +1000,7 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
                     m_host->DestroyWindow(entry.id);
                     changed = true;
                   }
+                  m_backend->SetVideoArea(entry.id, 0, 0, 0, 0);
                   return true;
                 });
 
@@ -1115,8 +1117,9 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     changed = true;
   }
 
+  const bool videoDirty = UpdateVideoArea(activeWindow);
   if (!m_host)
-    return changed;
+    return changed || videoDirty;
 
   // the window guilib hands actions to: the topmost modal dialog, else the active window
   int inputWindow = m_windowManager.GetTopmostModalDialog(true);
@@ -1133,7 +1136,7 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
   }
 
   if (m_order.empty() && !changed)
-    return changed;
+    return videoDirty;
 
   TakeSubtitles();
   const auto start = std::chrono::steady_clock::now();
@@ -1191,7 +1194,69 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     m_host->PrepareWindow(id, name);
   }
 
-  return drew || changed;
+  return drew || changed || videoDirty;
+}
+
+bool CQtUi::UpdateVideoArea(const CGUIWindow* activeWindow)
+{
+  // Under a converted or guilib window, guilib's own windows and controls draw the video. Once the
+  // presenter has given the output back, the bridge refuses the engine's picture to the main loop
+  // here; full-screen video engages the presenter again.
+  CRect area;
+  const auto appPlayer = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+  const Window* active = activeWindow ? FindEntry(*activeWindow) : nullptr;
+  if (active && active->native && appPlayer->IsRenderingVideo() &&
+      !CServiceBroker::GetWinSystem()->PresenterGaveBack())
+  {
+    for (auto id = m_order.rbegin(); id != m_order.rend() && area.IsEmpty(); ++id)
+    {
+      const auto it = std::ranges::find(m_windows, *id, &Window::id);
+      if (it != m_windows.end() && it->native && !it->closing)
+        area = m_backend->GetVideoArea(*id);
+    }
+  }
+  const bool changed = area != m_videoArea;
+  m_videoArea = area;
+  // as CGUIVideoControl::Process(): the GUI pass draws the video, so every frame
+  return changed || (!area.IsEmpty() && !appPlayer->IsRenderingVideoLayer() &&
+                     !CServiceBroker::GetWinSystem()->CanReuseGuiComposite());
+}
+
+void CQtUi::RenderVideo(bool gui) const
+{
+  auto& components = CServiceBroker::GetAppComponents();
+  const auto appPlayer = components.GetComponent<CApplicationPlayer>();
+  if (m_videoArea.IsEmpty() || !appPlayer->IsRenderingVideo())
+    return;
+
+  CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
+  gfx.SetRenderingResolution(gfx.GetResInfo(), false);
+  gfx.SetViewWindow(m_videoArea.x1, m_videoArea.y1, m_videoArea.x2, m_videoArea.y2);
+  TransformMatrix mat;
+  gfx.SetTransform(mat, 1.0, 1.0);
+  if (!gui)
+    appPlayer->Render(false, 255, false);
+  else
+  {
+    if (!appPlayer->IsPausedPlayback())
+      components.GetComponent<CApplicationPowerHandling>()->ResetScreenSaver();
+    // The video on its own layer, or the HDR composite's, shows through a hole in the GUI.
+    if (appPlayer->IsRenderingVideoLayer() || CServiceBroker::GetWinSystem()->IsHdrComposite())
+    {
+      const CRect old = gfx.GetScissors();
+      CRect region = m_videoArea;
+      region.Intersect(old);
+      gfx.SetScissors(region);
+      if (gfx.GetRenderOrder() == RENDER_ORDER_BACK_TO_FRONT)
+        CGUITexture::DrawQuad(region, 0x00000000, nullptr, nullptr, -1.0f, false);
+      else if (gfx.GetRenderOrder() == RENDER_ORDER_ALL_BACK_TO_FRONT)
+        gfx.Clear(0);
+      gfx.SetScissors(old);
+    }
+    if (!appPlayer->IsRenderingVideoLayer())
+      appPlayer->Render(false, gfx.MergeAlpha(0xFF000000) >> 24);
+  }
+  gfx.RemoveTransform();
 }
 
 void CQtUi::LogStatistics()
@@ -1282,6 +1347,8 @@ void CQtUi::RenderPass(CGUIWindow* activeWindow,
       RenderWindow(*activeWindow);
     gfx.SetRenderOrder(RENDER_ORDER_BACK_TO_FRONT);
   }
+
+  RenderVideo(true);
 
   // the scene goes above the windows it shows, and below the first other dialog above them
   bool presentedBelow = false;

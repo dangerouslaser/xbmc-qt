@@ -1462,6 +1462,9 @@ void CGUIWindowManager::RenderEx() const
   CGUIWindow* pWindow = GetWindow(GetActiveWindow());
   if (pWindow)
     pWindow->RenderEx();
+#ifdef HAVE_QTUI
+  m_qtUi->RenderEx();
+#endif
 
   // We don't call RenderEx for now on dialogs since it is used
   // to trigger non gui video rendering. We can activate it later at any time.

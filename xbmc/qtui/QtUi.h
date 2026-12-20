@@ -9,6 +9,7 @@
 #pragma once
 
 #include "qtui/host/QtUiBuffer.h"
+#include "utils/Geometry.h"
 
 #include <chrono>
 #include <memory>
@@ -117,6 +118,8 @@ public:
   //! Render pass of CGUIWindowManager while the scene shows a window.
   void RenderPass(CGUIWindow* activeWindow,
                   const std::vector<std::shared_ptr<CGUIWindow>>& dialogs) const;
+  //! After the render pass: the video on its own layer, where a native window shows it.
+  void RenderEx() const { RenderVideo(false); }
 
   //! The scene's pages go to the screen without the main loop, which then renders nothing.
   bool PublishesPages() const { return m_publishing; }
@@ -178,6 +181,15 @@ private:
   bool IsPresented(const CGUIWindow* window) const;
   void RenderWindow(CGUIWindow& window) const;
   void DrawScene() const;
+  /*!
+   * \brief While a native window is the active one: the video area of the topmost native window
+   * that has one (IBackend::SetVideoArea()), none while no video renders.
+   * \return true if the screen is to be rendered again: the area changed, or the GUI pass draws
+   * the video
+   */
+  bool UpdateVideoArea(const CGUIWindow* activeWindow);
+  //! The video in the area, as CGUIVideoControl::Render() (gui) and RenderEx() draw it.
+  void RenderVideo(bool gui) const;
   void LogStatistics();
   //! Before the scene's frame: the subtitles over full-screen video, for the scene to draw.
   void TakeSubtitles();
@@ -197,6 +209,7 @@ private:
   bool m_publishing{false};
   bool m_subtitlesTaken{false};
   bool m_subtitlesInScene{false}; //!< as last logged
+  CRect m_videoArea; //!< in screen pixels; empty for none
   //! The looks made for the subtitles of the last frame, by what Kodi made them from
   std::unordered_map<const OVERLAY::SSubtitleContent*, std::shared_ptr<const SubtitleLook>>
       m_subtitleLooks;

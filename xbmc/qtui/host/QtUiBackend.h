@@ -1058,6 +1058,14 @@ public:
    * \return false if nothing changed
    */
   virtual bool TakeStateChanges(StateBatch& batch) = 0;
+  /*!
+   * \brief Where a native window shows the playing video: a rectangle of the scene in device
+   * pixels, the picture fitted in it as in full screen; width or height 0 for none. Called on
+   * any thread and never waits; the main loop follows the last one given. Kodi composes the
+   * video below the scene, so the window leaves the rectangle transparent (or dims it with
+   * alpha) and draws nothing there that samples what is behind it.
+   */
+  virtual void SetVideoArea(int windowId, float x, float y, float width, float height) = 0;
 };
 
 //! IBackend with the defaults of a backend that has no native windows or state model.
@@ -1125,6 +1133,7 @@ public:
     return value;
   }
   bool TakeStateChanges(StateBatch& batch) override { return false; }
+  void SetVideoArea(int windowId, float x, float y, float width, float height) override {}
 };
 
 } // namespace KODI::QTUI

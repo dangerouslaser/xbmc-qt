@@ -1347,6 +1347,22 @@ void CGuilibBackend::SendPlayerCommand(const PlayerCommand& command)
   m_commands.push_back(command);
 }
 
+void CGuilibBackend::SetVideoArea(int windowId, float x, float y, float width, float height)
+{
+  std::lock_guard lock(m_videoAreaMutex);
+  if (width > 0 && height > 0)
+    m_videoAreas[windowId] = CRect(x, y, x + width, y + height);
+  else
+    m_videoAreas.erase(windowId);
+}
+
+CRect CGuilibBackend::GetVideoArea(int windowId) const
+{
+  std::lock_guard lock(m_videoAreaMutex);
+  const auto it = m_videoAreas.find(windowId);
+  return it != m_videoAreas.end() ? it->second : CRect();
+}
+
 void CGuilibBackend::ApplyPlayerCommands()
 {
   std::vector<PlayerCommand> commands;
