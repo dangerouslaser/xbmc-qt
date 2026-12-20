@@ -929,6 +929,8 @@ bool CWinSystemGbmGLESContext::PresenterGuiRefresh()
       if (fence >= 0)
         close(fence);
       m_guiPagesFailed = true;
+      CLog::Log(LOGWARNING, "Presenter: Qt's pages stay off from now on: the display takes no "
+                            "framebuffer for them; the main loop draws the GUI");
     }
   }
   else
