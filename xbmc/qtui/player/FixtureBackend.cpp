@@ -1216,7 +1216,8 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
   };
   // as Kodi plays them: seeks take m_seekDelay, the rest are made at once
   static const char* const NAMES[] = {"playpause", "stop",     "seekto", "seekby",   "chapter",
-                                      "audio",     "subtitle", "speed",  "next",     "previous"};
+                                      "audio",     "subtitle", "speed",  "next",     "previous",
+                                      "subtitlelimit"};
   for (const PlayerCommand& command : commands)
   {
     Log("player " + std::string(NAMES[static_cast<int>(command.kind)]) + " " +
@@ -1263,6 +1264,7 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
         break;
       case PlayerCommandKind::Next:
       case PlayerCommandKind::Previous:
+      case PlayerCommandKind::SubtitleLimit:
         break;
     }
     state.player.command = command.id;

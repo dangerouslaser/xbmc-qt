@@ -643,6 +643,9 @@ enum class PlayerCommandKind
   Speed, //!< play at speed (1 is normal)
   Next, //!< as PlayerControl(Next)
   Previous, //!< as PlayerControl(Previous)
+  //! keep subtitles above scene y value (of 1080) while the OSD or the seek bar is up; -1: no
+  //! need. The player's own position comes back when neither is up.
+  SubtitleLimit,
 };
 
 struct PlayerCommand

@@ -21,6 +21,7 @@
 #include "addons/Skin.h"
 #include "application/ApplicationComponents.h"
 #include "application/ApplicationPlayer.h"
+#include "cores/VideoSettings.h"
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIBaseContainer.h"
 #include "guilib/GUIButtonControl.h"
@@ -58,6 +59,7 @@
 #include "resources/ResourcesComponent.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "settings/SubtitlesSettings.h"
 #include "settings/lib/Setting.h"
 #include "utils/CharsetConverter.h"
 #include "utils/StringUtils.h"
@@ -338,6 +340,7 @@ void CGuilibBackend::TrackFrame(unsigned int frameTime,
 {
   m_state->BeginFrame(frameTime, activeWindow, rendered);
   ApplyPlayerCommands();
+  UpdateSubtitleLift();
 
   ++m_frames;
   // tasks held back are posted again once they may run
@@ -1343,9 +1346,42 @@ void CGuilibBackend::ApplyPlayerCommands()
         if (playing)
           player->SetPlaySpeed(command.speed);
         break;
+      case PlayerCommandKind::SubtitleLimit:
+        m_subtitleLimit = static_cast<int>(command.value);
+        break;
     }
   }
   m_state->CommandApplied(commands.back().id);
+}
+
+void CGuilibBackend::UpdateSubtitleLift()
+{
+  if (m_subtitleLimit < 0 && !m_subtitleLift.Lifted())
+    return;
+
+  const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+  const auto settings = CServiceBroker::GetSettingsComponent()->GetSubtitlesSettings();
+  const SUBTITLES::Align align = settings->GetAlignment();
+  const RESOLUTION_INFO resInfo = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
+
+  CSubtitleLift::Frame frame;
+  if (m_subtitleLimit >= 0)
+  {
+    // the player's position is where the text's bottom is, less the vertical margin
+    const int margin = static_cast<int>(static_cast<float>(resInfo.iHeight) / 100 *
+                                        settings->GetVerticalMarginPerc());
+    frame.limit = m_subtitleLimit * resInfo.iHeight / 1080 - margin;
+  }
+  frame.panelUp = m_windowManager.IsWindowActive(WINDOW_DIALOG_VIDEO_OSD) ||
+                  m_windowManager.IsWindowActive(WINDOW_DIALOG_SEEK_BAR);
+  frame.calibrating = m_windowManager.IsWindowActive(WINDOW_SCREEN_CALIBRATION);
+  frame.playing = player->IsPlayingVideo();
+  // the other alignments place subtitles themselves
+  frame.movable = frame.playing && player->GetSubtitleVisible() &&
+                  (align == SUBTITLES::Align::MANUAL || align == SUBTITLES::Align::BOTTOM_OUTSIDE);
+  frame.position = player->GetVideoSettings().m_subtitleVerticalPosition;
+  if (const std::optional<int> position = m_subtitleLift.Update(frame))
+    player->SetSubtitleVerticalPosition(*position, false);
 }
 
 bool CGuilibBackend::TakeStateChanges(StateBatch& batch)

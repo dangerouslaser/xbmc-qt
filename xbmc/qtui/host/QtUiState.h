@@ -502,6 +502,9 @@ public:
   //! The subtitle stream of \p id; -1 hides subtitles.
   Q_INVOKABLE void setSubtitle(int id);
   Q_INVOKABLE void setSpeed(qreal speed);
+  //! Subtitles kept above scene \p y while the OSD or the seek bar is up; -1 when nothing covers
+  //! them.
+  Q_INVOKABLE void setSubtitleLimit(int y);
   Q_INVOKABLE void next();
   Q_INVOKABLE void previous();
 

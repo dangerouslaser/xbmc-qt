@@ -12,6 +12,7 @@
 #include "guilib/guiinfo/GUIInfoLabel.h"
 #include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiBackend.h"
+#include "qtui/host/QtUiSubtitleLift.h"
 
 #include <deque>
 #include <functional>
@@ -209,6 +210,7 @@ private:
   bool ReadAgain(List& list, int handle, size_t row, StateBatch& batch, bool details = false);
   //! The player commands queued since the last frame.
   void ApplyPlayerCommands();
+  void UpdateSubtitleLift();
 
   //! Something the scene asked for, run on Kodi's thread after the scene showed that it did.
   struct Task
@@ -250,6 +252,8 @@ private:
 
   std::mutex m_commandMutex;
   std::vector<PlayerCommand> m_commands; //!< from any thread, applied on the GUI thread
+  int m_subtitleLimit{-1}; //!< PlayerCommandKind::SubtitleLimit's last value
+  CSubtitleLift m_subtitleLift;
 
   // lookups of the current frame
   int m_windowId{-1};

@@ -498,6 +498,11 @@ void CKodiPlayer::setSpeed(qreal speed)
   Send(PlayerCommandKind::Speed, 0, static_cast<float>(speed));
 }
 
+void CKodiPlayer::setSubtitleLimit(int y)
+{
+  Send(PlayerCommandKind::SubtitleLimit, y);
+}
+
 void CKodiPlayer::next()
 {
   Send(PlayerCommandKind::Next);

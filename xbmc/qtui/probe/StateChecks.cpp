@@ -9,10 +9,12 @@
 #include "NativeChecks.h"
 #include "QtUiHost.h"
 #include "QtUiState.h"
+#include "QtUiSubtitleLift.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <sys/stat.h>
 
 using namespace KODI::QTUI;
@@ -130,6 +132,8 @@ FocusScope {
             Kodi.player.playChapter(2)
             Kodi.player.setAudioStream(2)
             Kodi.player.setSubtitle(-1)
+        } else if (event.key === Qt.Key_Info) {
+            Kodi.player.setSubtitleLimit(560)
         }
         event.accepted = true
     }
@@ -171,6 +175,83 @@ bool Contains(const CNativeBackend& backend, const std::string& builtin)
 }
 
 } // namespace
+
+// Subtitles go up while the OSD or the seek bar is up, and back to where they were on every way
+// out; positions are screen pixels, larger is lower.
+template<typename Check>
+void CheckSubtitleLift(const Check& check)
+{
+  const auto up = [](int position)
+  {
+    CSubtitleLift::Frame frame;
+    frame.limit = 700;
+    frame.panelUp = true;
+    frame.playing = true;
+    frame.movable = true;
+    frame.position = position;
+    return frame;
+  };
+  const auto str = [](std::optional<int> value)
+  { return value ? std::to_string(*value) : std::string("none"); };
+
+  CSubtitleLift lift;
+  std::optional<int> set = lift.Update(up(1000));
+  check(set == 700 && lift.Lifted(), "subtitles go up to the limit while a panel is up",
+        str(set));
+  set = lift.Update(up(700));
+  check(!set, "and stay there", str(set));
+  CSubtitleLift::Frame frame = up(700);
+  frame.limit = 560;
+  set = lift.Update(frame);
+  check(set == 560, "a higher panel (the OSD over the seek bar) takes them higher", str(set));
+
+  const auto exit = [&](const char* what, const std::function<void(CSubtitleLift::Frame&)>& change)
+  {
+    CSubtitleLift l;
+    l.Update(up(1000));
+    CSubtitleLift::Frame f = up(700);
+    change(f);
+    const std::optional<int> back = l.Update(f);
+    check(back == 1000 && !l.Lifted(), what, str(back));
+  };
+  exit("the panel closing (Back, auto-close, Kodi) puts them back",
+       [](CSubtitleLift::Frame& f) { f.panelUp = false; });
+  exit("the owner giving up its limit puts them back",
+       [](CSubtitleLift::Frame& f) { f.limit.reset(); });
+  exit("the subtitle calibration opening puts them back first",
+       [](CSubtitleLift::Frame& f) { f.calibrating = true; });
+  exit("playback stopping puts them back", [](CSubtitleLift::Frame& f) { f.playing = false; });
+  exit("subtitles hidden puts them back", [](CSubtitleLift::Frame& f) { f.movable = false; });
+
+  // The next item: the player set its own position; that one is kept, and lifted again.
+  CSubtitleLift next;
+  next.Update(up(1000));
+  set = next.Update(up(980));
+  const std::optional<int> after = next.Update(up(700));
+  CSubtitleLift::Frame closed = up(700);
+  closed.panelUp = false;
+  const std::optional<int> back = next.Update(closed);
+  check(set == 700 && !after && back == 980,
+        "a new item's own position is the one lifted and put back",
+        str(set) + " " + str(after) + " " + str(back));
+
+  // Stopped while up and the next item started: nothing is put back over the new position.
+  CSubtitleLift stopped;
+  stopped.Update(up(1000));
+  CSubtitleLift::Frame f = up(1000);
+  f.panelUp = false;
+  set = stopped.Update(f);
+  check(!set && !stopped.Lifted(), "a position the player reset meanwhile is left alone",
+        str(set));
+
+  CSubtitleLift high;
+  set = high.Update(up(600));
+  closed = up(600);
+  closed.panelUp = false;
+  const std::optional<int> unchanged = high.Update(closed);
+  check(!set && !unchanged, "subtitles already above the panel are not moved",
+        str(set) + " " + str(unchanged));
+}
 
 void RunState(SProbe& probe)
 {
@@ -384,6 +465,13 @@ void RunState(SProbe& probe)
                                                              {"probe.level", "7"}},
         "Setting and Kodi.settings write settings as text",
         std::to_string(backend.settings.size()) + " writes");
+
+  host.SendAction(NavKey::Info, 11, "info");
+  frame();
+  check(backend.PlayerCommands().back().kind == PlayerCommandKind::SubtitleLimit &&
+            backend.PlayerCommands().back().value == 560,
+        "Kodi.player.setSubtitleLimit goes through the command queue", "");
+  CheckSubtitleLift(check);
 
   // A setting's value, and a skin expression made of followed values.
   backend.builtins.clear();
