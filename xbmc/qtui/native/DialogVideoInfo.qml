@@ -19,6 +19,8 @@ FocusScope {
     // Hidden, not destroyed, when the window closes; it lets go of its item
     // once its close transition is over.
     property bool keepAlive: true
+    // Its key handler answers moves ahead of Kodi's main loop.
+    readonly property bool earlyKeys: true
 
     width: 1920
     height: 1080
