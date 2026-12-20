@@ -1,30 +1,35 @@
 import QtQuick
 import Kodi
 
-// Paces a hidden window letting go of what it holds: step() comes 4 s after
-// pending is set, then every 100 ms while no key has come for 500 ms and no
-// window is opening, closing or changing level. Each step draws a page.
+// Paces a hidden window letting go of what it holds: step() comes `delay` ms
+// after pending is set, or once `now` is, then every 100 ms while no key has
+// come for 500 ms and no window is opening, closing or changing level. Each
+// step draws a page.
 Item {
     id: release
 
     // The window is hidden and holds more to let go.
     property bool pending
+    property int delay: 4000
+    // What it holds is wanted elsewhere: no waiting for the delay.
+    property bool now: false
     signal step()
 
     property bool due: false
     property bool quiet: true
+    onNowChanged: if (now && pending) due = true
     onPendingChanged: {
-        due = false
+        due = pending && now
         quiet = true
         hush.stop()
-        if (pending)
+        if (pending && !due)
             wait.restart()
         else
             wait.stop()
     }
     Timer {
         id: wait
-        interval: 4000
+        interval: release.delay
         onTriggered: release.due = true
     }
     Timer {

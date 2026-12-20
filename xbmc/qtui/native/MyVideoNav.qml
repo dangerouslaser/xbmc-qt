@@ -86,16 +86,20 @@ FocusScope {
             released = 0
         }
     }
-    // What the window holds for showing goes a while after it is hidden,
-    // not in the switch, one part at a time: 1 its levels' images, a few
-    // tiles at a time, 2 the backdrop, 3 the hero. Back before then, nothing
-    // was let go. Nothing is taken before it is first shown.
+    // What the window holds for showing goes after it has been hidden for
+    // keepFor ms, or once fullscreen video plays, not in the switch, one part
+    // at a time: 1 its levels' images, a few tiles at a time, 2 the backdrop,
+    // 3 the hero. Back before then, nothing was let go. Nothing is taken
+    // before it is first shown.
+    property int keepFor: 120000
     property int released: 3
     // Tiles of each wall, in reading order, that have let go of their images.
     property int releasedTiles: 0
     Component.onCompleted: if (visible) released = 0
     Release {
         pending: !nav.visible && nav.released < 3
+        delay: nav.keepFor
+        now: Kodi.windows.active === 12005 // fullscreen video
         onStep: nav.releaseStep()
     }
 
