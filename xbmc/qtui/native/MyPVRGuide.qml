@@ -54,8 +54,27 @@ FocusScope {
     readonly property real targetX: (viewTarget - origin) * pxPerMs
     readonly property int nowMinute: Math.floor(now / minute)
 
-    // The rows' guide reads and pending cells, a few milliseconds a frame:
-    // what is in view first, the focused row first and then outward.
+    // The rows' guide reads and pending cells, while the frame stays under
+    // frameTarget ms (the rest of the frame after the filler as the last
+    // frames took it), one step at least: what is in view first, the
+    // focused row first and then outward. While keys come, under
+    // keyTarget: what a key starts runs in the next frames unseen by it.
+    property real frameTarget: 8
+    property real keyTarget: 4
+    property real keyAt: 0
+    property real frameTail: 4
+    property real fillEnd: 0
+    property bool owed: false
+    Connections {
+        target: win.Window.window
+        function onAfterFrameEnd() {
+            const tail = Date.now() - win.fillEnd
+            // a frame drawn in the same tick as the filler's last run
+            if (win.fillEnd > 0 && tail < 50)
+                win.frameTail += (tail - win.frameTail) / 4
+            win.fillEnd = 0
+        }
+    }
     property var filling: []
     function fill(row) {
         if (filling.indexOf(row) < 0)
@@ -65,7 +84,10 @@ FocusScope {
     FrameAnimation {
         id: filler
         onTriggered: {
-            const until = Date.now() + 2
+            const start = Date.now()
+            const target = start - win.keyAt < 200 ? win.keyTarget : win.frameTarget
+            const until = start + target - win.frameTail
+            win.owed = true
             const at = list.currentIndex
             // while the list runs, only the rows on screen
             const top = list.contentY, bottom = top + list.height
@@ -79,6 +101,7 @@ FocusScope {
                         break pass
             win.filling = win.filling.filter(r => r && (r.stale || r.pending.length > 0))
             running = win.filling.length > 0
+            win.fillEnd = Date.now()
         }
     }
 
@@ -224,6 +247,7 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
+        keyAt = Date.now()
         if (groups.open) {
             groups.key(event)
             event.accepted = true
@@ -599,22 +623,24 @@ FocusScope {
                 spare.push(c)
             }
             // Reads the guide if stale, then places what is pending (only
-            // what is in view if near) until the time given (Date.now());
-            // false when out of time.
+            // what is in view if near) until the time given (Date.now()) and
+            // while a step is owed; false when out of time.
             function work(until, near) {
                 if (stale) {
-                    if (Date.now() >= until)
+                    if (Date.now() >= until && !win.owed)
                         return false
+                    win.owed = false
                     fetch()
                 }
                 const a = Math.min(win.viewStart, win.viewTarget)
                 const b = Math.max(win.viewStart, win.viewTarget) + win.span
-                for (let i = 0; i < pending.length && Date.now() < until; )
-                    if (!near || pending[i].end > a && pending[i].start < b)
+                for (let i = 0; i < pending.length && (Date.now() < until || win.owed); )
+                    if (!near || pending[i].end > a && pending[i].start < b) {
+                        win.owed = false
                         place(pending.splice(i, 1)[0])
-                    else
+                    } else
                         ++i
-                return Date.now() < until
+                return Date.now() < until || win.owed
             }
             function place(p) {
                 let c = cells[p.id]
