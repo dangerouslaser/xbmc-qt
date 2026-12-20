@@ -295,7 +295,10 @@ public:
    */
   void SetNativeWindowsEnabled(bool enabled);
 
-  //! True while the window's root runs its own open or close transition (its property busy).
+  /*!
+   * \brief True while the window's root runs its own open or close transition (its property
+   * busy). Threaded, as it was when the last Frame() ended.
+   */
   bool IsWindowBusy(int windowId) const;
 
   /*!

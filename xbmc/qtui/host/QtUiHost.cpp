@@ -303,6 +303,10 @@ struct CQtUiHost::Impl
 
   int width{0};
   int height{0};
+  // the main thread's copies, taken while it waits for the Qt thread
+  int knownWidth{-1};
+  int knownHeight{-1};
+  std::vector<int> busyAtFrame; //!< the windows busy when the last Frame() ended
   double dpr{1.0};
   bool sceneChanged{false};
   bool renderRequested{false};
@@ -800,9 +804,24 @@ void CQtUiHost::Impl::ApplyOrder()
 
 bool CQtUiHost::Resize(int width, int height)
 {
-  if (m_impl->Away())
-    return m_impl->OnQt([&] { return Resize(width, height); });
   Impl& d = *m_impl;
+  if (d.Away())
+  {
+    // the same size again needs no wait for a frame the Qt thread is drawing
+    if (width == d.knownWidth && height == d.knownHeight)
+      return false;
+    return d.OnQt(
+        [&]
+        {
+          const bool resized = Resize(width, height);
+          if (d.renderControl)
+          {
+            d.knownWidth = d.width;
+            d.knownHeight = d.height;
+          }
+          return resized;
+        });
+  }
   if (!d.renderControl || (width == d.width && height == d.height))
     return false;
 
@@ -1049,9 +1068,20 @@ bool CQtUiHost::SetRootProperty(const std::string& name, bool value)
 
 bool CQtUiHost::Frame(int64_t nowMs)
 {
-  if (m_impl->Away())
-    return m_impl->OnQt([&] { return Frame(nowMs); });
   Impl& d = *m_impl;
+  if (d.Away())
+    return d.OnQt(
+        [&]
+        {
+          const bool drew = Frame(nowMs);
+          d.busyAtFrame.clear();
+          for (const auto& [id, window] : d.windows)
+          {
+            if (window.root->property("busy").toBool())
+              d.busyAtFrame.push_back(id);
+          }
+          return drew;
+        });
   d.lastMs = nowMs;
 
   SFrameTimes t;
@@ -1256,7 +1286,7 @@ bool CQtUiHost::SendKey(int qtKey, const std::string& text)
 bool CQtUiHost::IsWindowBusy(int windowId) const
 {
   if (m_impl->Away())
-    return m_impl->OnQt([&] { return IsWindowBusy(windowId); });
+    return std::ranges::find(m_impl->busyAtFrame, windowId) != m_impl->busyAtFrame.end();
   auto it = m_impl->windows.find(windowId);
   return it != m_impl->windows.end() && it->second.root->property("busy").toBool();
 }
