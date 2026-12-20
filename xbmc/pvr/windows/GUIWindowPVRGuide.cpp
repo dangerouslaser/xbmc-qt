@@ -414,6 +414,120 @@ void CGUIWindowPVRGuideBase::RefreshView(CGUIMessage& message, bool bInitGridCon
   Refresh(true);
 }
 
+bool CGUIWindowPVRGuideBase::ExecuteSelectAction(const std::shared_ptr<CFileItem>& pItem)
+{
+  bool bReturn = false;
+  switch (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+      CSettings::SETTING_EPG_SELECTACTION))
+  {
+    case EPG_SELECT_ACTION_SWITCH:
+      CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().SwitchToChannel(*pItem);
+      bReturn = true;
+      break;
+    case EPG_SELECT_ACTION_PLAY_RECORDING:
+    {
+      const std::shared_ptr<CPVRRecording> recording{CPVRItem(pItem).GetRecording()};
+      if (recording)
+      {
+        KODI::VIDEO::GUILIB::CVideoPlayActionProcessor proc{
+            std::make_shared<CFileItem>(recording)};
+        proc.ProcessDefaultAction();
+        bReturn = true;
+      }
+      break;
+    }
+    case EPG_SELECT_ACTION_INFO:
+      CServiceBroker::GetPVRManager().Get<PVR::GUI::EPG>().ShowEPGInfo(*pItem);
+      bReturn = true;
+      break;
+    case EPG_SELECT_ACTION_RECORD:
+      CServiceBroker::GetPVRManager().Get<PVR::GUI::Timers>().ToggleTimer(*pItem);
+      bReturn = true;
+      break;
+    case EPG_SELECT_ACTION_SMART_SELECT:
+    {
+      const std::shared_ptr<const CPVREpgInfoTag> tag(pItem->GetEPGInfoTag());
+      if (tag)
+      {
+        const CDateTime start{tag->StartAsUTC()};
+        const CDateTime end{tag->EndAsUTC()};
+        const CDateTime now{CDateTime::GetUTCDateTime()};
+
+        if (start <= now && now <= end)
+        {
+          // Current event
+          CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().SwitchToChannel(
+              *pItem);
+        }
+        else if (tag->IsPlayable())
+        {
+          // VOD event
+          CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().PlayEpgTag(*pItem);
+        }
+        else
+        {
+          if (now < start)
+          {
+            // Future event
+            if (CServiceBroker::GetPVRManager().Timers()->GetTimerForEpgTag(tag))
+            {
+              CServiceBroker::GetPVRManager().Get<PVR::GUI::Timers>().EditTimer(*pItem);
+            }
+            else
+            {
+              bool canRecord{true};
+              const std::shared_ptr<const CPVRChannel> channel{
+                  CPVRItem(pItem).GetChannel()};
+              if (channel)
+                canRecord = channel->CanRecord();
+
+              const int textID{
+                  canRecord
+                      ? 19302 // "Do you want to record the selected programme or to switch to the current programme?"
+                      : 19344}; // "Do you want to set a reminder for the selected programme or to switch to the current programme?"
+              const int noButtonID = canRecord ? 264 // No => "Record"
+                                               : 826; // "Set reminder"
+
+              const HELPERS::DialogResponse ret{
+                  HELPERS::ShowYesNoDialogText(CVariant{19096}, // "Smart select"
+                                               CVariant{textID}, CVariant{noButtonID},
+                                               CVariant{19165})}; // Yes => "Switch"
+              if (ret == HELPERS::DialogResponse::CHOICE_NO)
+                CServiceBroker::GetPVRManager().Get<PVR::GUI::Timers>().AddTimer(*pItem,
+                                                                                 false);
+              else if (ret == HELPERS::DialogResponse::CHOICE_YES)
+                CServiceBroker::GetPVRManager()
+                    .Get<PVR::GUI::Playback>()
+                    .SwitchToChannel(*pItem);
+            }
+          }
+          else
+          {
+            // Past event
+            const std::shared_ptr<CPVRRecording> recording{
+                CPVRItem(pItem).GetRecording()};
+            if (recording)
+            {
+              KODI::VIDEO::GUILIB::CVideoPlayActionProcessor proc{
+                  std::make_shared<CFileItem>(recording)};
+              proc.ProcessDefaultAction();
+            }
+            else
+            {
+              CServiceBroker::GetPVRManager().Get<PVR::GUI::EPG>().ShowEPGInfo(*pItem);
+            }
+          }
+        }
+        bReturn = true;
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return bReturn;
+}
+
 bool CGUIWindowPVRGuideBase::OnMessage(CGUIMessage& message)
 {
   bool bReturn = false;
@@ -461,118 +575,14 @@ bool CGUIWindowPVRGuideBase::OnMessage(CGUIMessage& message)
           {
             case ACTION_SELECT_ITEM:
             case ACTION_MOUSE_LEFT_CLICK:
-              switch (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
-                  CSettings::SETTING_EPG_SELECTACTION))
+              if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(
+                      CSettings::SETTING_EPG_SELECTACTION) == EPG_SELECT_ACTION_CONTEXT_MENU)
               {
-                case EPG_SELECT_ACTION_CONTEXT_MENU:
-                  OnPopupMenu(GetCurrentListItemIndex(pItem));
-                  bReturn = true;
-                  break;
-                case EPG_SELECT_ACTION_SWITCH:
-                  CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().SwitchToChannel(*pItem);
-                  bReturn = true;
-                  break;
-                case EPG_SELECT_ACTION_PLAY_RECORDING:
-                {
-                  const std::shared_ptr<CPVRRecording> recording{CPVRItem(pItem).GetRecording()};
-                  if (recording)
-                  {
-                    KODI::VIDEO::GUILIB::CVideoPlayActionProcessor proc{
-                        std::make_shared<CFileItem>(recording)};
-                    proc.ProcessDefaultAction();
-                    bReturn = true;
-                  }
-                  break;
-                }
-                case EPG_SELECT_ACTION_INFO:
-                  CServiceBroker::GetPVRManager().Get<PVR::GUI::EPG>().ShowEPGInfo(*pItem);
-                  bReturn = true;
-                  break;
-                case EPG_SELECT_ACTION_RECORD:
-                  CServiceBroker::GetPVRManager().Get<PVR::GUI::Timers>().ToggleTimer(*pItem);
-                  bReturn = true;
-                  break;
-                case EPG_SELECT_ACTION_SMART_SELECT:
-                {
-                  const std::shared_ptr<const CPVREpgInfoTag> tag(pItem->GetEPGInfoTag());
-                  if (tag)
-                  {
-                    const CDateTime start{tag->StartAsUTC()};
-                    const CDateTime end{tag->EndAsUTC()};
-                    const CDateTime now{CDateTime::GetUTCDateTime()};
-
-                    if (start <= now && now <= end)
-                    {
-                      // Current event
-                      CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().SwitchToChannel(
-                          *pItem);
-                    }
-                    else if (tag->IsPlayable())
-                    {
-                      // VOD event
-                      CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().PlayEpgTag(*pItem);
-                    }
-                    else
-                    {
-                      if (now < start)
-                      {
-                        // Future event
-                        if (CServiceBroker::GetPVRManager().Timers()->GetTimerForEpgTag(tag))
-                        {
-                          CServiceBroker::GetPVRManager().Get<PVR::GUI::Timers>().EditTimer(*pItem);
-                        }
-                        else
-                        {
-                          bool canRecord{true};
-                          const std::shared_ptr<const CPVRChannel> channel{
-                              CPVRItem(pItem).GetChannel()};
-                          if (channel)
-                            canRecord = channel->CanRecord();
-
-                          const int textID{
-                              canRecord
-                                  ? 19302 // "Do you want to record the selected programme or to switch to the current programme?"
-                                  : 19344}; // "Do you want to set a reminder for the selected programme or to switch to the current programme?"
-                          const int noButtonID = canRecord ? 264 // No => "Record"
-                                                           : 826; // "Set reminder"
-
-                          const HELPERS::DialogResponse ret{
-                              HELPERS::ShowYesNoDialogText(CVariant{19096}, // "Smart select"
-                                                           CVariant{textID}, CVariant{noButtonID},
-                                                           CVariant{19165})}; // Yes => "Switch"
-                          if (ret == HELPERS::DialogResponse::CHOICE_NO)
-                            CServiceBroker::GetPVRManager().Get<PVR::GUI::Timers>().AddTimer(*pItem,
-                                                                                             false);
-                          else if (ret == HELPERS::DialogResponse::CHOICE_YES)
-                            CServiceBroker::GetPVRManager()
-                                .Get<PVR::GUI::Playback>()
-                                .SwitchToChannel(*pItem);
-                        }
-                      }
-                      else
-                      {
-                        // Past event
-                        const std::shared_ptr<CPVRRecording> recording{
-                            CPVRItem(pItem).GetRecording()};
-                        if (recording)
-                        {
-                          KODI::VIDEO::GUILIB::CVideoPlayActionProcessor proc{
-                              std::make_shared<CFileItem>(recording)};
-                          proc.ProcessDefaultAction();
-                        }
-                        else
-                        {
-                          CServiceBroker::GetPVRManager().Get<PVR::GUI::EPG>().ShowEPGInfo(*pItem);
-                        }
-                      }
-                    }
-                    bReturn = true;
-                  }
-                  break;
-                }
-                default:
-                  break;
+                OnPopupMenu(GetCurrentListItemIndex(pItem));
+                bReturn = true;
               }
+              else
+                bReturn = ExecuteSelectAction(pItem);
               break;
             case ACTION_SHOW_INFO:
               CServiceBroker::GetPVRManager().Get<PVR::GUI::EPG>().ShowEPGInfo(*pItem);

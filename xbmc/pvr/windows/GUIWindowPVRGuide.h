@@ -37,6 +37,13 @@ public:
   void OnInitWindow() override;
   void OnDeinitWindow(int nextWindowID) override;
   bool OnMessage(CGUIMessage& message) override;
+
+  /*!
+   * @brief Do with a guide item what the setting epg.selectaction says, as the guide does on
+   * select; all but the context menu, which is the caller's.
+   * @return true if something was done
+   */
+  static bool ExecuteSelectAction(const std::shared_ptr<CFileItem>& pItem);
   bool OnAction(const CAction& action) override;
   void GetContextButtons(int itemNumber, CContextButtons& buttons) override;
   bool OnContextButton(int itemNumber, CONTEXT_BUTTON button) override;
