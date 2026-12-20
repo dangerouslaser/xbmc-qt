@@ -943,7 +943,12 @@ void CMediaWindow::setCurrentIndex(int row)
     return;
   m_live->m_currentIndex = row;
   if (IBackend* backend = Backend(); backend && m_handle >= 0)
-    backend->SelectMediaItem(m_handle, row);
+  {
+    // a key answered between rendezvous: Kodi learns the row before the next key it handles
+    const int handle = m_handle;
+    if (!backend->Later([backend, handle, row] { backend->SelectMediaItem(handle, row); }))
+      backend->SelectMediaItem(handle, row);
+  }
   UpdateCurrent();
   Q_EMIT m_live->currentIndexChanged();
   Q_EMIT currentIndexChanged();
@@ -1099,7 +1104,16 @@ void CMediaWindow::UpdateCurrent()
   ItemData item;
   IBackend* backend = Backend();
   const int row = currentIndex();
-  if (row < 0 || !backend || m_handle < 0 || !backend->GetListItem(m_handle, row, item))
+  // between rendezvous the row's own fields now, its details at the next rendezvous
+  const bool later =
+      row >= 0 && backend && m_handle >= 0 &&
+      backend->Later(
+          [window = QPointer<CMediaWindow>(this), row]
+          {
+            if (window && window->currentIndex() == row)
+              window->UpdateCurrent();
+          });
+  if (later || row < 0 || !backend || m_handle < 0 || !backend->GetListItem(m_handle, row, item))
   {
     if (m_live && row >= 0 && row < m_live->count())
       item = ItemData{m_live->Rows()[row]};
