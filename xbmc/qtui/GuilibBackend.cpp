@@ -55,6 +55,8 @@
 #include "input/actions/ActionTranslator.h"
 #include "jobs/JobManager.h"
 #include "media/MediaType.h"
+#include "pvr/PVRManager.h"
+#include "pvr/guilib/PVRGUIActionsPlayback.h"
 #include "resources/LocalizeStrings.h"
 #include "resources/ResourcesComponent.h"
 #include "settings/Settings.h"
@@ -1149,6 +1151,18 @@ bool CGuilibBackend::DoListItemAction(int handle, int row, int action)
         },
         true);
     return true;
+  }
+
+  // a channel switches as from Kodi's channel dialogs: unlike the provider's play, this
+  // leaves full-screen video as it is, so the channel's information stays up after it
+  if (action == ACTION_PLAYER_PLAY)
+  {
+    auto item = std::static_pointer_cast<CFileItem>(list->rows[row].item);
+    if (item->HasPVRChannelInfoTag())
+    {
+      Post([item] { CServiceBroker::GetPVRManager().Get<PVR::GUI::Playback>().SwitchToChannel(*item); });
+      return true;
+    }
   }
 
   // what a container does with its provider for these actions
