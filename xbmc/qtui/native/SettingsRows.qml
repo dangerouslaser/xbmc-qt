@@ -21,6 +21,10 @@ Item {
     property bool active: true
     readonly property Item currentRow: rowOf(current)
     readonly property int count: repeater.count
+    // where the view starts, a row's top: the rows below it that fit whole
+    // are shown, never part of one
+    property real viewTop: 0
+    readonly property real shown: wholeFrom(viewTop)
 
     width: 1000
     height: Math.min(column.height, maxHeight)
@@ -84,12 +88,33 @@ Item {
         const row = currentRow
         if (!row)
             return
-        let to = flick.contentY
-        if (row.y < to)
+        let to = viewTop
+        if (row.y < to) {
             to = row.y
-        else if (row.y + row.height > to + flick.height)
-            to = row.y + row.height - flick.height
-        flick.contentY = Math.max(0, Math.min(to, column.height - flick.height))
+        } else if (row.y + row.height > to + wholeFrom(to)) {
+            // the highest row top that keeps the current row whole
+            for (let i = 0; i < repeater.count; ++i) {
+                const above = repeater.itemAt(i)
+                if (above && above.height > 0 && row.y + row.height - above.y <= maxHeight) {
+                    to = above.y
+                    break
+                }
+            }
+        }
+        viewTop = to
+    }
+    // the height of the rows wholly in the view when it starts at y
+    function wholeFrom(y) {
+        let bottom = y
+        for (let i = 0; i < repeater.count; ++i) {
+            const row = repeater.itemAt(i)
+            if (!row || row.height === 0 || row.y < y)
+                continue
+            if (row.y + row.height - y > maxHeight)
+                break
+            bottom = row.y + row.height
+        }
+        return bottom - y
     }
     // Left, Right and Select on the current row: true when taken.
     function key(event) {
@@ -124,8 +149,11 @@ Item {
 
     Flickable {
         id: flick
-        anchors.fill: parent
+        width: parent.width
+        height: rows.shown
+        clip: true
         contentHeight: column.height
+        contentY: rows.viewTop
         interactive: false
         Behavior on contentY { NumberAnimation { duration: Style.quick; easing.type: Easing.OutCubic } }
 
