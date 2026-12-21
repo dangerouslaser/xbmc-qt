@@ -27,14 +27,29 @@ FocusScope {
     // Open and close transition, 0..1.
     property real appear: 0
 
+    // as the skin hides its bar under them: dialogs that sit where it does
+    WindowStatus {
+        id: bookmarksWindow
+        window: "videobookmarks"
+    }
+    WindowStatus {
+        id: processInfoWindow
+        window: "playerprocessinfo"
+    }
+    readonly property bool shown: open && !bookmarksWindow.visible && !processInfoWindow.visible
+
     onOpenChanged: {
-        busy = true
         if (open) {
             region = "buttons"
             button = buttons.indexOf(buttons.includes("play") && (live || player.canPause) ? "play" : "stop")
             picker = ""
             scrub = -1
             chaptersShown = false
+        }
+    }
+    onShownChanged: {
+        busy = true
+        if (shown) {
             leaving.stop()
             arrival.restart()
         } else {
