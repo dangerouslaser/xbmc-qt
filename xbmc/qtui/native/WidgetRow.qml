@@ -24,8 +24,24 @@ FocusScope {
     readonly property bool lit: activeFocus
     // A key is held: focus changes show at once instead of fading.
     property bool repeating: false
-    // The focused item, for the hero; again when infoLater() has its labels.
-    readonly property var current: describe(list.currentIndex, list.count, items ? items.infoRevision : 0)
+    // The focused item, for the hero; again when infoLater() has its labels,
+    // and once the list has changed, its rows or the focused row's data.
+    readonly property var current: describe(list.currentIndex, list.count, items ? items.infoRevision : 0,
+                                            listChanges)
+    property int listChanges: 0
+    function countListChange() { ++listChanges }
+    Connections {
+        target: row.items
+        function onDataChanged(first, last) {
+            if (first.row <= list.currentIndex && list.currentIndex <= last.row)
+                Qt.callLater(row.countListChange)
+        }
+        function onRowsInserted() { Qt.callLater(row.countListChange) }
+        function onRowsRemoved() { Qt.callLater(row.countListChange) }
+        function onRowsMoved() { Qt.callLater(row.countListChange) }
+        function onLayoutChanged() { Qt.callLater(row.countListChange) }
+        function onModelReset() { Qt.callLater(row.countListChange) }
+    }
     // Where NativeState keeps the focused item; "" to keep nothing.
     property string stateKey
     // The user has moved along the row. Until then the focused item is the
