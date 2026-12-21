@@ -115,7 +115,8 @@ Item {
         }
         return row.y
     }
-    // the height of the rows wholly in the view when it starts at y
+    // the height of the rows wholly in the view when it starts at y; a
+    // heading or separator only with the first row under it
     function wholeFrom(y) {
         let bottom = y
         for (let i = 0; i < repeater.count; ++i) {
@@ -124,7 +125,8 @@ Item {
                 continue
             if (row.y + row.height - y > maxHeight)
                 break
-            bottom = row.y + row.height
+            if (row.focusable)
+                bottom = row.y + row.height
         }
         return bottom - y
     }
