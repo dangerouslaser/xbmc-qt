@@ -1624,10 +1624,13 @@ void CFixtureBackend::ClickControl(int windowId, int controlId)
   Log("click " + std::to_string(windowId) + " " + std::to_string(controlId));
 }
 
-void CFixtureBackend::DoControlAction(int windowId, int controlId, int action)
+void CFixtureBackend::DoControlAction(int windowId,
+                                      int controlId,
+                                      int action,
+                                      const std::string& text)
 {
   Log("control action " + std::to_string(windowId) + " " + std::to_string(controlId) + " " +
-      std::to_string(action));
+      std::to_string(action) + (text.empty() ? "" : " " + text));
 }
 
 int CFixtureBackend::TranslateAction(const std::string& name)

@@ -529,7 +529,7 @@ void CControlState::Refresh(IBackend* backend)
     SetState(ControlState{});
 }
 
-void CControlState::act(const QVariant& action)
+void CControlState::act(const QVariant& action, const QString& text)
 {
   IBackend* backend = Backend();
   if (!backend || !m_complete || m_controlId == 0)
@@ -539,7 +539,7 @@ void CControlState::act(const QVariant& action)
   if (!numeric)
     id = backend->TranslateAction(action.toString().toStdString());
   if (id > 0)
-    backend->DoControlAction(m_windowId, m_controlId, id);
+    backend->DoControlAction(m_windowId, m_controlId, id, text.toStdString());
 }
 
 void CControlState::Poll(IBackend& backend)

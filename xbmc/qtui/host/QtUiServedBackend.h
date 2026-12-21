@@ -109,9 +109,9 @@ public:
   {
     Serve(__func__, [&] { m_backend.ClickControl(windowId, controlId); });
   }
-  void DoControlAction(int windowId, int controlId, int action) override
+  void DoControlAction(int windowId, int controlId, int action, const std::string& text) override
   {
-    Serve(__func__, [&] { m_backend.DoControlAction(windowId, controlId, action); });
+    Serve(__func__, [&] { m_backend.DoControlAction(windowId, controlId, action, text); });
   }
   void CloseList(int handle) override
   {

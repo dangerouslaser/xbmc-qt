@@ -54,6 +54,7 @@ public:
   int closed{0};
   std::vector<std::pair<int, int>> clicks; //!< window, control
   std::vector<std::tuple<int, int, int>> controlActions; //!< window, control, action id
+  std::vector<std::string> controlTexts; //!< the text each of controlActions carried
   //! Media windows by window id; their rows are lists["media://<window id>"]
   std::map<int, KODI::QTUI::MediaWindowState> mediaWindows;
   std::vector<std::pair<int, int>> mediaSelects; //!< window id, row

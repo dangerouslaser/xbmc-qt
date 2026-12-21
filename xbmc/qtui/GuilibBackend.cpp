@@ -56,6 +56,7 @@
 #include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
 #include "input/actions/ActionTranslator.h"
+#include "input/keymaps/keyboard/KeyIDs.h"
 #include "jobs/JobManager.h"
 #include "media/MediaType.h"
 #include "pvr/PVRManager.h"
@@ -1062,10 +1063,13 @@ void CGuilibBackend::ClickControl(int windowId, int controlId)
       });
 }
 
-void CGuilibBackend::DoControlAction(int windowId, int controlId, int action)
+void CGuilibBackend::DoControlAction(int windowId,
+                                    int controlId,
+                                    int action,
+                                    const std::string& text)
 {
   Post(
-      [this, windowId, controlId, action]
+      [this, windowId, controlId, action, text]
       {
         CGUIWindow* window = FindWindow(windowId);
         CGUIControl* control = FindControl(windowId, controlId);
@@ -1092,7 +1096,10 @@ void CGuilibBackend::DoControlAction(int windowId, int controlId, int action)
           spin->OnAction(CAction(ACTION_SELECT_ITEM));
           return;
         }
-        control->OnAction(CAction(action));
+        std::wstring unicode;
+        g_charsetConverter.utf8ToW(text, unicode);
+        control->OnAction(action == KEY_UNICODE && !unicode.empty() ? CAction(action, unicode[0])
+                                                                    : CAction(action));
       },
       false,
       // a held key's repeats would otherwise run on after its release

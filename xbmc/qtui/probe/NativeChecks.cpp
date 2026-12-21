@@ -520,6 +520,15 @@ FocusScope {
             return
         event.accepted = true
     }
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.id === 0xFFFE) {
+                button.act(action.id, action.text)
+                action.accepted = true
+            }
+        }
+    }
 
     Repeater {
         model: [radio.selected, spin.label2 === "2", edit.label2 === "typed"]
@@ -1563,6 +1572,13 @@ void RunControls(SProbe& probe)
   probe.settle();
   check(since(from) == Acted{{700, 26, 7}}, "an action given by id reaches the control as it is",
         acted(from));
+
+  from = backend.controlActions.size();
+  host.SendAction(NavKey::None, 0xFFFE, "", false, 0, "d");
+  probe.settle();
+  check(since(from) == Acted{{700, 26, 0xFFFE}} && backend.controlTexts.back() == "d",
+        "a typed character reaches the control with its text",
+        acted(from) + " " + backend.controlTexts.back());
 
   ControlState disabled = control("radiobutton");
   disabled.selected = true;

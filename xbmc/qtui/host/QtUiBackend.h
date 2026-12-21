@@ -1059,9 +1059,12 @@ public:
    * \brief Focus the window's control and hand it \p action (an action id, see
    * TranslateAction()), as guilib hands a key to the control it has focused; posted. Nothing
    * for a control that is disabled or not visible. Left and right step a spin control as its
-   * arrows do; ACTION_NOOP only focuses it.
+   * arrows do; ACTION_NOOP only focuses it. KEY_UNICODE carries the first character of \p text.
    */
-  virtual void DoControlAction(int windowId, int controlId, int action) = 0;
+  virtual void DoControlAction(int windowId,
+                               int controlId,
+                               int action,
+                               const std::string& text) = 0;
 
   /*!
    * \brief Follow the channel groups of TV (or radio) and the channels of the group shown
@@ -1171,7 +1174,7 @@ public:
   }
   int OpenWindowItems(int windowId, int controlId) override { return -1; }
   void ClickControl(int windowId, int controlId) override {}
-  void DoControlAction(int windowId, int controlId, int action) override {}
+  void DoControlAction(int windowId, int controlId, int action, const std::string& text) override {}
   int OpenTv(bool radio) override { return -1; }
   void CloseTv(int handle) override {}
   void SetTvGroup(int handle, int groupId) override {}

@@ -670,10 +670,11 @@ public:
     OnDriver();
     native.ClickControl(windowId, controlId);
   }
-  void DoControlAction(int windowId, int controlId, int action) override
+  void DoControlAction(int windowId, int controlId, int action, const std::string& text) override
   {
     OnDriver();
     native.controlActions.emplace_back(windowId, controlId, action);
+    native.controlTexts.push_back(text);
     // as Kodi's controls answer the actions meant for them
     auto it = controls.find(controlId);
     if (it == controls.end() || !it->second.enabled || !it->second.visible)
