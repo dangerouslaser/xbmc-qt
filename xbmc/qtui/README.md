@@ -444,6 +444,14 @@ Kodi keeps the category it is in focused while a row has the focus.
 `native/Settings.qml` is the settings menu, the skin's panels 9000, 9002
 and 9001 as tiles, and `native/DialogButtonMenu.qml` the power menu (panel
 9000); both move Kodi's cursor the same way.
+`native/DialogKeyboard.qml` is the on-screen keyboard, a sheet at the
+bottom (smaller, and nothing dimmed, over the playing video): the edit
+312 as Kodi shows it (masked for hidden input) with its cursor, the keys
+Kodi fills (100-172), the function row and Kodi's buttons, and above it
+the autocompletion (9010) or the Chinese input (313, 314). The arrows
+and Select go to the focused control as Kodi's own; typed characters,
+Backspace and a keyboard's Enter are not taken, so the dialog has them.
+It is hidden while the numeric input it opens for an IP address is up.
 `native/DialogPlayerProcessInfo.qml` is the player information at the foot
 of the picture: YBLOD's view in columns while `DV.Enhanced`, else the
 skin's pages, the page being `Window(Home).Property(PlayerInfoDialogFocus)`

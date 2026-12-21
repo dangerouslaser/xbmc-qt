@@ -126,7 +126,8 @@ Written by the converter. Every key is optional.
   "controls": {
     "9000": { "visible": true, "focused": false, "enabled": true, "selected": false,
               "type": "button", "label": "", "label2": "", "texture": "",
-              "value": 0, "scroll": 0 }
+              "value": 0, "scroll": 0, "color": "00000000",
+              "cursor": -1, "cursorShown": false, "hint": "" }
   },
   "containers": {
     "9000": { "focused": true, "offset": 0, "cursor": 0, "scroll": 0,
