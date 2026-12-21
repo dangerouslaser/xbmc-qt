@@ -291,12 +291,16 @@ public:
       {
         // relative to the presentation the page was drawn for
         const int64_t drawnNs = times->fence < 0 ? times->published : SignalledAtNs(times->fence);
-        CLog::Log(LOGINFO, "QtUi: page for {:.3f} ms: begun {:.1f}, published {:.1f}, drawn {}, {}",
+        // taken: when the presenter took it for its commit
+        CLog::Log(LOGINFO,
+                  "QtUi: page for {:.3f} ms: begun {:.1f}, published {:.1f}, drawn {}, {}, taken {}",
                   timeNs / 1e6, (times->start - timeNs) / 1e6, (times->published - timeNs) / 1e6,
                   drawnNs ? StringUtils::Format("{:.1f}", (drawnNs - timeNs) / 1e6)
                           : std::string("not yet"),
                   shown ? StringUtils::Format("shown {:.1f}", (shownNs - timeNs) / 1e6)
-                        : std::string("dropped"));
+                        : std::string("dropped"),
+                  times->taken ? StringUtils::Format("{:.1f}", (times->taken - timeNs) / 1e6)
+                               : std::string("not"));
       }
       if ((late || !shown) && CFrameStats::Enabled())
         CLog::Log(LOGINFO,

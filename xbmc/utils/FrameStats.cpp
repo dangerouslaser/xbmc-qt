@@ -240,10 +240,10 @@ void State::LogLong(const Iteration& it, int action, int message) const
     if (it.ms[p] >= 0.1)
       phases += fmt::format(" {} {:.1f}", NAMES[p], it.ms[p]);
   CLog::Log(LOGINFO,
-            "Frame stats: long iteration {:.1f} ms ({:.2f} refreshes), depth {}, window {}, "
-            "action {}, message {}, commits {}, vblank {}:{}",
-            it.totalMs, it.totalMs * 1e6 / periodNs, it.depth, window, action, message,
-            it.commits, it.commitSequence, phases);
+            "Frame stats: long iteration {:.1f} ms ({:.2f} refreshes) from {:.3f} ms, depth {}, "
+            "window {}, action {}, message {}, commits {}, vblank {}:{}",
+            it.totalMs, it.totalMs * 1e6 / periodNs, Ms(start.time_since_epoch()), it.depth,
+            window, action, message, it.commits, it.commitSequence, phases);
 }
 
 void State::Report(Clock::time_point now)
