@@ -320,6 +320,16 @@ void CheckNavigation(const Check& check)
   check(is("sources://video/", "videodb://movies/", Navigation::Jump) &&
             is("/storage/videos/", "smb://nas/films/", Navigation::Jump),
         "one source to another, or to the library, is elsewhere", {});
+  const std::vector<std::string> history{"addons://sources/video/", "plugin://plugin.video.a/"};
+  check(is("addons://sources/video/", "plugin://plugin.video.a/", Navigation::Down) &&
+            NavigationOf("plugin://plugin.video.a/", "plugin://plugin.video.a/?list=new",
+                         {"addons://sources/video/"}) == Navigation::Down &&
+            NavigationOf("plugin://plugin.video.a/?list=new", "plugin://plugin.video.a/", history) ==
+                Navigation::Up &&
+            is("plugin://plugin.video.a/", "addons://sources/video/", Navigation::Up) &&
+            is("plugin://plugin.video.a/", "plugin://plugin.video.b/", Navigation::Jump),
+        "an add-on is under the add-ons, and its directories go down, and up to one it came from",
+        {});
 }
 
 void RunState(SProbe& probe)

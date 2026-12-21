@@ -116,11 +116,13 @@ void ReadViews(SView& entry, const CGUIViewControl& view, int windowId)
   }
 }
 
-//! The path without its options (a filter, ...), to compare where the window went.
+//! The path without its options (a filter, ...), to compare where the window went; an add-on's
+//! directories differ in their options alone, which it keeps.
 std::string Directory(const std::string& path)
 {
   CURL url(path);
-  url.SetOptions("");
+  if (!url.IsProtocol("plugin"))
+    url.SetOptions("");
   std::string directory = url.Get();
   URIUtils::AddSlashAtEnd(directory);
   return directory;
@@ -300,7 +302,7 @@ void KODI::QTUI::OnViewControl(const CGUIViewControl& view,
     const std::string to = Directory(items->GetPath());
     if (to != from)
     {
-      entry.state.navigation = NavigationOf(from, to);
+      entry.state.navigation = NavigationOf(from, to, entry.state.history);
       ++entry.state.navigationSequence;
       entry.hold = true;
     }
@@ -332,7 +334,8 @@ bool KODI::QTUI::WaitForDirectory(int windowId,
   const std::string to = Directory(path);
   entry->state.loading = true;
   entry->state.loadingPath = to == from ? "" : to;
-  entry->state.loadingNavigation = to == from ? Navigation::Jump : NavigationOf(from, to);
+  entry->state.loadingNavigation =
+      to == from ? Navigation::Jump : NavigationOf(from, to, entry->state.history);
   entry->cancel = false;
   Changed(*entry);
   // the fetch runs on a thread of its own, as under the busy dialog, while the window is drawn

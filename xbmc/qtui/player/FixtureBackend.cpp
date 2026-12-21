@@ -1385,7 +1385,8 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
       state.loading = !list.pending.empty() && m_clock < list.pendingAt;
       const bool elsewhere = state.loading && list.pending != list.path;
       state.loadingPath = elsewhere ? list.pending : "";
-      state.loadingNavigation = elsewhere ? NavigationOf(list.path, list.pending) : Navigation::Jump;
+      state.loadingNavigation =
+          elsewhere ? NavigationOf(list.path, list.pending, state.history) : Navigation::Jump;
       if (!list.pending.empty() && m_clock >= list.pendingAt)
       {
         // the window gives its view the new directory and selects in it
@@ -1393,7 +1394,7 @@ bool CFixtureBackend::TakeStateChanges(StateBatch& batch)
         list.path = std::exchange(list.pending, {});
         if (list.path != from)
         {
-          state.navigation = NavigationOf(from, list.path);
+          state.navigation = NavigationOf(from, list.path, state.history);
           ++state.navigationSequence;
         }
         Arrange(list);

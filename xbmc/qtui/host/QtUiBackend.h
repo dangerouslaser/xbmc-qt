@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -284,8 +285,13 @@ enum class Navigation
   Up, //!< to a parent of the last directory
 };
 
-//! Where a window went from directory \p from to \p to, both without options.
-inline Navigation NavigationOf(const std::string& from, const std::string& to)
+/*!
+ * \brief Where a window went from directory \p from to \p to, both without options but an
+ * add-on's; \p history, the directories it could go back to from \p from.
+ */
+inline Navigation NavigationOf(const std::string& from,
+                               const std::string& to,
+                               const std::vector<std::string>& history = {})
 {
   // a movie set is a folder of the movie lists it is grouped into
   const std::string movies = "videodb://movies/";
@@ -305,14 +311,20 @@ inline Navigation NavigationOf(const std::string& from, const std::string& to)
     }
     return true;
   };
+  // an add-on's directories are its own, not each other's prefixes
+  const auto addon = [](const std::string& path)
+  { return path.starts_with("plugin://") ? path.substr(0, path.find_first_of("/?", 9)) : ""; };
   const auto under = [&](const std::string& parent, const std::string& child)
   {
     return child.starts_with(parent) || (isSet(child) && parent.starts_with(movies) && !isSet(parent)) ||
            (isMenu(parent) && !child.starts_with("library://")) ||
-           (isSources(parent) && isFiles(child));
+           (isSources(parent) && isFiles(child)) ||
+           (parent.starts_with("addons://") && child.starts_with("plugin://"));
   };
   if (from.empty())
     return Navigation::Jump;
+  if (!addon(from).empty() && addon(from) == addon(to))
+    return std::ranges::find(history, to) != history.end() ? Navigation::Up : Navigation::Down;
   if (under(from, to))
     return Navigation::Down;
   if (under(to, from))
