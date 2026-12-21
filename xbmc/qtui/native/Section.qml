@@ -43,6 +43,11 @@ FocusScope {
     // Every row that has content has been made.
     readonly property bool built: settled && pendingRows === 0
     property int pendingRows: 0
+    // How soon each row's list is read once it changed (DirectoryModel.readOrder):
+    // at once for the rows on screen or next to it and for a readFirst row; the
+    // others an update each after, in the order they would come into view. Hidden,
+    // every row waits, a readFirst row first.
+    readonly property var readOrders: readOrder(rows.count, rowsView.currentIndex, visible, rowsView.height)
 
     opacity: current ? 1 : 0
     visible: opacity > 0
@@ -86,6 +91,7 @@ FocusScope {
                 limit: modelData.limit
                 browse: modelData.browse
                 active: (section.current || section.preparing) && entry.index >= section.released && condition.value
+                readOrder: section.readOrders[entry.index] ?? 0
             }
             readonly property bool shown: condition.value && items.count > modelData.threshold
             readonly property bool settled: !condition.value || items.status === DirectoryModel.Ready
@@ -147,6 +153,34 @@ FocusScope {
         pendingRows = pending
         if (!busy && next)
             next.due = true
+    }
+
+    function readOrder() {
+        const count = spec.rows.length
+        const orders = new Array(count).fill(0)
+        // Focus waits for every row.
+        if (visible && rowsView.currentIndex < 0)
+            return orders
+        // The focused row is at the view's top; the last on screen is the one the view ends in.
+        const from = Math.max(0, rowsView.currentIndex)
+        let last = from
+        for (let bottom = 0; last < rows.count; ++last) {
+            bottom += Style.rowHeight(spec.rows[rows.get(last).source].kind)
+            if (bottom >= rowsView.height)
+                break
+        }
+        // Each row by where it is, or would come if it had items.
+        const waiting = []
+        for (let i = 0, place = 0; i < count; ++i) {
+            const first = spec.rows[i].readFirst === true
+            if (!visible || (!first && (place < from - 1 || place > last + 1)))
+                waiting.push({ source: i, rank: first ? -1 : place >= from ? place - from : count + from - place })
+            if (place < rows.count && rows.get(place).source === i)
+                ++place
+        }
+        waiting.sort((a, b) => a.rank - b.rank)
+        waiting.forEach((row, n) => orders[row.source] = n + 1)
+        return orders
     }
 
     // The row to focus while the user has not moved: the remembered one,

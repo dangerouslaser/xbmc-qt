@@ -65,6 +65,7 @@ var buttons = [
 // Row kinds: "category" (icon tiles), "poster", "square" (albums, add-ons),
 // "episode" (16:9 thumbs), "channel" (logo and what is on now).
 // A row is shown with more items than its threshold (Estuary's item_treshold).
+// readFirst: the row an item just played comes back to; read before the others.
 function row(kind, header, path, when, extra) {
     var r = { kind: kind, header: header, path: path, when: when || "",
               sortBy: "", sortOrder: "", target: "", limit: kind === "category" ? 20 : 15,
@@ -85,7 +86,7 @@ var sections = {
     movies: {
         rows: [
             libraryRow("category", 31148, "library://video/movies/", "movies", "movies_categories", { target: "videos" }),
-            libraryRow("poster", 31010, "special://skin/playlists/inprogress_movies.xsp", "movies", "movies_inprogress", { target: "videos" }),
+            libraryRow("poster", 31010, "special://skin/playlists/inprogress_movies.xsp", "movies", "movies_inprogress", { target: "videos", readFirst: true }),
             libraryRow("poster", 20386, "special://skin/playlists/recent_unwatched_movies.xsp", "movies", "movies_recentlyadded", { target: "videos" }),
             libraryRow("poster", 31007, "special://skin/playlists/unwatched_movies.xsp", "movies", "movies_unwatched", { target: "videos" }),
             libraryRow("poster", 31006, "special://skin/playlists/random_movies.xsp", "movies", "movies_random", { target: "videos", browse: "never" }),
@@ -99,7 +100,7 @@ var sections = {
     tvshows: {
         rows: [
             libraryRow("category", 31148, "library://video/tvshows/", "tvshows", "tvshows_categories", { target: "videos" }),
-            libraryRow("poster", 626, "videodb://inprogresstvshows", "tvshows", "tvshows_inprogress", { target: "videos", sortBy: "lastplayed", sortOrder: "descending" }),
+            libraryRow("poster", 626, "videodb://inprogresstvshows", "tvshows", "tvshows_inprogress", { target: "videos", sortBy: "lastplayed", sortOrder: "descending", readFirst: true }),
             libraryRow("episode", 20387, "special://skin/playlists/recent_unwatched_episodes.xsp", "tvshows", "tvshows_recentlyaddedepisodes", { target: "videos" }),
             libraryRow("poster", 31122, "special://skin/playlists/unwatched_tvshows.xsp", "tvshows", "tvshows_unwatched", { target: "videos" }),
             libraryRow("category", 135, "videodb://tvshows/genres/", "tvshows", "tvshows_genres", { target: "videos" }),

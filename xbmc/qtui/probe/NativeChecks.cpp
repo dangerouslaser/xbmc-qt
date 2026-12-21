@@ -967,6 +967,206 @@ void Run(SProbe& probe)
 }
 
 
+// Home's rows read again: those on screen or next to it, and the in-progress row, in the update
+// they changed; the others an update each after, in the order they would come into view.
+void RunHomeReads(SProbe& probe)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  const auto check = probe.check;
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP Home's rows read again (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  host.SetSkinDir(skin);
+
+  // The movies section's rows (HomeData.js), with their height (Style.rowHeight).
+  struct SRow
+  {
+    std::string path;
+    std::string setting;
+    int height;
+  };
+  const std::vector<SRow> rows{
+      {"library://video/movies/", "movies_categories", 254},
+      {"special://skin/playlists/inprogress_movies.xsp", "movies_inprogress", 396},
+      {"special://skin/playlists/recent_unwatched_movies.xsp", "movies_recentlyadded", 396},
+      {"special://skin/playlists/unwatched_movies.xsp", "movies_unwatched", 396},
+      {"special://skin/playlists/random_movies.xsp", "movies_random", 396},
+      {"videodb://movies/genres/", "movies_genres", 254},
+      {"videodb://movies/sets/", "movies_sets", 396},
+  };
+  const int count = static_cast<int>(rows.size());
+  constexpr int IN_PROGRESS = 1;
+  constexpr int VIEW = 1080 - 588; // below Style.rowsTop
+  const auto condition = [](const SRow& row)
+  { return "Library.HasContent(movies) + !Skin.HasSetting(home_no_" + row.setting + "_widget)"; };
+  for (const SRow& row : rows)
+    probe.setBool(condition(row), true);
+  backend.state.Set("library.hasMovies", "true", probe.now());
+
+  uint32_t generation = 100;
+  const auto changeAll = [&]
+  {
+    ++generation;
+    for (const SRow& row : rows)
+    {
+      auto& list = backend.lists[row.path];
+      list.items.clear();
+      for (int i = 0; i < 3; ++i)
+      {
+        list.items.push_back(
+            Item(row.setting + "-" + std::to_string(generation) + "-" + std::to_string(i)));
+        list.items.back().mediaType = "movie";
+      }
+      list.generation = generation;
+    }
+    backend.listReads.clear();
+  };
+  // The rows read since asked last, by index, in index order; a row read twice comes twice.
+  const auto taken = [&]
+  {
+    std::string read;
+    for (int i = 0; i < count; ++i)
+      read += std::string(static_cast<size_t>(std::ranges::count(backend.listReads, rows[i].path)),
+                          static_cast<char>('0' + i));
+    backend.listReads.clear();
+    return read;
+  };
+  // What each of \p frames updates reads, joined by "|".
+  const auto updates = [&](int frames)
+  {
+    std::string read;
+    for (int frame = 0; frame < frames; ++frame)
+    {
+      probe.advance(16);
+      read += (frame > 0 ? "|" : "") + taken();
+    }
+    return read;
+  };
+  // Whether \p row is in or next to the view with \p focus at its top.
+  const auto near = [&](int focus, int row)
+  {
+    int last = focus;
+    for (int bottom = 0; last < count; ++last)
+    {
+      bottom += rows[last].height;
+      if (bottom >= VIEW)
+        break;
+    }
+    return row >= focus - 1 && row <= last + 1;
+  };
+  const auto expected = [&](int focus, bool shown)
+  {
+    std::string read;
+    std::vector<std::pair<int, int>> waiting;
+    for (int i = 0; i < count; ++i)
+    {
+      if (shown && (i == IN_PROGRESS || near(focus, i)))
+        read += static_cast<char>('0' + i);
+      else
+        waiting.emplace_back(i == IN_PROGRESS ? -1 : i >= focus ? i - focus : count + focus - i, i);
+    }
+    std::ranges::sort(waiting);
+    for (const auto& [rank, i] : waiting)
+      read += "|" + std::string(1, static_cast<char>('0' + i));
+    return read;
+  };
+  const auto focused = [&]
+  {
+    host.SendAction(NavKey::Select, 7, "select");
+    for (int i = 0; i < count && !backend.actions.empty(); ++i)
+    {
+      if (std::get<0>(backend.actions.back()) == rows[i].path)
+        return i;
+    }
+    return -1;
+  };
+  const auto once = [](std::string read)
+  {
+    std::ranges::sort(read);
+    return read == "0123456";
+  };
+
+  // Focus on a row that has the in-progress row above the view's neighbour.
+  changeAll();
+  const bool opened = host.OpenWindow(10000, "Home");
+  probe.settle();
+  host.SendAction(NavKey::Right, 2, "right");
+  probe.settle();
+  int focus = focused();
+  for (int down = focus; down >= 0 && down < 3; ++down)
+    host.SendAction(NavKey::Down, 4, "down");
+  probe.settle();
+  focus = focused();
+
+  changeAll();
+  const std::string wanted = expected(focus, true);
+  std::string read = updates(static_cast<int>(std::ranges::count(wanted, '|')) + 2);
+  probe.settle();
+  std::string after = taken();
+  check(opened && focus == 3 && read == wanted + "|" && after.empty(),
+        "Home reads the rows on screen or next to it as they change, the others an update each",
+        "focus " + std::to_string(focus) + ": " + read + " then " + after + ", wanted " +
+            wanted);
+  check(!near(focus, IN_PROGRESS) && read.substr(0, read.find('|')).find(static_cast<char>('0' + IN_PROGRESS)) !=
+                                         std::string::npos,
+        "and the in-progress row in the update it changed, wherever it is", read);
+
+  // Down while rows wait: the row that comes next to the view is read in the key's update.
+  changeAll();
+  probe.advance(16);
+  const std::string first = taken();
+  host.SendAction(NavKey::Down, 4, "down");
+  const std::string atKey = taken();
+  std::string came;
+  for (int i = 0; i < count; ++i)
+  {
+    if (i != IN_PROGRESS && near(focus + 1, i) && !near(focus, i))
+      came += static_cast<char>('0' + i);
+  }
+  probe.settle();
+  const std::string rest = taken();
+  const int moved = focused();
+  check(!came.empty() && atKey == came && once(first + atKey + rest) && moved == focus + 1,
+        "a row that comes next to the view while it waits is read before it is drawn",
+        "came " + came + ": " + first + " " + atKey + " " + rest);
+  focus = moved;
+
+  // Hidden, every row waits: one an update, the in-progress row first.
+  host.CloseWindow(10000);
+  probe.advance(600);
+  host.DestroyWindow(10000);
+  probe.settle();
+  changeAll();
+  read = updates(count + 1);
+  host.OpenWindow(10000, "Home");
+  probe.settle();
+  after = taken();
+  check(read == "|" + expected(focus, false).substr(1) && after.empty(),
+        "a hidden Home reads one row an update, the in-progress row first, and none again as it shows",
+        read + " then " + after + ", wanted |" + expected(focus, false).substr(1));
+
+  // Focus as Run() left it: on the menu, with the recently added row remembered.
+  for (; focus > 2; --focus)
+    host.SendAction(NavKey::Up, 3, "up");
+  probe.settle();
+  for (int back = 0; back < 3 && host.SendAction(NavKey::Back, 92, "back"); ++back)
+    probe.settle();
+  host.CloseWindow(10000);
+  probe.advance(600);
+  host.DestroyWindow(10000);
+  for (int i = 0; i < count; ++i)
+  {
+    // as Run() left them
+    probe.setBool(condition(rows[i]), i == 1 || i == 2);
+    backend.lists.erase(rows[i].path);
+  }
+  probe.settle();
+}
+
 void RunDialogs(SProbe& probe)
 {
   CQtUiHost& host = probe.host;

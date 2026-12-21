@@ -3524,6 +3524,7 @@ int main(int argc, char** argv)
       .height = HEIGHT,
       .snapshot = [&reader](const std::string& name) { Snapshot(reader, name); }};
   NATIVE_PROBE::Run(probe);
+  NATIVE_PROBE::RunHomeReads(probe);
   NATIVE_PROBE::RunState(probe);
   NATIVE_PROBE::RunItems(probe);
   NATIVE_PROBE::RunDialogs(probe);

@@ -194,6 +194,8 @@ struct SProbe
 };
 
 void Run(SProbe& probe);
+//! Home's rows read again: what is in view as it changes, the others an update each.
+void RunHomeReads(SProbe& probe);
 //! The state model: Kodi.player and friends, element types, conditions it evaluates.
 void RunState(SProbe& probe);
 //! Items: the list model's diff, rows changed in place, MediaItem, item actions, MediaWindow.
