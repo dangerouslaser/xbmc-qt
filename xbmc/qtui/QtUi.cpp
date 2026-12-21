@@ -811,7 +811,10 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
 
   CEarlyKeys& early = EarlyKeys();
   if (early.Answered(entry->id, action.GetID()))
+  {
+    m_backend->RunMoves();
     return true;
+  }
 
   // guilib's choice of the window that takes the action wins over the one Process() last saw
   SetInputWindow(entry->id);
@@ -823,6 +826,7 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   const bool taken = m_host->SendAction(KeyOf(action.GetID()), action.GetID(), action.GetName(),
                                         action.GetHoldTime() > 0, action.GetHoldTime(), text);
   early.Delivered(entry->id, action.GetID(), taken);
+  m_backend->RunMoves();
   if (CFrameStats::Enabled())
   {
     // from when the key came in, where the early keys saw it

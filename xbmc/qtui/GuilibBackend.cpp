@@ -1078,7 +1078,11 @@ void CGuilibBackend::DoControlAction(int windowId, int controlId, int action)
           return;
         }
         control->OnAction(CAction(action));
-      });
+      },
+      false,
+      // a held key's repeats would otherwise run on after its release
+      action == ACTION_MOVE_LEFT || action == ACTION_MOVE_RIGHT || action == ACTION_MOVE_UP ||
+          action == ACTION_MOVE_DOWN);
 }
 
 void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
@@ -1715,13 +1719,24 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
   return batch.changed != 0;
 }
 
-void CGuilibBackend::Post(std::function<void()> task, bool window)
+void CGuilibBackend::Post(std::function<void()> task, bool window, bool now)
 {
   // the frame drawn next shows the press; it is presented before the frame after it begins
-  m_posted.push_back({std::move(task), m_frames + 2, window});
+  m_posted.push_back({std::move(task), now ? m_frames : m_frames + 2, window, now});
   // a message per task keeps them in order with the built-ins posted around them
   ++m_messages;
   m_windowManager.SendThreadMessage(CGUIMessage(GUI_MSG_QTUI_TASK, 0, 0));
+}
+
+void CGuilibBackend::RunMoves()
+{
+  // their messages find them gone and are dropped
+  while (!m_posted.empty() && m_posted.front().now && IsReady(m_posted.front()))
+  {
+    const std::function<void()> task = std::move(m_posted.front().run);
+    m_posted.pop_front();
+    task();
+  }
 }
 
 bool CGuilibBackend::IsReady(const Task& task) const

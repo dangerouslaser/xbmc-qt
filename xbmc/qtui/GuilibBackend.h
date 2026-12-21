@@ -65,6 +65,9 @@ public:
   void TrackFrame(unsigned int frameTime,
                   const CGUIWindow* activeWindow,
                   const std::vector<CGUIWindow*>& rendered);
+  //! Runs the moves the scene posted for a key, at the front of the queue, as guilib would
+  //! have run them for the key.
+  void RunMoves();
   //! The subtitles over full-screen video, sent with the next batch if they changed.
   void SetSubtitles(SubtitleState subtitles);
   /*!
@@ -254,14 +257,16 @@ private:
     std::function<void()> run;
     uint64_t frame; //!< runs once this frame has been presented
     bool window; //!< acts through a window: not inside one of Kodi's nested loops
+    bool now; //!< a move: runs as soon as it may
   };
   /*!
    * \brief Run \p task on Kodi's thread once a frame drawn after this call has been presented,
    * so that the press it answers shows before Kodi may block.
    * \param window it acts through a media window: it waits for Kodi's nested loops (a fetch,
    * a modal dialog) to end, as it could start a window update within another
+   * \param now it cannot block (a move): it runs at once, still after the tasks before it
    */
-  void Post(std::function<void()> task, bool window = false);
+  void Post(std::function<void()> task, bool window = false, bool now = false);
   bool IsReady(const Task& task) const;
 
   CGUIWindowManager& m_windowManager;
