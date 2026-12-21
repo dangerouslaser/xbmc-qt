@@ -13,6 +13,8 @@ Item {
     property bool busy
     // Hidden, not destroyed, when the window closes.
     property bool keepAlive: true
+    // Keys and focus stay with the window under it, which keeps its look.
+    readonly property bool takesKeys: false
 
     width: 1920
     height: 1080

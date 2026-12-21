@@ -140,6 +140,7 @@ private:
     int id;
     std::string name; //!< empty: guilib draws the window
     bool native{false};
+    bool takesKeys{true}; //!< CQtUiHost::TakesKeys()
     std::shared_ptr<INFO::InfoBool> when; //!< the condition for native, if it has one
     uint32_t bound{0}; //!< ViewBindCount() when it was evaluated
     bool open{false};

@@ -803,7 +803,7 @@ bool CQtUi::OnAction(const CGUIWindow& window, const CAction& action)
   if (!m_host || m_hostFailed || action.IsMouse() || action.IsGesture())
     return false;
   const Window* entry = FindEntry(window);
-  if (!entry || !entry->native || !entry->open || entry->closing)
+  if (!entry || !entry->native || !entry->open || entry->closing || !entry->takesKeys)
   {
     m_host->KeyArrived();
     return false;
@@ -1124,11 +1124,12 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
         continue;
       }
       entry.native = entry.native && m_host->IsNativeWindow(entry.name);
+      entry.takesKeys = !entry.native || m_host->TakesKeys(entry.id);
       entry.open = true;
       entry.closing = false;
       entry.closed = false;
       // opening a native window makes it the host's input window
-      if (entry.native)
+      if (entry.native && entry.takesKeys)
         m_inputWindow = -1;
       changed = true;
     }
@@ -1159,6 +1160,14 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
 
   // the window guilib hands actions to: the topmost modal dialog, else the active window
   int inputWindow = m_windowManager.GetTopmostModalDialog(true);
+  // A native one that takes no keys leaves them with the window under it, while that one stays;
+  // whether it takes them is known once it is open.
+  if (const auto top = std::ranges::find(m_windows, inputWindow, &Window::id);
+      top != m_windows.end() && top->native && !top->name.empty() &&
+      (!top->open || !top->takesKeys))
+    inputWindow = m_inputWindow != inputWindow && m_windowManager.IsWindowActive(m_inputWindow)
+                      ? m_inputWindow
+                      : WINDOW_INVALID;
   if (inputWindow == WINDOW_INVALID)
     inputWindow = activeWindow ? activeWindow->GetID() : 0;
   SetInputWindow(inputWindow);

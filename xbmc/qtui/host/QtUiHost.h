@@ -325,6 +325,10 @@ public:
   //! Whether the native window's root answers moves itself, ahead of the main loop (its
   //! property earlyKeys).
   bool TakesEarlyKeys(int windowId) const;
+  //! Whether the native window takes keys and Qt's focus (its property takesKeys, true when it
+  //! has none). One that does not leaves both with the window under it; Kodi's own window
+  //! handles its keys.
+  bool TakesKeys(int windowId) const;
 
   /*!
    * \brief While presenting: \p work runs on the Qt thread whenever it looks for work,

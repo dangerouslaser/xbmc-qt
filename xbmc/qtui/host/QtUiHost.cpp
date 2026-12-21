@@ -964,7 +964,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
   if (existing != d.windows.end())
   {
     existing->second.root->setProperty("open", true);
-    if (existing->second.native)
+    if (existing->second.native && TakesKeys(windowId))
       SetInputWindow(windowId);
     return true;
   }
@@ -991,7 +991,8 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
       w.root->setProperty("open", true);
       d.windows.emplace(windowId, std::move(w));
       d.ApplyOrder();
-      SetInputWindow(windowId);
+      if (TakesKeys(windowId))
+        SetInputWindow(windowId);
       d.sceneChanged = d.pageWanted = true;
       return true;
     }
@@ -1034,7 +1035,7 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
   const bool native = w.native;
   d.windows.emplace(windowId, std::move(w));
   d.ApplyOrder();
-  if (native)
+  if (native && TakesKeys(windowId))
     SetInputWindow(windowId);
   d.sceneChanged = d.pageWanted = true;
   return true;
@@ -1551,6 +1552,17 @@ bool CQtUiHost::TakesEarlyKeys(int windowId) const
   auto it = m_impl->windows.find(windowId);
   return it != m_impl->windows.end() && it->second.native &&
          it->second.root->property("earlyKeys").toBool();
+}
+
+bool CQtUiHost::TakesKeys(int windowId) const
+{
+  if (m_impl->Away())
+    return m_impl->OnQt([&] { return TakesKeys(windowId); });
+  auto it = m_impl->windows.find(windowId);
+  if (it == m_impl->windows.end() || !it->second.native)
+    return true;
+  const QVariant takes = it->second.root->property("takesKeys");
+  return !takes.isValid() || takes.toBool();
 }
 
 void CQtUiHost::SetEarlyWork(std::function<void()> work)
