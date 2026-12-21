@@ -6,8 +6,9 @@ import Kodi
 // controller: the skin's <visible> conditions open it while Kodi seeks,
 // is paused, winds or shows the time, and Kodi's seek handler does the
 // seeking; this shows where it will land. While the OSD is up, the OSD
-// draws the bar instead. On live TV it is also the channel's information
-// Kodi shows after a switch. Recordings keep the converted one.
+// draws the bar instead; under the player information it stands down. On
+// live TV it is also the channel's information Kodi shows after a switch.
+// Recordings keep the converted one.
 FocusScope {
     id: dialog
 
@@ -25,7 +26,11 @@ FocusScope {
         id: osdWindow
         window: "videoosd"
     }
-    readonly property bool shown: open && !osdWindow.visible
+    WindowStatus {
+        id: processInfo
+        window: "playerprocessinfo"
+    }
+    readonly property bool shown: open && !osdWindow.visible && !processInfo.visible
     readonly property bool paused: player.paused && !player.caching
     property real appear: 0
     onShownChanged: {
