@@ -460,6 +460,10 @@ the window's own here.
 `native/EventLog.qml` lists the event log the same way, each event with its
 `Event.Description`, warnings and errors marked, and adds the side menu's
 level 21, show higher levels 22, clear 20 and settings 501 to its options.
+`native/DialogMediaSource.qml` is the add and edit source dialog: the paths
+of list 10 (Kodi's cursor shown and moved with its own), browse, add and
+remove (11, 13, 14), the name 12, and OK and cancel (18, 19); the lit
+button follows Kodi's focus when Kodi moves it, as after a remove.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
