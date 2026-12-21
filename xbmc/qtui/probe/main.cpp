@@ -3521,6 +3521,9 @@ int main(int argc, char** argv)
       .setControl = [&backend](int id, const ControlState& control) {
         backend.controls[id] = control;
       },
+      .setContainer = [&backend](int id, const ContainerState& container) {
+        backend.containers[id] = container;
+      },
       .now = [&now] { return static_cast<int64_t>(now); },
       .backendCalls = [&backend] { return backend.getCalls; },
       .polls = [&backend](const std::string& name) { return backend.Polls(name); },

@@ -108,15 +108,15 @@ FocusScope {
         function onOffsetChanged() { dialog.place() }
         function onCursorChanged() { dialog.place() }
     }
-    // the letter and SMS jumps move Kodi's list, which the dialog then follows
+    // the letter, SMS and typed-letter jumps move Kodi's list, which the dialog then follows
     Connections {
         target: Kodi
         enabled: dialog.open && dialog.activeFocus && dialog.zone === "list" && dialog.count > 0
         function onActionTriggered(action) {
             const id = action.id
-            if (id === 140 || id === 141 || (id >= 142 && id <= 149)) {
+            if (id === 140 || id === 141 || (id >= 142 && id <= 149) || id === 0xFFFE) {
                 dialog.moved = false
-                viewControl.act(id)
+                viewControl.act(id, action.text)
                 action.accepted = true
             }
         }

@@ -1324,6 +1324,60 @@ void RunDialogs(SProbe& probe)
   backend.lists.erase("window://0");
   backend.lists.erase("window://50");
   probe.settle();
+
+  // CGUIDialogFileBrowser: heading 411, list 450, OK 413, cancel 414
+  CNativeBackend::List& files = backend.lists["window://450"];
+  for (const char* name : {"Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"})
+  {
+    ItemData item;
+    item.label = name;
+    item.path = name;
+    item.key = name;
+    files.items.push_back(item);
+  }
+  files.generation = 1;
+  probe.setControl(411, label("Browse for a folder"));
+  probe.setControl(450, ControlState{.exists = true, .visible = true, .type = "list"});
+  probe.setControl(413, label("OK"));
+  probe.setControl(414, label("Cancel"));
+  probe.setContainer(450, ContainerState{.exists = true, .itemCount = 6, .offset = 0, .cursor = 0});
+  check(host.IsNativeWindow("FileBrowser") && host.OpenWindow(10126, "FileBrowser"),
+        "the native file browser opens", host.GetError());
+  probe.settle();
+  // the row the lit one is, as Select gives it to Kodi's list
+  const auto selected = [&]
+  {
+    host.SendAction(NavKey::Select, 7, "select");
+    return backend.actions.empty() || std::get<0>(backend.actions.back()) != "window://450"
+               ? -1
+               : std::get<1>(backend.actions.back());
+  };
+  host.SendAction(NavKey::Down, 4, "down");
+  probe.settle();
+  const int moved = selected();
+  host.SendAction(NavKey::Down, 4, "down");
+  probe.settle();
+  const size_t from = backend.controlActions.size();
+  host.SendAction(NavKey::None, 0xFFFE, "", false, 0, "d");
+  probe.settle();
+  const bool handed = backend.controlActions.size() == from + 1 &&
+                      backend.controlActions.back() == std::tuple{10126, 450, 0xFFFE} &&
+                      backend.controlTexts.back() == "d";
+  // Kodi's list jumps to Delta
+  probe.setContainer(450, ContainerState{.exists = true, .itemCount = 6, .offset = 0, .cursor = 3});
+  probe.settle();
+  const int jumped = selected();
+  check(moved == 1 && handed && jumped == 3,
+        "a letter typed in the file browser is handed to Kodi's list, which the lit row follows",
+        std::to_string(moved) + " " + std::to_string(handed) + " " + std::to_string(jumped));
+  host.CloseWindow(10126);
+  probe.advance(400);
+  host.DestroyWindow(10126);
+  backend.lists.erase("window://450");
+  probe.setContainer(450, {});
+  for (const int id : {411, 450, 413, 414})
+    probe.setControl(id, {});
+  probe.settle();
   host.SetDevicePixelRatio(1.0);
 }
 

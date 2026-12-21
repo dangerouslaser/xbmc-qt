@@ -186,6 +186,7 @@ struct SProbe
   std::function<void(const std::string& condition, bool value)> setBool;
   std::function<void(const std::string& name, const std::string& value)> setLabel; //!< $INFO[name]
   std::function<void(int id, const KODI::QTUI::ControlState& control)> setControl;
+  std::function<void(int id, const KODI::QTUI::ContainerState& container)> setContainer;
   std::function<int64_t()> now; //!< the host's clock
   std::function<int64_t()> backendCalls; //!< conditions and labels asked for so far
   //! times a condition or "$INFO[name]" label was asked for
