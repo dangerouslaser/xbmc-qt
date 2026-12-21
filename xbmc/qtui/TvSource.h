@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace PVR
@@ -56,17 +57,23 @@ private:
     int64_t from{0};
     int64_t to{0};
   };
-  //! Shared with the guide jobs, which may outlive the source.
+  //! Shared with the guide jobs and Act()'s menus, which may outlive the source.
   struct Shared
   {
     std::mutex mutex;
     std::vector<TvGuide> answers;
+    std::pair<int64_t, int64_t> range; //!< TvState::guideStart, guideEnd
+    //! as TvState has them; set by Act(), whose menus the source may not outlive
+    unsigned int navigations{0};
+    int64_t pickedDate{0};
+    unsigned int picks{0};
     bool running{false};
   };
 
   void OnPVREvent(const PVR::PVREvent& event);
   void ReadState();
   static std::vector<TvGuide> ReadGuide(const Wanted& want);
+  static std::pair<int64_t, int64_t> ReadGuideRange();
 
   const bool m_radio;
   std::atomic<bool> m_stateDirty{true};

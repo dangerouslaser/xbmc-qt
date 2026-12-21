@@ -85,8 +85,18 @@ FocusScope {
                 tv.act(1, 12, "select")
                 tv.act(0, 0, "menu")
                 break
+            case "navigate":
+                tv.act(1, 12, "guidemenu")
+                tv.act(1, 12, "pickdate")
+                break
             }
         }
+    }
+    Connections {
+        target: tv
+        function onGuideRangeChanged() { root.log("range", tv.guideStart + "-" + tv.guideEnd) }
+        function onNavigate() { root.log("navigate", 1) }
+        function onDatePicked(time) { root.log("picked", time) }
     }
 }
 )QML";
@@ -279,6 +289,36 @@ void RunTv(SProbe& probe)
             backend.tvActions[0] == std::tuple{b, 12u, TvAction::Select} &&
             backend.tvActions[1] == std::tuple{c, 0u, TvAction::ContextMenu},
         "act() gives Kodi the row's channel, the programme and the action", {});
+
+  // The guide's menu and date input: Kodi's answers come back as signals, once each.
+  backend.builtins.clear();
+  host.SendAction(NavKey::None, 1, "navigate");
+  frame();
+  check(backend.tvActions.size() == 4 &&
+            backend.tvActions[2] == std::tuple{b, 12u, TvAction::GuideMenu} &&
+            backend.tvActions[3] == std::tuple{b, 12u, TvAction::PickDate},
+        "act() asks Kodi for the guide's menu and its date input", {});
+  backend.tv.guideStart = 1000;
+  backend.tv.guideEnd = 90000;
+  backend.tv.navigations = 1;
+  frame();
+  backend.tv.pickedDate = 86400000;
+  backend.tv.picks = 1;
+  frame();
+  frame();
+  check(Join(Logs(backend, "range")) == "1000-90000" && Join(Logs(backend, "navigate")) == "1" &&
+            Join(Logs(backend, "picked")) == "86400000",
+        "the guide's time, Navigate... chosen and a date picked reach TvModel, each once",
+        Join(Logs(backend, "range")) + " navigate " + Join(Logs(backend, "navigate")) +
+            " picked " + Join(Logs(backend, "picked")));
+  backend.builtins.clear();
+  backend.tv.navigations = 0;
+  backend.tv.picks = 0;
+  frame();
+  check(Logs(backend, "navigate").empty() && Logs(backend, "picked").empty(),
+        "counts that start again, with Kodi's source opened again, are no choice",
+        Join(Logs(backend, "navigate")) + " " + Join(Logs(backend, "picked")));
+  backend.tv.guideStart = backend.tv.guideEnd = backend.tv.pickedDate = 0;
 
   host.CloseWindow(800);
   host.DestroyWindow(800);

@@ -45,6 +45,10 @@ class CTvModel : public QAbstractListModel, public QQmlParserStatus
   Q_PROPERTY(bool recordings READ recordings NOTIFY sectionsChanged)
   Q_PROPERTY(bool timers READ timers NOTIFY sectionsChanged)
   Q_PROPERTY(int count READ count NOTIFY countChanged)
+  //! The time Kodi's guide window spans, ms since the epoch: its programmes', within the days it
+  //! shows before and after now; 0 until a guide has been read
+  Q_PROPERTY(double guideStart READ guideStart NOTIFY guideRangeChanged)
+  Q_PROPERTY(double guideEnd READ guideEnd NOTIFY guideRangeChanged)
 
 public:
   enum Role
@@ -82,12 +86,16 @@ public:
   bool recordings() const { return m_state.recordings; }
   bool timers() const { return m_state.timers; }
   int count() const { return static_cast<int>(m_state.channels.size()); }
+  double guideStart() const { return static_cast<double>(m_state.guideStart); }
+  double guideEnd() const { return static_cast<double>(m_state.guideEnd); }
 
   //! Programmes of the channels of rows first..last, between from and to (ms since the epoch).
   Q_INVOKABLE void want(int first, int last, double from, double to);
   /*!
    * \brief Have Kodi act on the row's channel, or on its programme \p programme (0: none):
-   * "select" as Kodi's guide does (epg.selectaction), "switch", "info", "menu".
+   * "select" as Kodi's guide does (epg.selectaction), "switch", "info", "menu"; "guidemenu", the
+   * menu as Kodi's guide window has it, whose Navigate... emits navigate(); "pickdate", Kodi's
+   * date input from the programme's start (now for none), emitting datePicked() when given.
    */
   Q_INVOKABLE void act(int row, int programme, const QString& action);
   //! The row of the channel with that number; -1 if none
@@ -129,6 +137,12 @@ Q_SIGNALS:
   void playingChanged();
   void sectionsChanged();
   void countChanged();
+  void guideRangeChanged();
+  //! Navigate... was chosen in the menu act() "guidemenu" opened.
+  void navigate();
+  //! A date was given in the input act() "pickdate" opened: \p time, ms since the epoch, is on
+  //! it at the programme's time of day.
+  void datePicked(double time);
   //! The rows are another group's, or the group's channels changed: rows are not where they were.
   //! Emitted after the other properties have changed.
   void channelsReset();

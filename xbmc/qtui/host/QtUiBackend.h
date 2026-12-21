@@ -726,6 +726,16 @@ struct TvState
   //! An enabled client has them, so their windows are there.
   bool recordings{false};
   bool timers{false};
+  //! The time Kodi's guide window spans (ms since the epoch): its programmes', within the days
+  //! it shows before and after now
+  int64_t guideStart{0};
+  int64_t guideEnd{0};
+  //! Counts the times Navigate... was chosen in a guide's menu (TvAction::GuideMenu)
+  unsigned int navigations{0};
+  //! The date last given in TvAction::PickDate's input, at the programme's time of day, and a
+  //! count of those given
+  int64_t pickedDate{0};
+  unsigned int picks{0};
 
   bool operator==(const TvState&) const = default;
 };
@@ -759,6 +769,10 @@ enum class TvAction
   Switch, //!< switch to the channel
   Info, //!< the programme's information, or the channel's guide
   ContextMenu,
+  //! The context menu as Kodi's guide window has it: Navigate... after the item's entries
+  GuideMenu,
+  //! Kodi's date input, from the programme's start (now for a channel), for a date to go to
+  PickDate,
 };
 
 struct PlayerCommand

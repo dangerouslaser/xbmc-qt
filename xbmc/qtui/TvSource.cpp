@@ -12,6 +12,8 @@
 #include "FileItem.h"
 #include "ServiceBroker.h"
 #include "XBDateTime.h"
+#include "dialogs/GUIDialogContextMenu.h"
+#include "dialogs/GUIDialogNumeric.h"
 #include "jobs/JobManager.h"
 #include "pvr/PVRManager.h"
 #include "pvr/PVRPlaybackState.h"
@@ -23,6 +25,7 @@
 #include "pvr/channels/PVRChannelGroups.h"
 #include "pvr/channels/PVRChannelGroupsContainer.h"
 #include "pvr/epg/Epg.h"
+#include "pvr/epg/EpgContainer.h"
 #include "pvr/epg/EpgInfoTag.h"
 #include "pvr/guilib/PVRGUIActionsEPG.h"
 #include "pvr/guilib/PVRGUIActionsPlayback.h"
@@ -30,11 +33,14 @@
 #include "pvr/windows/GUIWindowPVRBase.h"
 #include "pvr/windows/GUIWindowPVRGuide.h"
 #include "qtui/StateHooks.h"
+#include "resources/LocalizeStrings.h"
+#include "resources/ResourcesComponent.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 
 #include <algorithm>
 #include <ctime>
+#include <tuple>
 #include <utility>
 
 using namespace PVR;
@@ -178,6 +184,27 @@ void CTvSource::ReadState()
   m_state.channels = std::move(state.channels);
 }
 
+std::pair<int64_t, int64_t> CTvSource::ReadGuideRange()
+{
+  // as Kodi's guide window gives its grid the time (CGUIWindowPVRGuideBase::RefreshTimelineItems)
+  const CPVREpgContainer& epgContainer = CServiceBroker::GetPVRManager().EpgContainer();
+  auto [startDate, endDate] = epgContainer.GetFirstAndLastEPGDate();
+  const CDateTime currentDate = CDateTime::GetUTCDateTime();
+  if (!startDate.IsValid())
+    startDate = currentDate;
+  if (!endDate.IsValid() || endDate < startDate)
+    endDate = startDate;
+  const CDateTime maxPastDate(currentDate -
+                              CDateTimeSpan(epgContainer.GetPastDaysToDisplay(), 0, 0, 0));
+  if (startDate < maxPastDate)
+    startDate = maxPastDate;
+  const CDateTime maxFutureDate(currentDate +
+                                CDateTimeSpan(epgContainer.GetFutureDaysToDisplay(), 0, 0, 0));
+  if (endDate > maxFutureDate)
+    endDate = maxFutureDate;
+  return {EpochMs(startDate), EpochMs(endDate)};
+}
+
 std::vector<TvGuide> CTvSource::ReadGuide(const Wanted& want)
 {
   std::vector<TvGuide> guides;
@@ -236,6 +263,13 @@ void CTvSource::Take(int handle, StateBatch& batch, unsigned int frameTime)
                           ? KeyOf(*playing->Channel())
                           : 0;
   }
+  {
+    std::lock_guard lock(m_shared->mutex);
+    std::tie(m_state.guideStart, m_state.guideEnd) = m_shared->range;
+    m_state.navigations = m_shared->navigations;
+    m_state.pickedDate = m_shared->pickedDate;
+    m_state.picks = m_shared->picks;
+  }
   if (!m_sentOnce || m_state != m_sent)
   {
     m_sent = m_state;
@@ -265,8 +299,10 @@ void CTvSource::Take(int handle, StateBatch& batch, unsigned int frameTime)
       [shared = m_shared, want = m_want]
       {
         std::vector<TvGuide> guides = ReadGuide(want);
+        const std::pair<int64_t, int64_t> range = ReadGuideRange();
         {
           std::lock_guard lock(shared->mutex);
+          shared->range = range;
           for (TvGuide& guide : guides)
             shared->answers.push_back(std::move(guide));
           shared->running = false;
@@ -311,6 +347,53 @@ void CTvSource::Act(int64_t channel, unsigned int programme, TvAction action)
     case TvAction::ContextMenu:
       CONTEXTMENU::ShowFor(item, CContextMenuManager::MAIN);
       break;
+    case TvAction::GuideMenu:
+    {
+      // as CGUIMediaWindow::OnPopupMenu builds it, with the guide window's own entry
+      const CContextMenuManager& manager = CServiceBroker::GetContextMenuManager();
+      const auto globalMenu = manager.GetItems(*item, CContextMenuManager::MAIN);
+      const auto addonMenu = manager.GetAddonItems(*item, CContextMenuManager::MAIN);
+      CContextButtons buttons;
+      for (const auto& menu : globalMenu)
+        buttons.emplace_back(~buttons.size(), menu->GetLabel(*item));
+      const size_t navigate = buttons.size();
+      buttons.Add(CONTEXT_BUTTON_NAVIGATE, 19326); // Navigate...
+      for (const auto& menu : addonMenu)
+        buttons.emplace_back(~buttons.size(), menu->GetLabel(*item));
+      // the source may close while the menu is open
+      const std::shared_ptr<Shared> shared = m_shared;
+      const int idx = CGUIDialogContextMenu::Show(buttons);
+      if (idx < 0 || idx >= static_cast<int>(buttons.size()))
+        break;
+      if (static_cast<size_t>(idx) == navigate)
+      {
+        std::lock_guard lock(shared->mutex);
+        ++shared->navigations;
+        NotifyStateChanged(STATE_TV);
+      }
+      else if (static_cast<size_t>(idx) < navigate)
+        CONTEXTMENU::LoopFrom(*globalMenu[idx], item);
+      else
+        CONTEXTMENU::LoopFrom(*addonMenu[idx - navigate - 1], item);
+      break;
+    }
+    case TvAction::PickDate:
+    {
+      // as Kodi's guide window asks for a date to go to; the time of day stays
+      const CDateTime from = programme != 0 ? item->GetEPGInfoTag()->StartAsLocalTime()
+                                            : CDateTime::GetCurrentDateTime();
+      KODI::TIME::SystemTime date;
+      from.GetAsSystemTime(date);
+      const std::shared_ptr<Shared> shared = m_shared;
+      if (!CGUIDialogNumeric::ShowAndGetDate(
+              date, CServiceBroker::GetResourcesComponent().GetLocalizeStrings().Get(19288)))
+        break;
+      std::lock_guard lock(shared->mutex);
+      shared->pickedDate = EpochMs(CDateTime(date).GetAsUTCDateTime());
+      ++shared->picks;
+      NotifyStateChanged(STATE_TV);
+      break;
+    }
   }
 }
 

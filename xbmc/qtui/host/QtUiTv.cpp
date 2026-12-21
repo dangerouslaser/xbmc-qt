@@ -182,6 +182,10 @@ void CTvModel::act(int row, int programme, const QString& action)
     kind = TvAction::Info;
   else if (action == QLatin1String("menu"))
     kind = TvAction::ContextMenu;
+  else if (action == QLatin1String("guidemenu"))
+    kind = TvAction::GuideMenu;
+  else if (action == QLatin1String("pickdate"))
+    kind = TvAction::PickDate;
   else
     return;
   Send([handle = m_handle, channel = m_state.channels[row].key,
@@ -324,6 +328,11 @@ void CTvModel::Apply(const TvState& state)
       state.recordings != m_state.recordings || state.timers != m_state.timers;
   const bool group = state.group != m_state.group;
   const bool countChanged = state.channels.size() != m_state.channels.size();
+  const bool range =
+      state.guideStart != m_state.guideStart || state.guideEnd != m_state.guideEnd;
+  // counts that start again with a source opened again
+  const bool navigate = state.navigations > m_state.navigations;
+  const bool picked = state.picks > m_state.picks;
   const bool reset = group || !SameChannels(state.channels, m_state.channels);
   if (reset)
   {
@@ -338,6 +347,11 @@ void CTvModel::Apply(const TvState& state)
     m_state.playing = state.playing;
     m_state.recordings = state.recordings;
     m_state.timers = state.timers;
+    m_state.guideStart = state.guideStart;
+    m_state.guideEnd = state.guideEnd;
+    m_state.navigations = state.navigations;
+    m_state.pickedDate = state.pickedDate;
+    m_state.picks = state.picks;
     for (size_t row = 0; row < old.size(); ++row)
     {
       if (old[row] == m_state.channels[row])
@@ -366,6 +380,12 @@ void CTvModel::Apply(const TvState& state)
     Q_EMIT this->readyChanged();
   if (reset)
     Q_EMIT channelsReset();
+  if (range)
+    Q_EMIT guideRangeChanged();
+  if (navigate)
+    Q_EMIT this->navigate();
+  if (picked)
+    Q_EMIT datePicked(static_cast<double>(state.pickedDate));
 }
 
 void CTvModel::ApplyGuide(const TvGuide& guide)

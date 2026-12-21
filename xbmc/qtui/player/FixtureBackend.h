@@ -220,6 +220,12 @@ private:
     double guideDelay{0}; //!< ms a want takes to be answered, one at a time
     bool recordings{true};
     bool timers{true};
+    int64_t guideStart{0};
+    int64_t guideEnd{0};
+    //! the date "pickdate" gives, as if typed; 0: none is
+    int64_t pickedDate{0};
+    unsigned int navigations{0};
+    unsigned int picks{0};
   };
   FixtureTv m_tv;
   struct OpenedTv

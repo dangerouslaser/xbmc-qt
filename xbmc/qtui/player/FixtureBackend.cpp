@@ -566,6 +566,9 @@ bool CFixtureBackend::Load(const std::string& skinDir,
   m_tv.guideDelay = tv.value("guideDelay").toDouble();
   m_tv.recordings = tv.value("recordings").toBool(true);
   m_tv.timers = tv.value("timers").toBool(true);
+  m_tv.guideStart = static_cast<int64_t>(tv.value("guideStart").toDouble());
+  m_tv.guideEnd = static_cast<int64_t>(tv.value("guideEnd").toDouble());
+  m_tv.pickedDate = static_cast<int64_t>(tv.value("pickedDate").toDouble());
 
   const QJsonObject expressions = fixture.value("expressions").toObject();
   for (auto it = expressions.begin(); it != expressions.end(); ++it)
@@ -1675,7 +1678,12 @@ void CFixtureBackend::WantTvGuide(int handle,
 
 void CFixtureBackend::ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action)
 {
-  static const char* const NAMES[] = {"select", "switch", "info", "menu"};
+  static const char* const NAMES[] = {"select", "switch", "info", "menu", "guidemenu", "pickdate"};
+  // as if Navigate... were chosen, or the fixture's date typed
+  if (action == TvAction::GuideMenu)
+    ++m_tv.navigations;
+  else if (action == TvAction::PickDate && m_tv.pickedDate > 0)
+    ++m_tv.picks;
   const std::string number = channel >= 1 && channel <= static_cast<int64_t>(m_tv.channels.size())
                                  ? m_tv.channels[channel - 1].number
                                  : "?";
@@ -1691,6 +1699,11 @@ void CFixtureBackend::TakeTv(StateBatch& batch)
   state.playing = m_tv.playing;
   state.recordings = m_tv.recordings;
   state.timers = m_tv.timers;
+  state.guideStart = m_tv.guideStart;
+  state.guideEnd = m_tv.guideEnd;
+  state.navigations = m_tv.navigations;
+  state.pickedDate = m_tv.pickedDate;
+  state.picks = m_tv.picks;
   const auto group = std::ranges::find(m_tv.groups, m_tv.group, &TvGroup::id);
   if (group != m_tv.groups.end())
     for (const int index : m_tv.members[group - m_tv.groups.begin()])
