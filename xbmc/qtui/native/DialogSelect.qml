@@ -45,23 +45,48 @@ FocusScope {
     readonly property string streams: ({ 12300: "video", 12301: "audio", 12302: "subtitle" })[kodiWindowId] || ""
 
     readonly property var hdrNames: ({ dolbyvision: "Dolby Vision", hdr10: "HDR10", hdr10plus: "HDR10+", hlg: "HLG" })
+    readonly property var codecNames: ({ hevc: "HEVC", h264: "H.264", av1: "AV1", vp9: "VP9", vp8: "VP8",
+                                         mpeg2video: "MPEG-2", mpeg4: "MPEG-4", vc1: "VC-1" })
     // Kodi gives kb/s; none when unknown
     function bitrate(kbps) {
         return !(kbps > 0) ? "" : kbps >= 1000 ? (kbps / 1000).toFixed(1) + " Mb/s" : kbps + " kb/s"
     }
-    // what Kodi gives a stream's row beside its name
-    function streamDetail(index, label) {
-        const p = name => rows.info(index, "ListItem.Property(stream." + name + ")")
-        const parts = streams === "video" ? [p("resolution"), p("fps"), hdrNames[p("hdrtype")] || "", p("codec"), bitrate(Number(p("bitrate")))]
+    function streamInfo(index, name) {
+        return rows.info(index, "ListItem.Property(stream." + name + ")")
+    }
+    // a video stream without a name, by what it is: "4K Dolby Vision", "1080p"
+    function videoTitle(index) {
+        const size = streamInfo(index, "resolution").split("x").map(Number)
+        const w = size[0] || 0, h = size[1] || 0
+        const resolution = w >= 3200 || h >= 1700 ? "4K" : w >= 1800 || h >= 1000 ? "1080p"
+                         : w >= 1200 || h >= 700 ? "720p" : w > 0 ? "SD" : ""
+        return [resolution, hdrNames[streamInfo(index, "hdrtype")] || ""].filter(t => t !== "").join(" ")
+    }
+    function streamTitle(index, label) {
+        return label !== "" ? label : streams === "video" && videoTitle(index) !== "" ? videoTitle(index)
+                                    : Kodi.localize(13205)
+    }
+    // what Kodi gives a stream's row beside its title, each part once: one whose words another
+    // part (or the title) already has is left out
+    function streamDetail(index, title) {
+        const p = name => streamInfo(index, name)
+        const fps = p("fps")
+        const codec = codecNames[p("codec")] || p("codec")
+        const parts = streams === "video" ? [p("resolution"), fps !== "" ? Kodi.localize(38016).replace("{0:d}", fps) : "",
+                                             hdrNames[p("hdrtype")] || "", codec, bitrate(Number(p("bitrate")))]
                     : streams === "audio" ? [p("codecdesc"), p("channels")]
-                    : [p("codecdesc") || p("codec")]
-        const description = p("description")
-        if (description !== "" && description !== label)
-            parts.push(description)
+                    : [p("codecdesc") || codec]
+        parts.push(p("description"))
+        const words = t => t.toLowerCase().split(/[^a-z0-9.+]+/).filter(w => w !== "")
+        const within = (a, b) => a.length > 0 && a.every(w => b.indexOf(w) >= 0)
+        const shown = parts.filter(t => t !== "")
+        const kept = shown.filter((t, i) => !within(words(t), words(title))
+                                  && !shown.some((o, j) => j !== i && within(words(t), words(o))
+                                                         && (words(o).length > words(t).length || j < i)))
         const flags = [["isdefault", 39105], ["isforced", 39106], ["ishearingimpaired", 39107],
                        ["isvisualimpaired", 39108], ["isoriginal", 39111]]
                       .filter(f => p(f[0]) === "true").map(f => Kodi.localize(f[1]))
-        return parts.filter(t => t !== "").concat(flags).join("  \u00b7  ")
+        return kept.concat(flags).join("  \u00b7  ")
     }
 
     ContainerState {
@@ -292,8 +317,9 @@ FocusScope {
 
                     Text {
                         width: parent.width
-                        // a stream without a name or language is "Unknown", as Kodi names such an audio stream
-                        text: row.label || (dialog.streams ? Kodi.localize(13205) : "")
+                        // a stream without a name or language is "Unknown", as Kodi names such an audio
+                        // stream; a video stream is named by what it is
+                        text: dialog.streams ? dialog.streamTitle(row.index, row.label) : row.label
                         elide: Text.ElideRight
                         font.family: Style.font
                         font.pixelSize: 30
@@ -302,7 +328,7 @@ FocusScope {
                     Text {
                         width: parent.width
                         visible: dialog.details && text !== ""
-                        text: dialog.streams ? dialog.streamDetail(row.index, row.label) : row.label2
+                        text: dialog.streams ? dialog.streamDetail(row.index, dialog.streamTitle(row.index, row.label)) : row.label2
                         wrapMode: Text.Wrap
                         maximumLineCount: 2
                         elide: Text.ElideRight
