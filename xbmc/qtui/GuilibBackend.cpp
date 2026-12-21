@@ -650,9 +650,13 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
       break;
     }
     case CGUIControl::GUICONTROL_TEXTBOX:
+    {
+      auto* textBox = static_cast<CGUITextBox*>(control);
       state.label = control->GetDescription();
-      state.scroll = static_cast<CGUITextBox*>(control)->GetScrollOffset();
+      state.scroll = textBox->GetScrollOffset();
+      state.selected = textBox->UsesMonoFont();
       break;
+    }
     case CGUIControl::GUICONTROL_IMAGE:
     case CGUIControl::GUICONTROL_BORDEREDIMAGE:
     case CGUIControl::GUICONTROL_MULTI_IMAGE:

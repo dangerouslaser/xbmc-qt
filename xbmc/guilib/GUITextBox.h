@@ -55,6 +55,8 @@ public:
   virtual std::string GetLabel(int info) const;
   std::string GetDescription() const override;
   float GetScrollOffset() const { return m_scrollOffset; }
+  //! Whether it draws in its mono font
+  using CGUITextLayout::UsesMonoFont;
 
   void Scroll(unsigned int offset);
 

@@ -164,6 +164,7 @@ protected:
 
   //! \brief Set whether or not to use the monospace font
   void UseMonoFont(bool use) { m_font = use && m_monoFont ? m_monoFont : m_varFont; }
+  bool UsesMonoFont() const { return m_font != nullptr && m_font == m_monoFont; }
 
   // our text to render
   std::vector<KODI::UTILS::COLOR::Color> m_colors;
