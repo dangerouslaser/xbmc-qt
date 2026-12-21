@@ -379,6 +379,10 @@ For scripts that walk a native media window: Left in the first column
 opens its side menu, and a key there can change the sort or the view,
 which Kodi saves for that directory (a row in its view states).
 
+`native/MyFavourites.qml` shows the favourites window's directory as a
+wall of the `SquareTile`s Home's favourites row has; the window runs a
+favourite on select, and its context menu moves, renames and removes it.
+
 `TvModel` is a list model of the channels of a TV (`radio: true`: radio)
 channel group, as Kodi's channel windows show it: roles `number`, `name`,
 `icon`, `archive` (catchup), `recording` and `programmes`. Out: `ready`,
