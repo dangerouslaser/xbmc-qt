@@ -270,9 +270,18 @@ FocusScope {
     Connections {
         target: Kodi
         function onActionTriggered(action) {
-            if (!win.activeFocus || groups.open)
+            if (!win.activeFocus)
                 return
             const id = action.id
+            // Kodi's guide controls (the keyboard's n) would move guilib's grid: Navigate's sheet
+            if (id === 122 && action.name.replace(/\s/g, "").toLowerCase().startsWith("activatewindow(pvrguidecontrols")) {
+                if (!groups.open)
+                    nav.show()
+                action.accepted = true
+                return
+            }
+            if (groups.open)
+                return
             // REMOTE_0..9: a channel number for Navigate
             if (nav.open) {
                 if (id >= 58 && id <= 67) {
@@ -764,11 +773,14 @@ FocusScope {
             readonly property int onNowId: { rev; return onNow >= 0 ? tv.programmeId(index, onNow) : -1 }
             width: list.width
             height: 72
+            // read and without programmes: the row itself has the focus
+            readonly property bool lit: current && guide > 0 && win.focused === null && !groups.open
+                                        && win.headerFocus < 0
 
             Rectangle {
                 width: win.x0 - 80 - 8
                 height: parent.height
-                color: channel.current ? "#d0263a42" : "#b0182226"
+                color: channel.lit ? Style.accent : channel.current ? "#d0263a42" : "#b0182226"
                 Rectangle {
                     width: 6
                     height: parent.height
@@ -791,7 +803,7 @@ FocusScope {
                     font.family: Style.boldFont
                     font.bold: true
                     font.pixelSize: 19
-                    color: Style.accent
+                    color: channel.lit ? Style.text : Style.accent
                 }
                 Text {
                     x: 122
