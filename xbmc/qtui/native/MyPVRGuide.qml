@@ -31,7 +31,8 @@ FocusScope {
     function panTo(t) {
         viewTarget = t
         pan.stop()
-        if (fast) {
+        // a page or more away at once: a pan would make every row's cells on the way
+        if (fast || Math.abs(t - viewStart) > span) {
             viewStart = t
         } else {
             pan.to = t
@@ -169,6 +170,8 @@ FocusScope {
     TvModel {
         id: tv
         radio: win.radio
+        onNavigate: nav.show()
+        onDatePicked: time => win.goTo(time)
         onChannelsReset: {
             list.currentIndex = -1
             list.contentY = 0
@@ -213,6 +216,36 @@ FocusScope {
         focusTime = now
         panTo(Math.floor(now / halfHour) * halfHour)
     }
+    // The guide's time as Kodi's guide window has it, from now at least; 0: not known yet.
+    readonly property real rangeStart: tv.guideStart > 0 ? Math.min(tv.guideStart, now) : 0
+    readonly property real rangeEnd: tv.guideEnd > 0 ? Math.max(tv.guideEnd, now) : 0
+    // The programme at t on the focused row, t at the grid's left edge, within the guide's time.
+    function goTo(t) {
+        if (rangeEnd > 0)
+            t = Math.max(rangeStart, Math.min(t, rangeEnd - 1))
+        focusId = 0
+        focusTime = t
+        let at = Math.floor(t / halfHour) * halfHour
+        if (rangeEnd > 0)
+            at = Math.max(Math.floor(rangeStart / halfHour) * halfHour,
+                          Math.min(at, Math.ceil(rangeEnd / halfHour) * halfHour - span))
+        panTo(at)
+    }
+    // Navigate's jumps, as Kodi's guide controls make them.
+    function navigate(what) {
+        const twelveHours = 12 * 60 * minute
+        switch (what) {
+        case "first": goTo(rangeStart > 0 ? rangeStart : focusTime); break
+        case "back": goTo(focusTime - twelveHours); break
+        case "now": goTo(now); break
+        case "forward": goTo(focusTime + twelveHours); break
+        case "last": goTo(rangeEnd > 0 ? rangeEnd - 1 : focusTime); break
+        case "date": tv.act(list.currentIndex, focused ? focused.id : 0, "pickdate"); break
+        case "firstChannel": setRow(0); break
+        case "playingChannel": if (tv.playing >= 0) setRow(tv.playing); break
+        case "lastChannel": setRow(tv.count - 1); break
+        }
+    }
     readonly property bool atNow: viewTarget === Math.floor(now / halfHour) * halfHour
                                   && (!focused || focused.start <= now && now < focused.end)
 
@@ -240,6 +273,14 @@ FocusScope {
             if (!win.activeFocus || groups.open)
                 return
             const id = action.id
+            // REMOTE_0..9: a channel number for Navigate
+            if (nav.open) {
+                if (id >= 58 && id <= 67) {
+                    nav.digit(id - 58)
+                    action.accepted = true
+                }
+                return
+            }
             // REMOTE_0 is Back held here: back to now
             if (id === 58) {
                 win.backToNow()
@@ -258,6 +299,11 @@ FocusScope {
         keyAt = Date.now()
         if (groups.open) {
             groups.key(event)
+            event.accepted = true
+            return
+        }
+        if (nav.open) {
+            nav.key(event)
             event.accepted = true
             return
         }
@@ -316,7 +362,7 @@ FocusScope {
                 tv.act(list.currentIndex, focused.id, "info")
             break
         case Qt.Key_Menu:
-            tv.act(list.currentIndex, focused ? focused.id : 0, "menu")
+            tv.act(list.currentIndex, focused ? focused.id : 0, "guidemenu")
             break
         default:
             event.accepted = false
@@ -909,6 +955,21 @@ FocusScope {
             font.bold: true
             font.pixelSize: 54
             color: Style.text
+        }
+    }
+
+    TvNavigate {
+        id: nav
+        playing: tv.playing >= 0
+        when: (win.row ? win.row.number + "   " + win.row.name : "")
+              + (win.focused ? "   \u00b7   " + win.dayOf(win.focused.start) + "   " + Style.clockOf(win.focused.start)
+                               + " \u2013 " + Style.clockOf(win.focused.end) : "")
+        title: win.focused ? win.focused.title : ""
+        onGo: what => win.navigate(what)
+        onNumber: digits => {
+            const i = tv.indexOfNumber(digits)
+            if (i >= 0)
+                win.setRow(i)
         }
     }
 
