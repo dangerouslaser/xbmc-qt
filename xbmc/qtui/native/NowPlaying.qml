@@ -18,7 +18,8 @@ FocusScope {
     // What is playing, as the card shows it: read while `following` and
     // held while not, so that a start does not reach the card of a hidden
     // Home. Not following, it catches up, without a fade, a while after the
-    // player last changed or as it follows again.
+    // player last changed or as it follows again. Following, it reads once
+    // after the player's changes of the moment, which come a field at a time.
     property bool shown: false
     property var item: ({})
     property var channel: ({})
@@ -43,8 +44,16 @@ FocusScope {
         isLive = now.isLive
         shown = now.shown
     }
-    readonly property var now: following ? read() : null
-    onNowChanged: if (now) hold(now)
+    function follow() {
+        if (following)
+            hold(read())
+    }
+    function changed() {
+        if (following)
+            Qt.callLater(follow)
+        else
+            catchUp.restart()
+    }
     // Fades only what changes while it is followed.
     property bool fades: false
     Component.onCompleted: {
@@ -53,8 +62,10 @@ FocusScope {
     }
     onFollowingChanged: {
         fades = false
-        if (following)
+        if (following) {
+            hold(read())
             Qt.callLater(() => fades = following)
+        }
     }
     Timer {
         id: catchUp
@@ -63,20 +74,26 @@ FocusScope {
     }
     Connections {
         target: card.player
-        enabled: !card.following
-        function onActiveChanged() { catchUp.restart() }
-        function onHasVideoChanged() { catchUp.restart() }
-        function onHasAudioChanged() { catchUp.restart() }
-        function onHasGameChanged() { catchUp.restart() }
-        function onDetailsChanged() { catchUp.restart() }
-        function onIsLiveChanged() { catchUp.restart() }
+        function onActiveChanged() { card.changed() }
+        function onHasVideoChanged() { card.changed() }
+        function onHasAudioChanged() { card.changed() }
+        function onHasGameChanged() { card.changed() }
+        function onDetailsChanged() { card.changed() }
+        function onIsLiveChanged() { card.changed() }
     }
     Connections {
         target: card.player.item
-        enabled: !card.following
-        function onKeyChanged() { catchUp.restart() }
-        function onTitleChanged() { catchUp.restart() }
-        function onArtChanged() { catchUp.restart() }
+        function onKeyChanged() { card.changed() }
+        function onTitleChanged() { card.changed() }
+        function onLabelChanged() { card.changed() }
+        function onTvShowTitleChanged() { card.changed() }
+        function onMediaTypeChanged() { card.changed() }
+        function onArtChanged() { card.changed() }
+        function onSeasonChanged() { card.changed() }
+        function onEpisodeChanged() { card.changed() }
+        function onYearChanged() { card.changed() }
+        function onArtistChanged() { card.changed() }
+        function onAlbumChanged() { card.changed() }
     }
 
     readonly property var art: item.art || ({})
