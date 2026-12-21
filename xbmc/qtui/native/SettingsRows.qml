@@ -203,7 +203,7 @@ Item {
                             x: 28
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 56 - (value.visible ? Math.min(value.implicitWidth, parent.width * 0.45) + 24 : 0)
-                                   - (toggle.visible ? toggle.width + 24 : 0)
+                                   - (toggle.visible ? toggle.width + 24 : 0) - (swatch.visible ? swatch.width + 24 : 0)
                             text: Style.plainLabel(control.label)
                             elide: Text.ElideRight
                             font.family: Style.font
@@ -216,7 +216,7 @@ Item {
                             id: value
                             visible: text !== "" && row.kind !== "radiobutton"
                             anchors.right: parent.right
-                            anchors.rightMargin: row.lit && row.steps ? 64 : 28
+                            anchors.rightMargin: (row.lit && row.steps ? 64 : 28) + (swatch.visible ? swatch.width + 24 : 0)
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.verticalCenterOffset: row.kind === "sliderex" ? -7 : 0
                             width: Math.min(implicitWidth, parent.width * 0.45)
@@ -254,6 +254,21 @@ Item {
                                 height: parent.height
                                 color: row.lit ? Style.text : Style.accent
                             }
+                        }
+
+                        // a colour button's colour
+                        Rectangle {
+                            id: swatch
+                            visible: row.kind === "colorbutton"
+                            anchors.right: parent.right
+                            anchors.rightMargin: 28
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 40
+                            height: 40
+                            color: control.color
+                            border.width: 2
+                            border.color: "#808080"
+                            opacity: control.enabled ? 1 : 0.4
                         }
 
                         // on or off
