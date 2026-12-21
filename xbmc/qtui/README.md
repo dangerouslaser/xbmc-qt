@@ -375,6 +375,10 @@ of the same directory change (a sort, a filter, items gone),
 `rearranging()` is emitted with the old rows and `rearranged()` with the
 new, so that a view can move its items from where they were.
 
+For scripts that walk a native media window: Left in the first column
+opens its side menu, and a key there can change the sort or the view,
+which Kodi saves for that directory (a row in its view states).
+
 `TvModel` is a list model of the channels of a TV (`radio: true`: radio)
 channel group, as Kodi's channel windows show it: roles `number`, `name`,
 `icon`, `archive` (catchup), `recording` and `programmes`. Out: `ready`,
