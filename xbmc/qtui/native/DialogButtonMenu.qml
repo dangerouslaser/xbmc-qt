@@ -17,6 +17,8 @@ FocusScope {
     focus: true
 
     readonly property int rowHeight: 68
+    // the heading Kodi gives the power menu; a menu without one says its own
+    property string title: heading.label
 
     WindowItems {
         id: items
@@ -83,7 +85,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 36
                 width: parent.width - 72
-                text: heading.label
+                text: menu.title
                 elide: Text.ElideRight
                 font.family: Style.font
                 font.pixelSize: 32

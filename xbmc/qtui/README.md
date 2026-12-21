@@ -450,7 +450,9 @@ category as the focus reaches one, and what is lit follows Kodi's focus;
 Kodi keeps the category it is in focused while a row has the focus.
 `native/Settings.qml` is the settings menu, the skin's panels 9000, 9002
 and 9001 as tiles, and `native/DialogButtonMenu.qml` the power menu (panel
-9000); both move Kodi's cursor the same way.
+9000); both move Kodi's cursor the same way. Home's search menu
+(`native/Custom_1107_SearchDialog.qml`) is the power menu's with a title of
+its own, its panel having no heading.
 `native/DialogKeyboard.qml` is the on-screen keyboard, a sheet at the
 bottom (smaller, and nothing dimmed, over the playing video): the edit
 312 as Kodi shows it (masked for hidden input) with its cursor, the keys
