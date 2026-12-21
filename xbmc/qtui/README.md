@@ -433,6 +433,13 @@ video the dialog is a panel at the right edge, as tall as its rows.
 and slider 11, and hands Left and Right to the slider; Select and Back are
 Kodi's. Opened from a row of that panel it sits on the row, in the panel's
 column (DialogSettings leaves the row's place in `NativeState`).
+`native/DialogPlayerProcessInfo.qml` is the player information at the foot
+of the picture: YBLOD's view in columns while `DV.Enhanced`, else the
+skin's pages, the page being `Window(Home).Property(PlayerInfoDialogFocus)`
+as the skin's buttons set it when Kodi focuses them (Left and Right move
+that focus). `CGUIDialogPlayerProcessInfo` sets the `DV.*` properties from
+`DoProcess()` for a native window. The values shown are taken all at once
+every 500 ms, so the panel changes at most twice a second.
 
 `VideoArea` is where a native window shows the playing video: Kodi draws
 it there below the scene, fitted as in full screen, so the window leaves
@@ -457,7 +464,7 @@ built-ins; those stay converted. Seeks the OSD makes on its bar are its
 own (stepped, held keys stepping further, made once the keys rest); Kodi's
 own seeking (keys in full screen) is drawn by the seek bar from
 `seekTarget`. The seek bar is empty while the OSD is up, as the OSD has a
-bar of its own. Both follow playback time only while shown, so neither
+bar of its own, and under the player information. Both follow playback time only while shown, so neither
 costs a frame while closed. The OSD is native for all but a recording
 (`qtui-when`); for live TV it adds a strip of the playing channel's group
 over the bar, the programme and the timeshift buffer on one bar, and
