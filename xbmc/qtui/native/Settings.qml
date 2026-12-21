@@ -55,7 +55,7 @@ FocusScope {
         anchors.right: parent.right
         anchors.rightMargin: 80
         y: 6
-        text: Style.clockOf(Kodi.clock.now.getTime())
+        text: visible ? Style.clockOf(Kodi.clock.now.getTime()) : ""
         font.family: Style.thinFont
         font.pixelSize: 64
         color: Style.text

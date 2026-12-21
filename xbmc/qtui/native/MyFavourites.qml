@@ -113,7 +113,7 @@ FocusScope {
         anchors.right: parent.right
         anchors.rightMargin: 60
         y: 10
-        text: Kodi.clock.time
+        text: visible ? Kodi.clock.time : ""
         font.family: Style.thinFont
         font.pixelSize: 56
         color: Style.text

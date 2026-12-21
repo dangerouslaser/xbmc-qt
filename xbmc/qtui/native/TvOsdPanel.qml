@@ -50,7 +50,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 60
         y: 28
-        text: Style.clockOf(Kodi.clock.now.getTime())
+        text: visible ? Style.clockOf(Kodi.clock.now.getTime()) : ""
         font.family: Style.thinFont
         font.pixelSize: 56
         color: Style.text

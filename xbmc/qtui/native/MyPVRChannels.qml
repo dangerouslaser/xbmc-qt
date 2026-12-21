@@ -12,7 +12,9 @@ FocusScope {
     onOpenChanged: if (open && tv.count > 0) list.currentIndex = Math.max(tv.playing, 0)
 
     readonly property bool radio: kodiWindowId === 10705
-    readonly property real now: Kodi.clock.now.getTime()
+    // Hidden, it does not follow the clock; it reads the time as it shows.
+    property real now
+    Binding on now { when: win.visible; value: Kodi.clock.now.getTime(); restoreMode: Binding.RestoreNone }
 
     // What the focused row shows, from its delegate.
     readonly property Item row: list.currentItem

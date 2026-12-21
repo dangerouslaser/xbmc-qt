@@ -421,7 +421,7 @@ Item {
         anchors.right: parent.right
         anchors.verticalCenter: factRow.verticalCenter
         opacity: factRow.opacity
-        text: Kodi.clock.time
+        text: visible ? Kodi.clock.time : ""
         font.family: Style.font
         font.pixelSize: 30
         color: Style.text
