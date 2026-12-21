@@ -60,7 +60,8 @@ Item {
             id: artwork
 
             anchors.fill: parent
-            source: tile.admits() ? tile.image : ""
+            source: tile.image
+            admitted: tile.admits()
             alignY: 0
             lit: tile.lit ? 1 : 0
             progress: tile.tiled ? -1
@@ -69,8 +70,8 @@ Item {
                         ? tile.watchedEpisodes / tile.totalEpisodes : -1
             scale: tile.lit ? 1.06 : 1
 
-            fallbackIcon: tile.admits() && !tile.tiled ? Style.typeIcon(tile.mediaType, tile.art) : ""
-            fallbackTitle: tile.admits() && !tile.tiled ? Style.plainLabel(tile.label) : ""
+            fallbackIcon: !tile.tiled ? Style.typeIcon(tile.mediaType, tile.art) : ""
+            fallbackTitle: !tile.tiled ? Style.plainLabel(tile.label) : ""
 
             Loader {
                 // inside the focus frame

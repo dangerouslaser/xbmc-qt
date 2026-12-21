@@ -45,7 +45,7 @@ FocusScope {
         for (let i = 0; i < sections.count; ++i) {
             const loader = sections.itemAt(i)
             if (loader && loader.item && !loader.item.bare(released)) {
-                releasedTiles += 3
+                releasedTiles += 2
                 return
             }
         }

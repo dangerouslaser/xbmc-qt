@@ -66,8 +66,9 @@ Item {
         width: Math.round(parent.height * 16 / 9)
         height: parent.height
         radius: 0
-        source: row.admits() ? row.image : ""
-        fallbackIcon: row.admits() ? row.icon : ""
+        source: row.image
+        admitted: row.admits()
+        fallbackIcon: row.icon
         progress: row.resumePercent > 0 ? row.resumePercent / 100 : -1
 
         Rectangle {

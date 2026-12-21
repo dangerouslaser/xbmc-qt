@@ -121,7 +121,7 @@ FocusScope {
         for (let i = 0; released === 0 && i < levelViews.count; ++i) {
             const view = levelViews.itemAt(i)
             if (view && !view.wall.bare) {
-                releasedTiles += 3
+                releasedTiles += 2
                 return
             }
         }

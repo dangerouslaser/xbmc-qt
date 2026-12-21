@@ -25,6 +25,9 @@ Item {
     property rect toneRegion: Qt.rect(0, 0, 1, 1)
     // The image fades in once it has loaded.
     property bool fadeIn: true
+    // Whether the image may be loaded: without, the card shows its fill
+    // alone, image and fallback gone in the one change.
+    property bool admitted: true
 
     readonly property alias image: image
     readonly property bool loaded: image.status === Image.Ready
@@ -52,7 +55,7 @@ Item {
         visible: false
         // Asked for once the card has its size: each size asked for is a
         // decode and an upload of its own.
-        source: root.width > 0 && root.height > 0 ? Kodi.image(root.source) : ""
+        source: root.admitted && root.width > 0 && root.height > 0 ? Kodi.image(root.source) : ""
         sourceSize: Qt.size(root.width, root.height)
         // The focused card's glow reads the smallest mipmaps.
         mipmap: true
@@ -92,7 +95,7 @@ Item {
     Loader {
         anchors.centerIn: parent
         width: parent.width - 32
-        active: (root.source === "" || image.status === Image.Error)
+        active: root.admitted && (root.source === "" || image.status === Image.Error)
                 && (root.fallbackIcon !== "" || root.fallbackTitle !== "")
 
         sourceComponent: Column {
