@@ -26,6 +26,7 @@
 #include "filesystem/SpecialProtocol.h"
 #include "guilib/GUIBaseContainer.h"
 #include "guilib/GUIButtonControl.h"
+#include "guilib/GUIColorButtonControl.h"
 #include "guilib/GUIColorManager.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIControlFactory.h"
@@ -587,6 +588,8 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
                         ? button->GetDescription()
                         : button->CGUIButtonControl::GetDescription();
       state.label2 = button->GetLabel2();
+      if (control->GetControlType() == CGUIControl::GUICONTROL_COLORBUTTON)
+        state.color = static_cast<CGUIColorButtonControl*>(control)->GetImageBoxColor();
       break;
     }
     case CGUIControl::GUICONTROL_EDIT:

@@ -56,6 +56,7 @@ public:
   bool IsSelected() const { return m_bSelected; }
   void SetImageBoxColor(const std::string& hexColor);
   void SetImageBoxColor(KODI::GUILIB::GUIINFO::CGUIInfoColor color);
+  KODI::UTILS::COLOR::Color GetImageBoxColor() const { return m_imgBoxColor; }
 
 protected:
   bool UpdateColors(const CGUIListItem* item) override;

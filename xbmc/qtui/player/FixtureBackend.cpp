@@ -483,6 +483,7 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     c.texture = o.value("texture").toString().toStdString();
     c.value = static_cast<float>(o.value("value").toDouble());
     c.scroll = static_cast<float>(o.value("scroll").toDouble());
+    c.color = o.value("color").toString().toUInt(nullptr, 16);
   }
 
   const QJsonObject containers = fixture.value("containers").toObject();

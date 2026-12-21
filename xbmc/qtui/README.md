@@ -112,7 +112,7 @@ set on the window root's context.
 | --- | --- | --- |
 | `InfoBool` | `expression`, `containerId: 0`, `itemIndex: -1` | `value: bool` |
 | `InfoLabel` | `text`, `fallback`, `containerId: 0`, `itemIndex: -1`, `image: false`, `infoUpdate: 0` | `value: string` |
-| `ControlState` | `controlId` | `exists`, `visible`, `focused`, `enabled`, `selected`, `type`, `label`, `label2`, `texture`, `value`, `scroll`, `x`, `y`, `width`, `height`, `cursor`, `cursorShown`, `hint` |
+| `ControlState` | `controlId` | `exists`, `visible`, `focused`, `enabled`, `selected`, `type`, `label`, `label2`, `texture`, `value`, `scroll`, `x`, `y`, `width`, `height`, `cursor`, `cursorShown`, `hint`, `color` |
 | `WindowState` | | `exists`, `x`, `y`, `width`, `height` |
 | `ContainerState` | `controlId` | `exists`, `focused`, `itemCount`, `offset`, `cursor`, `scroll`, `generation` |
 | `GroupState` | `controlId` | `children`: list of `{id, type}` |
@@ -161,6 +161,8 @@ set on the window root's context.
   when guilib draws no cursor (not focused, read only, or the hint shown);
   `cursorShown` follows guilib's blink; `hint` is the text shown in place
   of an empty `label2` while not focused.
+* Colour button: `color` is the colour it shows (transparent for other
+  kinds).
 * Settings slider (`sliderex`): `selected` while it takes Left and Right.
   Select switches that on and off; losing the focus switches it off. A
   slider's `value` is its position in its range, whatever its value type.

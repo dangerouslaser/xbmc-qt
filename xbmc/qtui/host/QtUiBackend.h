@@ -54,6 +54,7 @@ struct ControlState
   int cursor{-1}; //!< edit: cursor position in label2, in characters; -1 if guilib draws none
   bool cursorShown{false}; //!< edit: the blinking cursor is in its shown phase
   std::string hint; //!< edit: shown in place of an empty label2 while not focused
+  uint32_t color{0}; //!< colour button: the colour it shows, 0xAARRGGBB
 
   bool operator==(const ControlState&) const = default;
 };

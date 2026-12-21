@@ -589,6 +589,8 @@ void CControlState::SetState(const ControlState& state)
     Q_EMIT cursorShownChanged();
   if (old.hint != state.hint)
     Q_EMIT hintChanged();
+  if (old.color != state.color)
+    Q_EMIT colorChanged();
 }
 
 // WindowState
