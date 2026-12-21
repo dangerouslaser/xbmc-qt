@@ -202,6 +202,12 @@ active skin, `special://xbmc/qtui/native/<skin id>/`: `native/` here, for
 Estuary YBLOD, with its shaders baked to `.qsb` (SPIR-V for Vulkan, GLSL
 for OpenGL). For development, `QTUI_SKIN_DIR` names another skin dir.
 
+The image's Qt carries only the QML modules these windows and the converted
+skin import: `QtQml`, `QtQuick`, `QtQuick.Shapes`, and Kodi's own. A window
+that imports anything else (`QtQuick.Layouts`, `QtQuick.Controls`,
+`QtQuick.Effects`, `QtQuick.Window`, ...) does not load until the image's
+`qt6declarative` recipe keeps that module.
+
 The root:
 
 * is a `FocusScope` with `property bool open`, as above; it gets active
