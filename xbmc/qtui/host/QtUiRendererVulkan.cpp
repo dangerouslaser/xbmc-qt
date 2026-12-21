@@ -202,13 +202,9 @@ public:
 
   bool BeginFrame(QQuickWindow& window) override
   {
-    const int index = m_pool->BeginDraw([](const SBufferMemory& memory) {
-      const int fences = ExportFencesForWrite(memory.info.planes[0].fd);
-      const bool idle = Signalled(fences);
-      if (fences >= 0)
-        close(fences);
-      return idle;
-    });
+    const int index = m_pool->BeginDraw(
+        [this](const SBufferMemory& memory)
+        { return ReadersDone(memory.info.planes[0].fd, m_lastDone); });
     if (index < 0)
     {
       ++m_info.starved;
@@ -218,8 +214,10 @@ public:
     m_submitted = false;
 
     QRhiVulkanQueueSubmitParams params{};
-    // Whoever still reads the buffer: GL, the engine, another process.
-    const int readers = ExportFencesForWrite(m_images[index].memory->info.planes[0].fd);
+    // Whoever still reads the buffer (GL, the engine, another process), and the host's own work.
+    const int fd = m_images[index].memory->info.planes[0].fd;
+    const bool readersDone = ReadersDone(fd, m_lastDone);
+    const int readers = ExportFencesForWrite(fd);
     if (!Signalled(readers))
     {
       // Not one a frame still in flight waits on: the frame three before has completed, as
@@ -235,7 +233,8 @@ public:
         m_nextReaders = (m_nextReaders + 1) % m_readers.size();
         params.waitSemaphoreCount = 1;
         params.waitSemaphores = &semaphore;
-        ++m_info.readerWaits;
+        if (!readersDone)
+          ++m_info.readerWaits;
       }
       else
       {
@@ -281,6 +280,9 @@ public:
       done = -1;
     if (done >= 0)
       ImportWriteFence(m_images[m_current].memory->info.planes[0].fd, done);
+    if (m_lastDone >= 0)
+      close(m_lastDone);
+    m_lastDone = done >= 0 ? dup(done) : -1;
     m_pool->EndDraw(m_current, true, done);
     ++m_info.drawn;
     return true;
@@ -379,6 +381,9 @@ private:
 
   void DestroySemaphores()
   {
+    if (m_lastDone >= 0)
+      close(m_lastDone);
+    m_lastDone = -1;
     if (!m_device.device)
       return;
     vkDestroySemaphore(m_device.device, m_done, nullptr);
@@ -475,6 +480,7 @@ private:
   VkSemaphore m_done{VK_NULL_HANDLE};
   std::array<VkSemaphore, 3> m_readers{};
   size_t m_nextReaders{0};
+  int m_lastDone{-1}; //!< the sync file of the last frame
   std::vector<SDmabufImage> m_images;
   std::vector<STarget> m_targets;
   QRhiRenderBuffer* m_depthStencil{nullptr};

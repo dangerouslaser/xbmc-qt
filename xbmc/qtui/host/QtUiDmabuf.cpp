@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -22,6 +23,7 @@
 #include <fcntl.h>
 #include <gbm.h>
 #include <linux/dma-buf.h>
+#include <linux/sync_file.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/sysmacros.h>
@@ -175,6 +177,46 @@ int KODI::QTUI::ExportFencesForWrite(int dmabuf)
   if (ioctl(dmabuf, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &arg) != 0)
     return -1;
   return arg.fd;
+}
+
+namespace
+{
+//! The fences in \p syncFile not signalled yet; -1 if the kernel does not say.
+int Pending(int syncFile)
+{
+  sync_file_info info{};
+  if (ioctl(syncFile, SYNC_IOC_FILE_INFO, &info) != 0)
+    return -1;
+  std::vector<sync_fence_info> fences(info.num_fences);
+  info.sync_fence_info = reinterpret_cast<uint64_t>(fences.data());
+  if (ioctl(syncFile, SYNC_IOC_FILE_INFO, &info) != 0)
+    return -1;
+  return static_cast<int>(
+      std::ranges::count_if(fences, [](const sync_fence_info& f) { return f.status == 0; }));
+}
+} // namespace
+
+bool KODI::QTUI::ReadersDone(int dmabuf, int own)
+{
+  const int fences = ExportFencesForWrite(dmabuf);
+  if (Signalled(fences))
+  {
+    if (fences >= 0)
+      close(fences);
+    return true;
+  }
+  // A merge keeps one fence per timeline, the latest, so the host's own submissions all become
+  // \p own; what else is pending reads the buffer.
+  sync_merge_data merge{};
+  std::strncpy(merge.name, "qtui", sizeof(merge.name) - 1);
+  merge.fd2 = own;
+  const bool merged = own >= 0 && ioctl(fences, SYNC_IOC_MERGE, &merge) == 0;
+  close(fences);
+  if (!merged)
+    return false;
+  const int pending = Pending(merge.fence);
+  close(merge.fence);
+  return pending == (Signalled(own) ? 0 : 1);
 }
 
 bool KODI::QTUI::ImportWriteFence(int dmabuf, int syncFile)

@@ -114,6 +114,11 @@ std::vector<uint64_t> EglImportableModifiers(void* eglDisplay);
  * sync file; -1 on failure.
  */
 int ExportFencesForWrite(int dmabuf);
+/*!
+ * \brief Whether every reader of \p dmabuf is done with it. \p own is the sync file of the
+ * host's last submission: its own work, which may hold fences on every buffer, does not count.
+ */
+bool ReadersDone(int dmabuf, int own);
 //! Attach \p syncFile to \p dmabuf as its write fence.
 bool ImportWriteFence(int dmabuf, int syncFile);
 //! Whether a sync file has signalled; -1 counts as signalled.
