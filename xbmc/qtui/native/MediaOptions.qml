@@ -12,6 +12,10 @@ FocusScope {
     // [{ name, id }]: the views to switch between, id the skin view each sets
     property var views: []
     property string viewName
+    // Search is the side menu's button 8, which the add-on browser uses for a filter of its own.
+    property bool searchable: true
+    // [{ label, value, run, closes }]: the window's own options, after these
+    property var extra: []
     property bool open: false
 
     readonly property real panelWidth: 520
@@ -44,8 +48,11 @@ FocusScope {
                         value: Kodi.localize(media.order === "ascending" ? 584 : 585) })
         if (media.watched !== "")
             list.push({ kind: "watched", label: media.watched, value: String(media.count) })
-        list.push({ kind: "search", label: Kodi.localize(137), value: "" })
+        if (searchable)
+            list.push({ kind: "search", label: Kodi.localize(137), value: "" })
         list.push({ kind: "filter", label: Kodi.localize(587), value: media.filter })
+        for (let i = 0; i < extra.length; ++i)
+            list.push({ kind: "extra", label: extra[i].label, value: extra[i].value || "", index: i })
         return list
     }
 
@@ -80,6 +87,11 @@ FocusScope {
             open = false
             media.openFilter()
             break
+        case "extra":
+            if (extra[row.index].closes)
+                open = false
+            extra[row.index].run()
+            break
         }
     }
 
@@ -111,7 +123,8 @@ FocusScope {
                 activate(row)
             break
         case Qt.Key_Right:
-            if (row && row.kind !== "search" && row.kind !== "filter" && !(row.kind === "sort" && sorting)) {
+            if (row && row.kind !== "search" && row.kind !== "filter" && !(row.kind === "sort" && sorting)
+                    && !(row.kind === "extra" && extra[row.index].closes)) {
                 // a call into Kodi waits outside a rendezvous: Kodi delivers the key again
                 if (Kodi.answeringEarly && row.kind !== "sort") {
                     event.accepted = false
@@ -155,7 +168,7 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             visible: blade.backdrop === null
-            color: Style.card
+            color: Style.dialog
         }
 
         Text {

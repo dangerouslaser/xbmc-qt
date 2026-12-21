@@ -449,6 +449,12 @@ scrolls itself, in the mono font when the text box draws in its own
 panel 450, or 451 with thumbnails for images, the path label 412 and the
 buttons it enables (413 to 416); Kodi's selection and focus follow its
 own, since OK and the path label go by Kodi's selected item.
+`native/AddonBrowser.qml` is the add-on browser on `MediaWindow`: the
+level's rows, each add-on with its status, and the focused one's details.
+Its options (`MediaOptions`) add the side menu's buttons after the sort and
+the filter (hide foreign 7 and hide incompatible 8 where Kodi enables them,
+check for updates 9, settings 5) and leave out search, whose button 8 is
+the window's own here.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
