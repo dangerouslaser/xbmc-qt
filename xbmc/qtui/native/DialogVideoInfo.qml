@@ -1,10 +1,11 @@
-// qtui-when: String.IsEqual(ListItem.DBType,movie) | String.IsEqual(ListItem.DBType,tvshow) | String.IsEqual(ListItem.DBType,season) | String.IsEqual(ListItem.DBType,episode) | String.IsEqual(ListItem.DBType,set)
+// qtui-when: !String.IsEqual(ListItem.DBType,musicvideo)
 import QtQuick
 import Kodi
 
-// The information of a film, a show, a season, an episode or a set: its
-// poster (an episode's still), what it is, its plot and credits, what can
-// be done with it, and its cast (a set's films) along the bottom. Kodi's
+// The information of a film, a show, a season, an episode or a set, or of
+// a video outside the library: its poster (an episode's or a video's
+// still), what it is, its plot and credits, what can be done with it, and
+// its cast (a set's films) along the bottom. Kodi's
 // dialog stays the controller: the item is its own, the cast its container
 // 50 (WindowItems), and each action a click on the control it would click
 // or the built-ins Estuary's buttons run. Opened over the native library,
@@ -55,6 +56,7 @@ FocusScope {
     readonly property string mediaType: item.mediaType || ""
     readonly property bool isSet: mediaType === "set"
     readonly property bool still: mediaType === "episode"
+                                  || ["video", ""].includes(mediaType) && !!art.thumb && art.thumb !== art.poster
     readonly property var art: item.art || ({})
     readonly property string image: still ? art.thumb || art.landscape || art.fanart || ""
                                           : art.poster || art.thumb || ""
@@ -822,6 +824,10 @@ FocusScope {
             }
             break
         }
+        default:
+            add(it.year > 0 ? it.year : "")
+            add(duration(it.duration))
+            add(rating, true)
         }
         return out
     }

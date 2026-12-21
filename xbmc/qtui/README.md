@@ -567,8 +567,7 @@ the Videos window but music videos, a folder of files as rows of
 listed as a poster wall when at least half of its first 60 items have a
 poster and as rows otherwise, decided once per directory when its items
 are there and kept for that path;
-`native/DialogVideoInfo.qml`: a library film, show, season, episode or
-set).
+`native/DialogVideoInfo.qml`: any video but a music video).
 
 Native roots share one engine, so QML singletons of `native/` are shared
 between windows. `Handoff` passes an image from one window to the next:
