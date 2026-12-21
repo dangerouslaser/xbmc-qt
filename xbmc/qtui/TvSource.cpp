@@ -281,10 +281,11 @@ void CTvSource::Take(int handle, StateBatch& batch, unsigned int frameTime)
     std::lock_guard lock(m_shared->mutex);
     for (TvGuide& guide : m_shared->answers)
     {
-      std::vector<TvProgramme>& sent = m_guideSent[guide.channel];
-      if (sent == guide.programmes)
+      // the first answer goes even without programmes: the row is read
+      auto [sent, first] = m_guideSent.try_emplace(guide.channel);
+      if (!first && sent->second == guide.programmes)
         continue;
-      sent = guide.programmes;
+      sent->second = guide.programmes;
       batch.guides.emplace_back(handle, std::move(guide));
     }
     m_shared->answers.clear();

@@ -1738,10 +1738,10 @@ void CFixtureBackend::TakeTv(StateBatch& batch)
       for (const TvProgramme& programme : m_tv.programmes[key - 1])
         if (programme.end > tv.askedFrom && programme.start < tv.askedTo)
           guide.programmes.push_back(programme);
-      std::vector<TvProgramme>& sent = tv.guideSent[key];
-      if (sent == guide.programmes)
+      auto [sent, first] = tv.guideSent.try_emplace(key);
+      if (!first && sent->second == guide.programmes)
         continue;
-      sent = guide.programmes;
+      sent->second = guide.programmes;
       batch.guides.emplace_back(static_cast<int>(handle), std::move(guide));
     }
   }

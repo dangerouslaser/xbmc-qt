@@ -390,10 +390,11 @@ void CTvModel::Apply(const TvState& state)
 
 void CTvModel::ApplyGuide(const TvGuide& guide)
 {
-  std::vector<TvProgramme>& programmes = m_programmes[guide.channel];
-  if (programmes == guide.programmes)
+  // the first answer counts even without programmes: the row is read
+  auto [it, first] = m_programmes.try_emplace(guide.channel);
+  if (!first && it->second == guide.programmes)
     return;
-  programmes = guide.programmes;
+  it->second = guide.programmes;
   ++m_guideCounts[guide.channel];
   if (const int row = RowOf(guide.channel); row >= 0)
   {

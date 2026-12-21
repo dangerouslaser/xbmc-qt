@@ -61,7 +61,7 @@ public:
     //! { id, start, end (ms since the epoch), title, episode, plot, genre, playable, timer }
     ProgrammesRole,
     //! A count that changes with the row's programmes, for a view that reads them with
-    //! programmesOf() when it has the time to
+    //! programmesOf() when it has the time to; 0 until Kodi has answered for the row
     GuideRole,
   };
 

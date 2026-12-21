@@ -47,8 +47,10 @@ FocusScope {
             id: row
             required property string number
             required property var programmes
+            required property int guide
             width: 400; height: 50
             Component.onCompleted: root.log("made", number)
+            onGuideChanged: root.log("guide", number + ":" + guide)
             onProgrammesChanged: root.log("programmes", number + ":" + programmes.map(p => p.id + "/" + p.title).join(" "))
         }
     }
@@ -228,6 +230,8 @@ void RunTv(SProbe& probe)
   check(Logs(backend, "programmes") == std::vector<std::string>{"101:1/A1 2/A2", "102:11/B1 12/B2"},
         "each row gets its channel's programmes in that time",
         Join(Logs(backend, "programmes")));
+  check(Logs(backend, "guide") == std::vector<std::string>{"101:1", "102:1", "103:1"},
+        "a row without programmes in that time is answered too", Join(Logs(backend, "guide")));
 
   const auto fields = [&]
   {
