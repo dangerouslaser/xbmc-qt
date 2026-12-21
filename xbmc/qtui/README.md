@@ -464,6 +464,11 @@ level 21, show higher levels 22, clear 20 and settings 501 to its options.
 of list 10 (Kodi's cursor shown and moved with its own), browse, add and
 remove (11, 13, 14), the name 12, and OK and cancel (18, 19); the lit
 button follows Kodi's focus when Kodi moves it, as after a remove.
+`native/MyPlaylist.qml` is the play queue, video and music: the items as
+`EpisodeRow`s with the one playing marked, the focused one's plot, and the
+side menu's shuffle 20, repeat 26, save 21 and clear 22 in its options. It
+removes the item on Delete itself, and puts Kodi's focus back on the view
+when a side menu button took it, as Kodi's Play and move keys need.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.

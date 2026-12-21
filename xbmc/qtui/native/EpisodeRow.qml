@@ -26,6 +26,8 @@ Item {
     property var item: null
     property bool lit: false
     property bool nextUp: false
+    // what the nextUp badge says
+    property string mark: "NEXT UP"
     // Episodes of more than one season, or of more than one show.
     property bool seasonShown: false
     property bool showShown: false
@@ -143,7 +145,7 @@ Item {
                 Text {
                     id: nextText
                     anchors.centerIn: parent
-                    text: "NEXT UP"
+                    text: row.mark
                     font.family: Style.boldFont
                     font.bold: true
                     font.pixelSize: 17
