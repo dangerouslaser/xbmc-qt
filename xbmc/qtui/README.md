@@ -419,6 +419,16 @@ details, starts on the row Kodi selected, and gives it `act(row,
 `native/DialogConfirm.qml` (`yesnodialog` and `okdialog`; the progress
 dialog keeps its converted QML) shows heading 1 and text 9 and clicks
 buttons 11, 10 and 12.
+`native/DialogSettings.qml` is every settings dialog guilib builds on
+`DialogSettings.xml` (the player's audio, subtitle and video settings, timer
+settings, add-on settings, ...). `native/SettingsRows.qml` mirrors the rows
+`CGUIDialogSettingsBase` puts in group list 5 (`GroupState.children`, each
+read with `ControlState`) and operates them with `act()`: Left/Right on a
+spin and on a settings slider Select has activated, Select on the others,
+so Kodi changes the setting, opens its own select, slider or keyboard, and
+shows or hides the rows that depend on it. A kind of control it does not
+know shows as a plain row, clicked, and is logged once. Over the playing
+video the dialog is a panel at the right edge, as tall as its rows.
 
 `VideoArea` is where a native window shows the playing video: Kodi draws
 it there below the scene, fitted as in full screen, so the window leaves
