@@ -253,6 +253,7 @@ FocusScope {
         width: parent.width
         height: parent.height - (panel.y + panel.coverTop) + 30
         opacity: osd.appear
+        visible: opacity > 0
         gradient: Gradient {
             GradientStop { position: 0; color: "#00000000" }
             GradientStop { position: 1 / fade.height; color: "#08000000" }
@@ -267,6 +268,7 @@ FocusScope {
         width: parent.width - 192
         height: parent.height
         opacity: osd.appear
+        visible: opacity > 0
 
         // The chapters' names stand on as much darkness as the title block,
         // from the top of the tiles over them.
