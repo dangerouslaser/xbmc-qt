@@ -230,8 +230,10 @@ FocusScope {
             width: rowsView.width
             height: Style.rowHeight(spec.kind)
             // Rows scrolled above the focused one make way for the hero, and
-            // none shows before it is known which row is focused. The view's
-            // transitions animate appear, which is not bound.
+            // none shows before it is known which row is focused. appear is
+            // not bound: a row added comes in by its own animation, which the
+            // view does not cut short as it does its transitions, and goes
+            // by the view's remove transition.
             property real appear: 1
             property real shown: rowsView.currentIndex < 0 || index < rowsView.currentIndex ? 0 : 1
             Behavior on shown { enabled: section.moved; NumberAnimation { duration: Style.move } }
@@ -241,6 +243,14 @@ FocusScope {
             // Later: the view knows of the slot only once it has been made.
             Component.onCompleted: Qt.callLater(section.pump)
             Component.onDestruction: if (due && !made) Qt.callLater(section.pump)
+
+            ListView.onAdd: coming.restart()
+            ListView.onRemove: coming.stop()
+            ParallelAnimation {
+                id: coming
+                NumberAnimation { target: slot; property: "appear"; from: 0; to: 1; duration: Style.slow }
+                NumberAnimation { target: slot; property: "x"; from: 80; to: 0; duration: Style.slow; easing.type: Easing.OutCubic }
+            }
 
             NumberAnimation {
                 id: arrival
@@ -279,17 +289,11 @@ FocusScope {
             }
         }
 
-        add: Transition {
-            NumberAnimation { property: "appear"; from: 0; to: 1; duration: Style.slow }
-            NumberAnimation { property: "x"; from: 80; to: 0; duration: Style.slow; easing.type: Easing.OutCubic }
-        }
         remove: Transition {
             NumberAnimation { property: "appear"; to: 0; duration: Style.quick }
         }
         displaced: Transition {
             NumberAnimation { property: "y"; duration: Style.slow; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "appear"; to: 1; duration: Style.quick }
-            NumberAnimation { property: "x"; to: 0; duration: Style.quick }
         }
     }
 
