@@ -89,8 +89,8 @@ Item {
         if (!row)
             return
         let to = viewTop
-        if (row.y < to) {
-            to = row.y
+        if (topOf(row) < to) {
+            to = topOf(row)
         } else if (row.y + row.height > to + wholeFrom(to)) {
             // the highest row top that keeps the current row whole
             for (let i = 0; i < repeater.count; ++i) {
@@ -102,6 +102,18 @@ Item {
             }
         }
         viewTop = to
+    }
+    // where the view starts to show a row from above: at its group's heading
+    // when it is the first under one, at 0 when it is the first row
+    function topOf(row) {
+        if (row.controlId === first())
+            return 0
+        for (let i = row.index - 1; i >= 0; --i) {
+            const above = repeater.itemAt(i)
+            if (above && above.height > 0)
+                return above.kind === "label" ? above.y : row.y
+        }
+        return row.y
     }
     // the height of the rows wholly in the view when it starts at y
     function wholeFrom(y) {

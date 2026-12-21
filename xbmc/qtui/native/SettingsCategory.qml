@@ -197,7 +197,7 @@ FocusScope {
         x: 560
         y: 132
         width: 1920 - 80 - x
-        height: rows.height
+        height: rows.shown
         color: Style.card
 
         SettingsRows {
