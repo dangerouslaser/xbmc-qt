@@ -48,7 +48,10 @@ Item {
         return (day === Style.dateOf(ms, false) ? Qt.formatDate(new Date(ms), "ddd") : day) + ", " +
                Style.dateOf(ms, false)
     }
+    // a folder's line: a recordings folder's count; a saved search's, Kodi's own second label
     function countOf(row) {
+        if (!row.path.startsWith("pvr://recordings/"))
+            return row.label2
         const unwatched = row.totalEpisodes - row.watchedEpisodes
         return row.totalEpisodes + " recordings · " + (unwatched > 0 ? unwatched + " unwatched" : "all watched")
     }
@@ -316,8 +319,8 @@ Item {
             color: Style.text
         }
         Text {
-            visible: pane.item !== null && pane.item.isFolder && !pane.item.isRule
-            text: visible ? list.countOf(pane.item) : ""
+            visible: pane.item !== null && pane.item.isFolder && !pane.item.isRule && text !== ""
+            text: pane.item !== null && pane.item.isFolder ? list.countOf(pane.item) : ""
             font.family: Style.font
             font.pixelSize: 26
             color: Style.text
