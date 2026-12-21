@@ -1,11 +1,13 @@
-// qtui-when: Window.Is(selectdialog)
+// qtui-when: Window.Is(selectdialog) | Window.Is(dialogselectvideo) | Window.Is(dialogselectaudio) | Window.Is(dialogselectsubtitle)
 import QtQuick
 import Kodi
 
 // The select dialog. CGUIDialogSelect fills its list (3, or 6 with
 // details), keeps what is chosen and shows the buttons it offers (5 and 8,
 // OK in a multiple choice; 7, cancel); this shows them and gives it the
-// presses.
+// presses. The player's video, audio and subtitle stream choices are select
+// dialogs of their own, whose rows tell a stream's codec, channels or
+// resolution and flags under its name.
 FocusScope {
     id: dialog
 
@@ -39,6 +41,28 @@ FocusScope {
     // Nothing to choose: a line saying so, and the buttons under it as in
     // the other dialogs.
     readonly property bool empty: count === 0
+    // the kind of stream the dialog chooses, if it is a stream choice
+    readonly property string streams: ({ 12300: "video", 12301: "audio", 12302: "subtitle" })[kodiWindowId] || ""
+
+    readonly property var hdrNames: ({ dolbyvision: "Dolby Vision", hdr10: "HDR10", hdr10plus: "HDR10+", hlg: "HLG" })
+    // Kodi gives kb/s; none when unknown
+    function bitrate(kbps) {
+        return !(kbps > 0) ? "" : kbps >= 1000 ? (kbps / 1000).toFixed(1) + " Mb/s" : kbps + " kb/s"
+    }
+    // what Kodi gives a stream's row beside its name
+    function streamDetail(index, label) {
+        const p = name => rows.info(index, "ListItem.Property(stream." + name + ")")
+        const parts = streams === "video" ? [p("resolution"), p("fps"), hdrNames[p("hdrtype")] || "", p("codec"), bitrate(Number(p("bitrate")))]
+                    : streams === "audio" ? [p("codecdesc"), p("channels")]
+                    : [p("codecdesc") || p("codec")]
+        const description = p("description")
+        if (description !== "" && description !== label)
+            parts.push(description)
+        const flags = [["isdefault", 39105], ["isforced", 39106], ["ishearingimpaired", 39107],
+                       ["isvisualimpaired", 39108], ["isoriginal", 39111]]
+                      .filter(f => p(f[0]) === "true").map(f => Kodi.localize(f[1]))
+        return parts.filter(t => t !== "").concat(flags).join("  \u00b7  ")
+    }
 
     ContainerState {
         id: kodiList
@@ -262,13 +286,14 @@ FocusScope {
 
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    x: dialog.details ? 140 : 36
+                    x: dialog.details && !dialog.streams ? 140 : 36
                     width: parent.width - x - 84
                     spacing: 4
 
                     Text {
                         width: parent.width
-                        text: row.label
+                        // a stream without a name or language is "Unknown", as Kodi names such an audio stream
+                        text: row.label || (dialog.streams ? Kodi.localize(13205) : "")
                         elide: Text.ElideRight
                         font.family: Style.font
                         font.pixelSize: 30
@@ -277,7 +302,7 @@ FocusScope {
                     Text {
                         width: parent.width
                         visible: dialog.details && text !== ""
-                        text: row.label2
+                        text: dialog.streams ? dialog.streamDetail(row.index, row.label) : row.label2
                         wrapMode: Text.Wrap
                         maximumLineCount: 2
                         elide: Text.ElideRight

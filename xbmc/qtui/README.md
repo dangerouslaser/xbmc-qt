@@ -418,10 +418,13 @@ rating, 13 same director, 14 versions, 15 extras, 10 art, 6 refresh);
 `native/DialogContextMenu.qml` lists the buttons `CGUIDialogContextMenu`
 makes (ids from 1001, their labels read with `ControlState`) and clicks
 the one chosen.
-`native/DialogSelect.qml` (only for `selectdialog`, as other windows share
-the XML) shows `CGUIDialogSelect`'s list from container 3, or 6 with
-details, starts on the row Kodi selected, and gives it `act(row,
-"select")` and the clicks of buttons 5, 8 and 7.
+`native/DialogSelect.qml` (for `selectdialog` and the player's stream
+choices `dialogselectvideo`, `dialogselectaudio` and
+`dialogselectsubtitle`, not the games' windows sharing the XML) shows
+`CGUIDialogSelect`'s list from container 3, or 6 with details, starts on
+the row Kodi selected, and gives it `act(row, "select")` and the clicks of
+buttons 5, 8 and 7. A stream's row tells its `stream.*` properties under
+its name.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
