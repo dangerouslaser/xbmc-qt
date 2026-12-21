@@ -153,6 +153,8 @@ FocusScope {
         case Qt.Key_Down:
             // round from the last to the first, as Kodi's menu does
             list.currentIndex = (list.currentIndex + (event.key === Qt.Key_Down ? 1 : count - 1)) % count
+            // Kodi's focus too, so that System.CurrentControl names the lit entry
+            buttons.objectAt(list.currentIndex).act("noop")
             event.accepted = true
             break
         case Qt.Key_Left:
