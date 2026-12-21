@@ -27,6 +27,44 @@ namespace
 {
 
 // Logs what it sees through Kodi.execute("log <name>=<value>"): one line per notification.
+// Polled at an interval, as what the state model does not cover is.
+const char* HIDDEN_QML = R"QML(
+import QtQuick
+import Kodi
+
+Item {
+    property bool open
+    property bool keepAlive: true
+    InfoBool { id: hidden; expression: "Probe.Hidden" }
+    // made by an Instantiator: no item among its parents
+    Instantiator {
+        id: made
+        model: 1
+        delegate: InfoLabel { text: "$INFO[Probe.Made]" }
+    }
+    onOpenChanged: Kodi.execute("log hiddenopen=" + open + "|" + hidden.value + "|"
+                                + (made.object ? made.object.value : "none"))
+    Item {
+        visible: shows.value
+        InfoBool {
+            id: shows
+            expression: "Probe.Shows"
+            onValueChanged: Kodi.execute("log shows=" + value)
+        }
+    }
+    // a row hidden by its own label, as DialogPlayerProcessInfo's are
+    Item {
+        visible: said.value !== ""
+        onVisibleChanged: Kodi.execute("log row=" + visible)
+        InfoLabel {
+            id: said
+            text: "$INFO[Probe.Said]"
+            onValueChanged: Kodi.execute("log said=" + value)
+        }
+    }
+}
+)QML";
+
 const char* STATE_QML = R"QML(
 import QtQuick
 import Kodi
@@ -652,6 +690,59 @@ void RunState(SProbe& probe)
         "closing the last window leaves nothing registered or subscribed",
         std::to_string(stats.elements) + " elements, " + std::to_string(stats.conditions) +
             " conditions, subscribed " + std::to_string(stats.subscribed));
+
+  // An object at an interval is read while it could be seen if it showed or hid its item; in a
+  // hidden window it is not, and it is read once as the window shows, before it opens.
+  constexpr int HIDDEN = 602;
+  if (FILE* f = std::fopen((dir + "/native/Hidden.qml").c_str(), "w"))
+  {
+    std::fputs(HIDDEN_QML, f);
+    std::fclose(f);
+  }
+  const auto revise = [&]
+  {
+    set("player.active", "true");
+    frame();
+    set("player.active", "false");
+    frame();
+  };
+  probe.setBool("Probe.Hidden", false);
+  probe.setBool("Probe.Shows", false);
+  probe.setLabel("Probe.Said", "");
+  probe.setLabel("Probe.Made", "before");
+  check(host.OpenWindow(HIDDEN, "Hidden"), "the window with objects at an interval opens",
+        host.GetError());
+  probe.settle();
+  backend.builtins.clear();
+  probe.setBool("Probe.Shows", true);
+  probe.setLabel("Probe.Said", "said");
+  revise();
+  check(expect("shows", {"true"}) && expect("said", {"said"}) && expect("row", {"true"}),
+        "an object at an interval is read while its item's parent is shown: a row hidden by its "
+        "own label comes back when the label does",
+        Join(Logs(backend, "shows")) + Join(Logs(backend, "said")) + Join(Logs(backend, "row")));
+  host.DestroyWindow(HIDDEN);
+  frame();
+  const int64_t hiddenPolls = probe.polls("Probe.Hidden");
+  const int64_t madePolls = probe.polls("Probe.Made");
+  probe.setBool("Probe.Hidden", true);
+  probe.setLabel("Probe.Made", "after");
+  revise();
+  probe.advance(2500);
+  check(probe.polls("Probe.Hidden") == hiddenPolls && probe.polls("Probe.Made") > madePolls,
+        "an object at an interval is not read while its window is hidden, as the state changes "
+        "or as it falls due; one with no item among its parents is read as before",
+        std::to_string(probe.polls("Probe.Hidden") - hiddenPolls) + ", " +
+            std::to_string(probe.polls("Probe.Made") - madePolls) + " polls");
+  backend.builtins.clear();
+  host.OpenWindow(HIDDEN, "Hidden");
+  const int64_t shownPolls = probe.polls("Probe.Hidden") - hiddenPolls;
+  check(shownPolls == 1 && expect("hiddenopen", {"true|true|after"}),
+        "it is read once as its window shows, before anything is drawn, and the window opens "
+        "with its value",
+        std::to_string(shownPolls) + " polls; " + Join(Logs(backend, "hiddenopen")));
+  host.DestroyWindow(HIDDEN);
+  frame();
 
   // Nothing plays, and no time is set, for the windows opened after these checks.
   store.state.player = {};

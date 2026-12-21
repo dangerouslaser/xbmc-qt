@@ -999,10 +999,17 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
     return false;
   }
 
+  // A window shown may be drawn before the next update: what it shows is read now.
+  const auto pollShown = [&d]
+  {
+    if (d.shared.backend)
+      d.shared.registry.PollStale(*d.shared.backend);
+  };
   auto existing = d.windows.find(windowId);
   if (existing != d.windows.end())
   {
     existing->second.root->setProperty("open", true);
+    pollShown();
     if (existing->second.native && TakesKeys(windowId))
       SetInputWindow(windowId);
     return true;
@@ -1027,7 +1034,10 @@ bool CQtUiHost::OpenWindow(int windowId, const std::string& name, bool allowNati
       d.kept.erase(kept);
       d.PlaceWindow(w);
       w.root->setVisible(true);
+      // before it opens, so that what it does as it opens sees current values
+      pollShown();
       w.root->setProperty("open", true);
+      pollShown();
       d.windows.emplace(windowId, std::move(w));
       d.ApplyOrder();
       if (TakesKeys(windowId))

@@ -57,8 +57,11 @@ public:
     Add(object, anchor, drivesVisibility, 0);
   }
   /*!
-   * \brief Poll \p object every \p intervalMs, wherever it is, and in the frame the state model
-   * changed; 0 for every frame, as Add() above.
+   * \brief Poll \p object every \p intervalMs and in the frame the state model changed; 0 for
+   * every frame, as Add() above.
+   *
+   * It is polled while it could affect what is seen if it drove its anchor's visibility. One due
+   * while it could not is polled as soon as it can, before a frame shows it.
    */
   void Add(IPollable* object, const QQuickItem* anchor, bool drivesVisibility, int intervalMs);
   void Remove(IPollable* object);
@@ -72,6 +75,9 @@ public:
    * synchronized. Objects added or removed by change notifications are handled.
    */
   void PollAll(IBackend& backend, int64_t nowMs, uint64_t stateRevision = 0);
+  //! Poll the objects at an interval that were due while hidden and can now be seen: the host
+  //! calls it as it shows a window, which may be drawn before the next PollAll().
+  void PollStale(IBackend& backend);
   size_t Size() const { return m_objects.size() - m_holes; }
   //! The time of the frame being polled, in ms.
   int64_t Now() const { return m_now; }
@@ -84,9 +90,11 @@ private:
     bool drivesVisibility;
     int interval;
     int64_t due;
+    bool stale; //!< at an interval, due while it could not be seen
   };
 
   void PollEntry(const SEntry& entry, IBackend& backend);
+  void SetStale(SEntry& entry, bool stale);
   void PollShown(IBackend& backend);
   void Compact();
 
@@ -97,6 +105,7 @@ private:
   int64_t m_now{0};
   size_t m_everyFrame{0}; //!< objects polled every frame
   int64_t m_nextDue{0}; //!< the earliest time an object polled at an interval is due
+  size_t m_stale{0}; //!< objects at an interval waiting to be seen
   uint64_t m_revision{0};
 };
 

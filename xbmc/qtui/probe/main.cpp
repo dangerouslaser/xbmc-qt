@@ -3514,6 +3514,9 @@ int main(int argc, char** argv)
       .setBool = [&backend](const std::string& condition, bool value) {
         backend.bools[condition] = value;
       },
+      .setLabel = [&backend](const std::string& name, const std::string& value) {
+        backend.labels[name] = value;
+      },
       .setControl = [&backend](int id, const ControlState& control) {
         backend.controls[id] = control;
       },

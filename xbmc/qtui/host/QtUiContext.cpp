@@ -150,7 +150,7 @@ void CPollRegistry::Add(IPollable* object,
     return;
   object->m_pollIndex = static_cast<int>(m_objects.size());
   const int64_t due = m_now + intervalMs;
-  m_objects.push_back({object, anchor, drivesVisibility, intervalMs, due});
+  m_objects.push_back({object, anchor, drivesVisibility, intervalMs, due, false});
   if (intervalMs <= 0)
     ++m_everyFrame;
   else
@@ -164,6 +164,7 @@ void CPollRegistry::Remove(IPollable* object)
   SEntry& entry = m_objects[object->m_pollIndex];
   if (entry.interval <= 0)
     --m_everyFrame;
+  SetStale(entry, false);
   entry.object = nullptr;
   object->m_pollIndex = -1;
   ++m_holes;
@@ -184,6 +185,17 @@ void CPollRegistry::PollEntry(const SEntry& entry, IBackend& backend)
   ++type.polls;
 }
 
+void CPollRegistry::SetStale(SEntry& entry, bool stale)
+{
+  if (entry.stale == stale)
+    return;
+  entry.stale = stale;
+  if (stale)
+    ++m_stale;
+  else
+    --m_stale;
+}
+
 void CPollRegistry::PollShown(IBackend& backend)
 {
   CVisibility visibility;
@@ -194,8 +206,9 @@ void CPollRegistry::PollShown(IBackend& backend)
     if (!entry.object)
       continue;
     ++Stats().polled;
-    if (visibility.CanAffectScene(entry.anchor, entry.drivesVisibility))
+    if (visibility.CanAffectScene(entry.anchor, entry.drivesVisibility || entry.interval > 0))
     {
+      SetStale(m_objects[i], false);
       const uint64_t changes = m_changes;
       PollEntry(entry, backend);
       if (m_changes != changes)
@@ -219,7 +232,7 @@ void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs, uint64_t stateRevi
 
   m_skipped.clear();
   // nothing to ask this frame
-  if (m_everyFrame == 0 && !revised && nowMs < m_nextDue)
+  if (m_everyFrame == 0 && m_stale == 0 && !revised && nowMs < m_nextDue)
   {
     if (stats.enabled)
     {
@@ -241,12 +254,24 @@ void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs, uint64_t stateRevi
       continue;
     if (m_objects[i].interval > 0)
     {
-      if (revised || nowMs >= m_objects[i].due)
+      if (revised || nowMs >= m_objects[i].due || m_objects[i].stale)
       {
         m_objects[i].due = nowMs + m_objects[i].interval;
         const SEntry entry = m_objects[i];
-        ++stats.polled;
-        PollEntry(entry, backend);
+        if (visibility.CanAffectScene(entry.anchor, true))
+        {
+          SetStale(m_objects[i], false);
+          const uint64_t changes = m_changes;
+          ++stats.polled;
+          PollEntry(entry, backend);
+          if (m_changes != changes)
+            visibility.Forget();
+        }
+        else
+        {
+          SetStale(m_objects[i], true);
+          m_skipped.push_back(i);
+        }
       }
       if (m_objects[i].object)
         nextDue = std::min(nextDue, m_objects[i].due);
@@ -286,6 +311,25 @@ void CPollRegistry::PollAll(IBackend& backend, int64_t nowMs, uint64_t stateRevi
   }
 
   Compact();
+}
+
+void CPollRegistry::PollStale(IBackend& backend)
+{
+  CVisibility visibility;
+  // polls may add objects, which are polled as they are made
+  for (size_t i = 0; m_stale > 0 && i < m_objects.size(); ++i)
+  {
+    const SEntry entry = m_objects[i];
+    if (!entry.object || !entry.stale || !visibility.CanAffectScene(entry.anchor, true))
+      continue;
+    SetStale(m_objects[i], false);
+    m_objects[i].due = m_now + entry.interval;
+    const uint64_t changes = m_changes;
+    ++Stats().polled;
+    PollEntry(entry, backend);
+    if (m_changes != changes)
+      visibility.Forget();
+  }
 }
 
 void CPollRegistry::Compact()
