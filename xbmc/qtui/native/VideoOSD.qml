@@ -27,10 +27,12 @@ FocusScope {
     // Open and close transition, 0..1.
     property real appear: 0
 
-    // the dialogs the skin hides its bar under, opened from the OSD or over it
+    // the dialogs the skin hides its bar under, opened from the OSD or over it;
+    // the subtitle settings are ours: the bar would sit over the subtitles being set
     InfoBool {
         id: standDown
         expression: "Window.IsVisible(SliderDialog) | Window.IsVisible(1110) | Window.IsVisible(osdaudiosettings) | Window.IsVisible(osdvideosettings) | Window.IsVisible(VideoBookmarks) | Window.IsVisible(playerprocessinfo) | Window.IsVisible(osdcmssettings) | Window.IsVisible(PVROSDChannels) | Window.IsVisible(pvrchannelguide)"
+                    + " | Window.IsVisible(osdsubtitlesettings)"
     }
     readonly property bool shown: open && !standDown.value
 
