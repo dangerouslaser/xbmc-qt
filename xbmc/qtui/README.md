@@ -475,6 +475,10 @@ the help (6) and the settings level (20). The arrows go to the focused
 control as Kodi's own moves (`act("up")` and so on), so Kodi changes
 category as the focus reaches one, and what is lit follows Kodi's focus;
 Kodi keeps the category it is in focused while a row has the focus.
+`native/SettingsSystemInfo.qml` moves Kodi's focus in the section buttons
+(group list 9000) the same way, and shows the section's lines (labels 2
+to 13), the privacy policy (text box 30), which scrolls here, the donate
+page (group 102) and the memory, CPU and version bar (group 104).
 `native/Settings.qml` is the settings menu, the skin's panels 9000, 9002
 and 9001 as tiles, and `native/DialogButtonMenu.qml` the power menu (panel
 9000); both move Kodi's cursor the same way. Home's search menu

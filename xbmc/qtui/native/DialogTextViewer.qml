@@ -27,18 +27,9 @@ FocusScope {
     ControlState { id: closeButton; controlId: 1000 }
 
     readonly property bool mono: textBox.selected
-    // Kodi's formatting: bold and italics kept, the rest of its tags dropped
-    function styled(text) {
-        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-                   .replace(/\[(\/?)([BI])\]/gi, (m, slash, tag) => "<" + slash + tag.toLowerCase() + ">")
-                   .replace(/\[\/?(LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|TABS)\]|\[COLOR [^\]]*\]|\[\/COLOR\]/gi, "")
-    }
-    function plain(text) {
-        return text.replace(/\[\/?(B|I|LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|TABS)\]|\[COLOR [^\]]*\]|\[\/COLOR\]/gi, "")
-    }
     readonly property var paragraphs: {
         const text = textBox.label.replace(/\[CR\]/gi, "\n").replace(/\r\n?/g, "\n")
-        return (mono ? plain(text) : styled(text)).split("\n")
+        return (mono ? Style.plainText(text) : Style.styledText(text)).split("\n")
     }
     onParagraphsChanged: view.contentY = view.originY
 
@@ -100,7 +91,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 36
                 width: parent.width - 72 - pageText.width
-                text: dialog.plain(heading.label)
+                text: Style.plainText(heading.label)
                 elide: Text.ElideRight
                 font.family: Style.font
                 font.pixelSize: 34

@@ -160,6 +160,17 @@ QtObject {
         return Kodi.localize(14044).replace("{0:d}", Math.round(Math.max(ms, 0) / 60000))
     }
 
+    // Kodi's formatting as StyledText: bold and italics kept, the rest of its tags dropped
+    function styledText(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                   .replace(/\[(\/?)([BI])\]/gi, (m, slash, tag) => "<" + slash + tag.toLowerCase() + ">")
+                   .replace(/\[\/?(LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|TABS)\]|\[COLOR [^\]]*\]|\[\/COLOR\]/gi, "")
+    }
+    // Kodi's formatting dropped
+    function plainText(text) {
+        return text.replace(/\[\/?(B|I|LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|TABS)\]|\[COLOR [^\]]*\]|\[\/COLOR\]/gi, "")
+    }
+
     // Kodi's label without the mark it gives an "all" item ("* All seasons").
     function plainLabel(label) {
         return label.replace(/^\* +/, "")
