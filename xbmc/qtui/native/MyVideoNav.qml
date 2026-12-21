@@ -98,6 +98,7 @@ FocusScope {
         } else {
             releasedTiles = 0
             released = 0
+            heroKept = false
         }
     }
     // What the window holds for showing goes after it has been hidden for
@@ -110,7 +111,10 @@ FocusScope {
     property int keepFor: 120000
     property int released: 3
     property bool heroKept: false
+    // the kept hero has no images until it has the item Kodi selects
+    property bool heroBare: false
     readonly property bool underVideo: Kodi.windows.active === 12005 // fullscreen video
+    onUnderVideoChanged: if (underVideo && heroKept) heroBare = true
     // Tiles of each wall, in reading order, that have let go of their images.
     property int releasedTiles: 0
     Component.onCompleted: if (visible) released = 0
@@ -124,6 +128,7 @@ FocusScope {
     function releaseStep() {
         if (released === 3) {
             heroKept = false
+            heroBare = false
             return
         }
         for (let i = 0; released === 0 && i < levelViews.count; ++i) {
@@ -134,8 +139,10 @@ FocusScope {
             }
         }
         // in this order, so that no tile takes its image back for a moment
-        if (released === 2)
+        if (released === 2) {
             heroKept = underVideo
+            heroBare = underVideo
+        }
         ++released
         releasedTiles = 0
     }
@@ -157,7 +164,7 @@ FocusScope {
         // jump) are not moves the user should see.
         onWindowSelected: {
             nav.stale = false
-            nav.heroKept = false
+            nav.heroBare = false
             nav.opened()
             if (!nav.rearranging && nav.wall)
                 nav.wall.place(true)
@@ -736,8 +743,7 @@ FocusScope {
             instant: nav.opening
             direction: nav.direction
             repeating: nav.repeating || nav.fast
-            // kept under video: no images until it has the item Kodi selects
-            bare: nav.heroKept && nav.stale
+            bare: nav.heroBare
         }
     }
 

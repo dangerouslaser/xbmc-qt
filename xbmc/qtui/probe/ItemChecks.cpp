@@ -1623,6 +1623,23 @@ void RunWallHero(SProbe& probe, const std::string& dir)
               "item in the first frame",
               shown + " " + hidden + " " + same);
 
+  // As on the box at the stop: Kodi selects the wall's item while the wall is still hidden,
+  // and shows it after.
+  underVideo();
+  backend.state.Set("windows.active", std::to_string(WINDOW), probe.now());
+  ++state.selectSequence;
+  probe.settle();
+  const std::string selectedHidden = hero();
+  host.OpenWindow(WINDOW, "WallHero");
+  probe.countDraws(1);
+  const std::string shownAfter = hero();
+  probe.settle();
+  probe.check(selectedHidden.starts_with("true|false|Title0|") &&
+                  shownAfter == "true|false|Title0|1",
+              "the wall's item selected while it is hidden, then shown: the same hero, not bare, "
+              "its item in the first frame",
+              selectedHidden + " " + shownAfter);
+
   underVideo();
   fill(10);
   state.selected = 3;
