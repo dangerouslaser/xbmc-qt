@@ -429,6 +429,10 @@ so Kodi changes the setting, opens its own select, slider or keyboard, and
 shows or hides the rows that depend on it. A kind of control it does not
 know shows as a plain row, clicked, and is logged once. Over the playing
 video the dialog is a panel at the right edge, as tall as its rows.
+`native/DialogSlider.qml` shows `CGUIDialogSlider`'s heading 10, value 12
+and slider 11, and hands Left and Right to the slider; Select and Back are
+Kodi's. Opened from a row of that panel it sits on the row, in the panel's
+column (DialogSettings leaves the row's place in `NativeState`).
 
 `VideoArea` is where a native window shows the playing video: Kodi draws
 it there below the scene, fitted as in full screen, so the window leaves

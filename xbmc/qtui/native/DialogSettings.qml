@@ -48,9 +48,23 @@ FocusScope {
             leaving.stop()
             arrival.restart()
         } else {
+            NativeState.remember("DialogSettings", "anchor", null)
             arrival.stop()
             leaving.restart()
         }
+    }
+    // where the dialog a row opens (DialogSlider) is to sit: on that row
+    function rememberRow() {
+        const row = rows.currentRow
+        NativeState.remember("DialogSettings", "anchor", !row ? null : {
+            side: dialog.side,
+            x: panel.x,
+            width: panel.width,
+            top: panel.y + panel.headerHeight,
+            bottom: panel.y + panel.headerHeight + rows.height,
+            row: row.mapToItem(dialog, 0, 0).y,
+            rowHeight: row.height
+        })
     }
     NumberAnimation {
         id: arrival
@@ -188,6 +202,8 @@ FocusScope {
             }
             break
         default:
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                rememberRow()
             event.accepted = rows.key(event)
         }
     }
