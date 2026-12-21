@@ -456,6 +456,11 @@ the autocompletion (9010) or the Chinese input (313, 314). The arrows
 and Select go to the focused control as Kodi's own; typed characters,
 Backspace and a keyboard's Enter are not taken, so the dialog has them.
 It is hidden while the numeric input it opens for an IP address is up.
+`native/DialogNumeric.qml` is the numeric input, a card in the middle (at
+the lower right over the playing video): the question (1), the value (4)
+with the field being typed lit by the label's highlight, the pad (10-19,
+20, 22) and backspace (23) and done (21). Its keys go as the keyboard's;
+digits and the remote's previous and next reach the dialog.
 `native/DialogPlayerProcessInfo.qml` is the player information at the foot
 of the picture: YBLOD's view in columns while `DV.Enhanced`, else the
 skin's pages, the page being `Window(Home).Property(PlayerInfoDialogFocus)`
