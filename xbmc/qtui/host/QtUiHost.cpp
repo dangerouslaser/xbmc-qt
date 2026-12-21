@@ -1418,21 +1418,25 @@ bool CQtUiHost::Impl::ChangesShown() const
     }
     return true;
   };
-  const QQuickItem* first = QQuickWindowPrivate::get(window.get())->dirtyItemList;
-  // nothing dirty: a frame asked for by other means, drawn as ever
-  if (!first)
-    return true;
-  for (const QQuickItem* item = first; item;
+  // Nothing dirty (what polishing dirtied was synchronised with it) shows nothing new: a render
+  // Qt requests, or a page the host wants, is drawn without asking here.
+  for (const QQuickItem* item = QQuickWindowPrivate::get(window.get())->dirtyItemList; item;
        item = QQuickItemPrivate::get(item)->nextDirtyItem)
   {
     const QQuickItemPrivate* p = QQuickItemPrivate::get(item);
+    // windows' roots come and go by the host, which asks for a page when a shown one does
+    if (item == window->contentItem() && p->dirtyAttributes == QQuickItemPrivate::ChildrenChanged)
+      continue;
     // drawn into a layer or a ShaderEffectSource, which can show it while it is hidden, unless
     // its whole window is hidden: native windows' effects show their own items
     if (p->extra.isAllocated() && p->extra->recursiveEffectRefCount > 0 &&
         shows(WindowRoot(item)))
       return true;
+    // hidden or transparent now, shown before only if it was ever drawn: a window made ahead
+    // comes into the scene hidden
     const bool toggled =
-        p->dirtyAttributes & (QQuickItemPrivate::Visible | QQuickItemPrivate::OpacityValue);
+        (p->dirtyAttributes & (QQuickItemPrivate::Visible | QQuickItemPrivate::OpacityValue)) &&
+        p->itemNodeInstance;
     if (shows(item->parentItem()) && (shows(item) || toggled))
       return true;
   }

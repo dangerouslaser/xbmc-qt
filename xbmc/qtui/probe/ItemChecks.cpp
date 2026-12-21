@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <thread>
 #include <sys/stat.h>
 
 #include <QtCore/QPersistentModelIndex>
@@ -264,6 +265,34 @@ Item {
     property bool keepAlive: true
     onOpenChanged: Kodi.execute("log open=" + open + "|" + visible)
     Component.onCompleted: Kodi.execute("log created=1")
+}
+)QML";
+
+// A window with something to draw, made in steps as a real one is.
+const char* AHEAD_QML = R"QML(
+import QtQuick
+import Kodi
+
+Item {
+    property bool open
+    anchors.fill: parent
+    Component.onCompleted: Kodi.execute("log created=1")
+    Rectangle {
+        anchors.fill: parent
+        color: "#203040"
+        Column {
+            Text { text: "Ahead"; color: "white"; font.pixelSize: 40 }
+            Repeater {
+                model: 40
+                Row {
+                    Repeater {
+                        model: 10
+                        Rectangle { width: 30; height: 20; color: "#405060" }
+                    }
+                }
+            }
+        }
+    }
 }
 )QML";
 
@@ -1056,6 +1085,30 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   check(Logs(backend, "created") == std::vector<std::string>{"1"},
         "a new skin directory lets kept roots go", Join(Logs(backend, "created")));
   host.DestroyWindow(KEPT);
+  probe.settle();
+
+  // A window made ahead while the scene rests is made hidden: it shows nothing until it opens.
+  constexpr int AHEAD = 712;
+  WriteFile(dir + "/native/Ahead.qml", AHEAD_QML);
+  probe.settle();
+  backend.builtins.clear();
+  const bool preparing = host.PrepareWindow(AHEAD, "Ahead");
+  int aheadPages = 0;
+  // the component compiles on the loader's thread
+  for (int i = 0; i < 400 && host.IsPreparing(); ++i)
+  {
+    aheadPages += probe.countDraws(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  const bool prepared = !host.IsPreparing();
+  aheadPages += probe.countDraws(30);
+  host.OpenWindow(AHEAD, "Ahead");
+  probe.settle();
+  check(preparing && prepared && aheadPages == 0 &&
+            Logs(backend, "created") == std::vector<std::string>{"1"},
+        "a window made ahead draws no page until it opens",
+        std::to_string(aheadPages) + " pages; " + Join(Logs(backend, "created")));
+  host.DestroyWindow(AHEAD);
   probe.settle();
 }
 

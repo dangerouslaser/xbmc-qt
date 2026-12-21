@@ -1247,6 +1247,8 @@ bool CQtUi::Process(CGUIWindow* activeWindow,
     const auto [id, name] = m_toPrepare.back();
     m_toPrepare.pop_back();
     m_host->PrepareWindow(id, name);
+    // making one draws nothing, so the rest it needs is counted from here
+    m_idleFrames = 0;
   }
 
   return drew || changed || videoDirty;
