@@ -13,9 +13,9 @@
 #include "interfaces/info/InfoBool.h"
 #include "qtui/host/QtUiBackend.h"
 #include "qtui/host/QtUiSubtitleLift.h"
+#include "qtui/host/QtUiTasks.h"
 #include "utils/Geometry.h"
 
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -251,14 +251,6 @@ private:
   void ApplyPlayerCommands();
   void UpdateSubtitleLift();
 
-  //! Something the scene asked for, run on Kodi's thread after the scene showed that it did.
-  struct Task
-  {
-    std::function<void()> run;
-    uint64_t frame; //!< runs once this frame has been presented
-    bool window; //!< acts through a window: not inside one of Kodi's nested loops
-    bool now; //!< a move: runs as soon as it may
-  };
   /*!
    * \brief Run \p task on Kodi's thread once a frame drawn after this call has been presented,
    * so that the press it answers shows before Kodi may block.
@@ -267,7 +259,6 @@ private:
    * \param now it cannot block (a move): it runs at once, still after the tasks before it
    */
   void Post(std::function<void()> task, bool window = false, bool now = false);
-  bool IsReady(const Task& task) const;
 
   CGUIWindowManager& m_windowManager;
 
@@ -300,8 +291,8 @@ private:
   std::shared_ptr<Details> m_details{std::make_shared<Details>()};
   int m_lastRequest{0};
   std::map<std::pair<int, std::string>, KODI::GUILIB::GUIINFO::CGUIInfoLabel> m_itemLabels;
-  std::deque<Task> m_posted;
-  size_t m_messages{0}; //!< GUI_MSG_QTUI_TASK messages on their way
+  //! What the scene asked for, run on Kodi's thread after the scene showed that it did.
+  CTasks m_posted;
   uint64_t m_frames{0};
   std::vector<int> m_renderedWindows; //!< the ids of the windows drawn this frame
 

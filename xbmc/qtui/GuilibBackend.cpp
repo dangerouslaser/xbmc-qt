@@ -327,7 +327,7 @@ void CGuilibBackend::UnloadSkin()
 {
   m_state->Stop();
   m_windowManager.RemoveMsgTarget(this);
-  m_posted.clear();
+  m_posted.Clear();
   m_lists.clear();
   m_parked.clear();
   m_itemLabels.clear();
@@ -366,11 +366,8 @@ void CGuilibBackend::TrackFrame(unsigned int frameTime,
 
   ++m_frames;
   // tasks held back are posted again once they may run
-  if (!m_posted.empty() && m_messages < m_posted.size() && IsReady(m_posted.front()))
-  {
-    ++m_messages;
+  if (m_posted.WantMessage(m_frames, m_windowManager.IsNested()))
     m_windowManager.SendThreadMessage(CGUIMessage(GUI_MSG_QTUI_TASK, 0, 0));
-  }
 }
 
 CGUIWindow* CGuilibBackend::FindWindow(int windowId)
@@ -1722,26 +1719,13 @@ bool CGuilibBackend::TakeStateChanges(StateBatch& batch)
 void CGuilibBackend::Post(std::function<void()> task, bool window, bool now)
 {
   // the frame drawn next shows the press; it is presented before the frame after it begins
-  m_posted.push_back({std::move(task), now ? m_frames : m_frames + 2, window, now});
-  // a message per task keeps them in order with the built-ins posted around them
-  ++m_messages;
+  m_posted.Post(std::move(task), now ? m_frames : m_frames + 2, window, now);
   m_windowManager.SendThreadMessage(CGUIMessage(GUI_MSG_QTUI_TASK, 0, 0));
 }
 
 void CGuilibBackend::RunMoves()
 {
-  // their messages find them gone and are dropped
-  while (!m_posted.empty() && m_posted.front().now && IsReady(m_posted.front()))
-  {
-    const std::function<void()> task = std::move(m_posted.front().run);
-    m_posted.pop_front();
-    task();
-  }
-}
-
-bool CGuilibBackend::IsReady(const Task& task) const
-{
-  return m_frames >= task.frame && !(task.window && m_windowManager.IsNested());
+  m_posted.RunMoves(m_frames, m_windowManager.IsNested());
 }
 
 bool CGuilibBackend::OnMessage(CGUIMessage& message)
@@ -1749,14 +1733,6 @@ bool CGuilibBackend::OnMessage(CGUIMessage& message)
   m_state->OnMessage(message);
   if (message.GetMessage() != GUI_MSG_QTUI_TASK)
     return false;
-  // dropped with the skin that posted them
-  if (m_messages > 0)
-    --m_messages;
-  // held back: TrackFrame() posts again
-  if (m_posted.empty() || !IsReady(m_posted.front()))
-    return true;
-  const std::function<void()> task = std::move(m_posted.front().run);
-  m_posted.pop_front();
-  task();
+  m_posted.Next(m_frames, m_windowManager.IsNested());
   return true;
 }
