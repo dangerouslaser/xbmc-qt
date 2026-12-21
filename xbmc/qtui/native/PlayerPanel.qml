@@ -252,9 +252,10 @@ Item {
     }
 
     // The title block: a clearlogo, or the title set large. Its size comes
-    // from one measure at 64 (widths scale with the size): 64 if it fits a
-    // line, else 40 if it about fits two, else 34; fitting a size instead
-    // would lay it out again and again.
+    // from one measure at 64 (widths scale with the size): the largest of
+    // 64, 48, 40 and 36 that fits a line, else two lines at 40 if it about
+    // fits them, else 34; fitting a size instead would lay it out again and
+    // again. One word too long for a line elides at 34.
     FontMetrics {
         id: titleMetrics
         font.family: Style.boldFont
@@ -353,9 +354,11 @@ Item {
             font.family: Style.boldFont
             font.bold: true
             readonly property real width64: titleMetrics.advanceWidth(text)
-            font.pixelSize: width64 <= width ? 64 : width64 * 40 / 64 <= 1.8 * width ? 40 : 34
-            maximumLineCount: 2
-            wrapMode: Text.Wrap
+            readonly property int line: [64, 48, 40, 36].find(size => width64 * size / 64 <= width) ?? 0
+            readonly property bool word: !/\s/.test(text.trim())
+            font.pixelSize: line || (!word && width64 * 40 / 64 <= 1.8 * width ? 40 : 34)
+            maximumLineCount: line || word ? 1 : 2
+            wrapMode: line || word ? Text.NoWrap : Text.Wrap
             elide: Text.ElideRight
             lineHeight: 0.92
             color: Style.text
