@@ -151,7 +151,8 @@ FocusScope {
 
         property int previousIndex: 0
         onCurrentIndexChanged: {
-            row.stepped(currentIndex - previousIndex)
+            if (!keep.holding)
+                row.stepped(currentIndex - previousIndex)
             previousIndex = currentIndex
             rest.restart()
             row.save()
@@ -208,6 +209,14 @@ FocusScope {
             }
             event.accepted = true
         }
+    }
+
+    KeepPlace {
+        id: keep
+        view: list
+        model: row.items
+        glide: glide
+        stride: row.stride
     }
 
     Glide {

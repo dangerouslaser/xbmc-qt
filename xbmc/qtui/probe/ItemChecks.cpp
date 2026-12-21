@@ -419,6 +419,51 @@ Item {
 }
 )QML";
 
+// A row of Home's, read again under focus: native/KeepPlace.qml puts focus and scroll back.
+const char* KEEP_PLACE_QML = R"QML(
+import QtQuick
+import Kodi
+import "file://NATIVE_DIR"
+
+Item {
+    id: root
+    property bool open
+
+    DirectoryModel { id: items; path: "test://keep" }
+
+    ListView {
+        id: list
+        width: 1000; height: 100
+        orientation: ListView.Horizontal
+        spacing: 20
+        model: items
+        cacheBuffer: 240
+        highlightRangeMode: ListView.NoHighlightRange
+        highlightFollowsCurrentItem: false
+        delegate: Item { width: 100; height: 100 }
+        add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 240 } }
+        displaced: Transition { NumberAnimation { properties: "x"; duration: 240 } }
+    }
+    Glide { id: glide; view: list; after: 140; instant: true }
+    KeepPlace { view: list; model: items; glide: glide; stride: 120 }
+
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name.startsWith("focus"))
+                list.currentIndex = Number(action.name.slice(5))
+            else if (action.name === "place")
+                Kodi.execute("log place=" + list.currentIndex + "|"
+                             + Math.round(list.contentX - list.originX) + "|"
+                             + items.keyAt(list.currentIndex))
+            else
+                return
+            action.accepted = true
+        }
+    }
+}
+)QML";
+
 std::vector<std::string> Logs(const CNativeBackend& backend, const std::string& name)
 {
   std::vector<std::string> values;
@@ -1186,6 +1231,89 @@ void RunMediaWindow(SProbe& probe, const std::string& dir)
   probe.settle();
 }
 
+// A row read again keeps its place as guilib's container does: focus on its item if the item
+// is still there, else on its position, and the row's first item where it was.
+void RunKeepPlace(SProbe& probe, const std::string& dir)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  constexpr int WINDOW = 721;
+
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP rows read again keep their place (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  std::string qml = KEEP_PLACE_QML;
+  qml.replace(qml.find("NATIVE_DIR"), 10, std::string(skin) + "/native");
+  WriteFile(dir + "/native/KeepPlaceRow.qml", qml.c_str());
+  host.SetSkinDir(dir);
+
+  auto& list = backend.lists["test://keep"];
+  const auto fill = [&](const std::vector<std::string>& names)
+  {
+    list.items.clear();
+    for (const std::string& name : names)
+    {
+      ItemData item;
+      item.label = name;
+      item.path = "test://keep/" + name;
+      item.key = item.path;
+      list.items.push_back(item);
+    }
+    ++list.generation;
+    probe.settle();
+  };
+  const auto place = [&]
+  {
+    backend.builtins.clear();
+    host.SendAction(NavKey::None, 1, "place");
+    const std::vector<std::string> logged = Logs(backend, "place");
+    return logged.empty() ? std::string() : logged.back();
+  };
+  std::vector<std::string> names;
+  for (int i = 0; i < 20; ++i)
+    names.push_back("k" + std::to_string(i));
+
+  fill({});
+  const bool opened = host.OpenWindow(WINDOW, "KeepPlaceRow");
+  probe.settle();
+  fill(names);
+  host.SendAction(NavKey::None, 1, "focus12");
+  probe.settle();
+  const std::string before = place();
+  const size_t bar = before.find('|');
+  const std::string edge = bar == std::string::npos ? "" : before.substr(bar, before.rfind('|') - bar);
+  const auto at = [&](int index) { return std::to_string(index) + edge + "|test://keep/" + names[index]; };
+  const bool focused = before == at(12);
+
+  // Gone, items inserted in front: focus stays where it was, the row starts where it did.
+  names.erase(names.begin() + 12);
+  names.insert(names.begin(), {"n0", "n1"});
+  fill(names);
+  const std::string stayed = place();
+  const bool stays = stayed == at(12);
+  // Every item another, as many: the same.
+  for (std::string& name : names)
+    name = "m" + name;
+  fill(names);
+  const std::string replaced = place();
+  const bool replacedStays = replaced == at(12);
+  // Kept, one item more in front: focus goes with it, the row starts where it did.
+  host.SendAction(NavKey::None, 1, "focus8");
+  probe.settle();
+  names.insert(names.begin(), "n2");
+  fill(names);
+  const std::string followed = place();
+  const bool follows = followed == at(9);
+  probe.check(opened && focused && follows && stays && replacedStays,
+              "a row read again keeps focus on its item, else on its place, and its first item",
+              before + " " + followed + " " + stayed + " " + replaced);
+  host.DestroyWindow(WINDOW);
+  probe.settle();
+}
+
 } // namespace
 
 // Views scrolled by native/Glide.qml survive their models changing under them.
@@ -1451,6 +1579,7 @@ void RunItems(SProbe& probe)
 
   RunMediaWindow(probe, dir);
   RunViewScroll(probe, dir);
+  RunKeepPlace(probe, dir);
 }
 
 } // namespace NATIVE_PROBE

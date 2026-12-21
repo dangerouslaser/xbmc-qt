@@ -49,6 +49,18 @@ Item {
         }
     }
 
+    // Puts the view at once where it was before its model changed.
+    function place(to) {
+        behavior.enabled = false
+        target = to
+        position = to
+        behavior.enabled = true
+        if (vertical)
+            view.contentY = to
+        else
+            view.contentX = to
+    }
+
     function follow(now) {
         const item = view ? view.currentItem : null
         if (!item)
