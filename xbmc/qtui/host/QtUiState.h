@@ -795,6 +795,8 @@ public:
 
   void AddList(int handle, CItemListModel* model);
   void RemoveList(int handle);
+  //! Read list \p handle now if it waits (CItemListModel::readOrder).
+  void ReadWaiting(int handle);
   void AddMediaWindow(int handle, CMediaWindow* window);
   void RemoveMediaWindow(int handle);
   void AddTv(int handle, CTvModel* model);
@@ -823,6 +825,8 @@ public:
 
 private:
   void Apply(const StateBatch& batch);
+  //! Of the lists that waited since an earlier frame, read the one of lowest order.
+  void ReadNextWaiting();
   void FlushSubscriptions();
   StateValue Watch(const StateKey& key);
 
@@ -861,6 +865,13 @@ private:
 
   std::map<int, QPointer<CTvModel>> m_tvs;
   std::map<int, QPointer<CItemListModel>> m_lists;
+  struct WaitingList
+  {
+    ListState state; //!< the newest
+    uint64_t since; //!< m_frames when it began to wait
+  };
+  std::map<int, WaitingList> m_waiting;
+  uint64_t m_frames{0};
   std::map<int, QPointer<CMediaWindow>> m_mediaWindows;
   std::map<int, QPointer<CMediaItem>> m_detailRequests;
   std::vector<QPointer<CMediaItem>> m_detailsLater; //!< asked between rendezvous, for the next

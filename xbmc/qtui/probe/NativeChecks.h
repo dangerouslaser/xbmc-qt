@@ -41,6 +41,7 @@ public:
   };
 
   std::map<std::string, List> lists; //!< by path
+  std::vector<std::string> listReads; //!< the path of each GetListItems()
   std::vector<std::tuple<std::string, int, int>> actions; //!< path, row, action id
   std::map<std::string, KODI::QTUI::ItemDetails> details; //!< by item key
   std::vector<KODI::QTUI::RowUpdate> rowUpdates; //!< sent with the next batch

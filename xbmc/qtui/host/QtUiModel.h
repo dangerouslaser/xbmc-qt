@@ -43,6 +43,12 @@ class CItemListModel : public QAbstractListModel
   Q_PROPERTY(int count READ count NOTIFY countChanged)
   //! Changes when infoLater() has new answers.
   Q_PROPERTY(int infoRevision READ infoRevision NOTIFY infoRevisionChanged)
+  /*!
+   * While above 0, the list changed is read in a later update, one list an update, those of
+   * lower order first; at 0 (the default) it is read in the update it changed. Set back to 0,
+   * a list still waiting is read at once.
+   */
+  Q_PROPERTY(int readOrder READ readOrder WRITE setReadOrder NOTIFY readOrderChanged)
 
 public:
   enum Role
@@ -79,6 +85,8 @@ public:
    */
   Q_INVOKABLE QString infoLater(int row, const QString& label);
   int infoRevision() const { return m_infoRevision; }
+  int readOrder() const { return m_readOrder; }
+  void setReadOrder(int order);
   /*!
    * \brief Do what an action does to the row's item.
    * \param action an action's name in Kodi's keymaps ("select", "play", "info",
@@ -92,6 +100,11 @@ public:
 
   //! The list's state, as the backend's batch carries it: the rows are fetched when they changed.
   virtual void ApplyState(const ListState& state);
+  //! Whether \p state waits for a later update (readOrder())
+  bool Waits(const ListState& state) const
+  {
+    return m_readOrder > 0 && state.generation != 0 && state.generation != m_state.generation;
+  }
   /*!
    * \brief Rows changed in place, in the order they came: one dataChanged() per run of adjacent
    * rows, and the items and the current row brought up to date once.
@@ -108,6 +121,7 @@ public:
 Q_SIGNALS:
   void countChanged();
   void infoRevisionChanged();
+  void readOrderChanged();
 
 protected:
   //! The rows are those of the backend's list \p handle from now on (-1: none); kept until fetched.
@@ -157,6 +171,7 @@ private:
   const std::unordered_map<std::string, int>* m_backendRow{nullptr};
   bool m_infoScheduled{false};
   int m_infoRevision{0};
+  int m_readOrder{0};
 };
 
 /*!

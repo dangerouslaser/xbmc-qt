@@ -210,6 +210,7 @@ int CNativeBackend::HandleOf(const std::string& path) const
 
 std::vector<ItemRow> CNativeBackend::GetListItems(int handle)
 {
+  listReads.push_back(m_handles[handle]);
   const List& list = lists[m_handles[handle]];
   return {list.items.begin(), list.items.end()};
 }

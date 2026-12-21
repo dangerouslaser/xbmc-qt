@@ -193,6 +193,24 @@ void CItemListModel::ApplyState(const ListState& state)
     Apply(backend->GetListItems(m_handle));
 }
 
+void CItemListModel::setReadOrder(int order)
+{
+  if (order == m_readOrder)
+    return;
+  m_readOrder = order;
+  Q_EMIT readOrderChanged();
+  if (order > 0 || m_handle < 0)
+    return;
+  const auto read = [handle = m_handle]
+  {
+    if (CStateHub* hub = CStateHub::Instance())
+      hub->ReadWaiting(handle);
+  };
+  IBackend* backend = Backend();
+  if (!backend || !backend->Later(read))
+    read();
+}
+
 void CItemListModel::ApplyFetched(const ListState& state, std::vector<ItemRow>&& rows)
 {
   m_state = state;

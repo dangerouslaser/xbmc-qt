@@ -873,7 +873,9 @@ void CStateHub::Update(int64_t nowMs)
   m_inUpdate = true;
   const auto start = m_statsEnabled ? std::chrono::steady_clock::now()
                                     : std::chrono::steady_clock::time_point{};
+  const bool frame = nowMs != m_now;
   m_now = nowMs;
+  m_frames += frame;
   ++m_stats.frames;
   FlushSubscriptions();
   if (m_backend && m_backend->TakeStateChanges(m_batch))
@@ -883,6 +885,8 @@ void CStateHub::Update(int64_t nowMs)
     Apply(m_batch);
   }
   m_batch.Clear();
+  if (frame)
+    ReadNextWaiting();
   m_player->Advance(nowMs);
   m_inUpdate = false;
 
@@ -977,7 +981,13 @@ void CStateHub::Apply(const StateBatch& batch)
   for (const auto& [handle, state] : batch.lists)
   {
     auto it = m_lists.find(handle);
-    if (it != m_lists.end() && it->second)
+    if (it == m_lists.end() || !it->second)
+      continue;
+    if (auto waiting = m_waiting.find(handle); waiting != m_waiting.end())
+      waiting->second.state = state;
+    else if (it->second->Waits(state))
+      m_waiting.emplace(handle, WaitingList{state, m_frames});
+    else
       it->second->ApplyState(state);
   }
   for (const auto& [handle, state] : batch.mediaWindows)
@@ -1122,6 +1132,34 @@ void CStateHub::AddList(int handle, CItemListModel* model)
 void CStateHub::RemoveList(int handle)
 {
   m_lists.erase(handle);
+  m_waiting.erase(handle);
+}
+
+void CStateHub::ReadWaiting(int handle)
+{
+  auto waiting = m_waiting.extract(handle);
+  if (!waiting)
+    return;
+  if (auto it = m_lists.find(handle); it != m_lists.end() && it->second)
+    it->second->ApplyState(waiting.mapped().state);
+}
+
+void CStateHub::ReadNextWaiting()
+{
+  int next = -1;
+  int order = 0;
+  for (const auto& [handle, waiting] : m_waiting)
+  {
+    const auto it = m_lists.find(handle);
+    const int its = it != m_lists.end() && it->second ? it->second->readOrder() : 0;
+    if (waiting.since < m_frames && (next < 0 || its < order))
+    {
+      next = handle;
+      order = its;
+    }
+  }
+  if (next >= 0)
+    ReadWaiting(next);
 }
 
 void CStateHub::AddMediaWindow(int handle, CMediaWindow* window)

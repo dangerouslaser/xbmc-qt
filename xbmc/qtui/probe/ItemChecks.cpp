@@ -465,6 +465,34 @@ Item {
 }
 )QML";
 
+// Three lists read in their own order: w0 as it changes, w2 and then w1 in later updates.
+const char* READ_ORDER_QML = R"QML(
+import QtQuick
+import Kodi
+
+Item {
+    id: root
+    property bool open
+
+    DirectoryModel { id: w0; path: "test://w0" }
+    DirectoryModel { id: w1; path: "test://w1"; readOrder: 2 }
+    DirectoryModel { id: w2; path: "test://w2"; readOrder: 1 }
+
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name === "now1")
+                w1.readOrder = 0
+            else if (action.name === "counts")
+                Kodi.execute("log counts=" + w0.count + "|" + w1.count + "|" + w2.count)
+            else
+                return
+            action.accepted = true
+        }
+    }
+}
+)QML";
+
 std::vector<std::string> Logs(const CNativeBackend& backend, const std::string& name)
 {
   std::vector<std::string> values;
@@ -1354,6 +1382,88 @@ void RunKeepPlace(SProbe& probe, const std::string& dir)
   probe.settle();
 }
 
+// A list with a read order above 0 is read in a later update, one list an update, lowest
+// order first, once, with the newest state; set back to 0, at once.
+void RunReadOrder(SProbe& probe, const std::string& dir)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  constexpr int WINDOW = 722;
+
+  WriteFile(dir + "/native/ReadOrderLists.qml", READ_ORDER_QML);
+  host.SetSkinDir(dir);
+  const auto fill = [&](const std::string& path, int items)
+  {
+    auto& list = backend.lists[path];
+    list.items.clear();
+    for (int i = 0; i < items; ++i)
+      list.items.push_back(Row(i));
+    ++list.generation;
+  };
+  const auto counts = [&]
+  {
+    backend.builtins.clear();
+    host.SendAction(NavKey::None, 1, "counts");
+    const std::vector<std::string> logged = Logs(backend, "counts");
+    return logged.empty() ? std::string() : logged.back();
+  };
+  const auto all = [&](int items)
+  {
+    for (const char* path : {"test://w0", "test://w1", "test://w2"})
+      fill(path, items);
+  };
+  const auto reads = [&] { return Join(backend.listReads); };
+
+  all(1);
+  const bool opened = host.OpenWindow(WINDOW, "ReadOrderLists");
+  probe.settle();
+  const std::string first = counts();
+
+  // Each list in turn, an update each.
+  backend.listReads.clear();
+  all(2);
+  std::string steps;
+  for (int frame = 0; frame < 4; ++frame)
+  {
+    probe.advance(16);
+    steps += reads();
+  }
+  const bool inTurn =
+      steps == "[test://w0][test://w0,test://w2][test://w0,test://w2,test://w1]"
+               "[test://w0,test://w2,test://w1]";
+  probe.check(opened && first == "1|1|1" && inTurn && counts() == "2|2|2",
+              "lists that wait are read an update after another, lowest order first",
+              first + " " + steps);
+
+  // Changed again while waiting: read once, as it is now.
+  backend.listReads.clear();
+  all(3);
+  probe.advance(16);
+  fill("test://w1", 4);
+  fill("test://w2", 5);
+  probe.settle();
+  const std::string once = reads();
+  const std::string newest = counts();
+  probe.check(once == "[test://w0,test://w2,test://w1]" && newest == "3|4|5",
+              "a list changed again while it waits is read once, as it is now", once + " " + newest);
+
+  // Back to order 0 while waiting: read at once, before the next update.
+  backend.listReads.clear();
+  all(6);
+  probe.advance(16);
+  host.SendAction(NavKey::None, 1, "now1");
+  const std::string atOnce = reads();
+  probe.settle();
+  probe.check(atOnce == "[test://w0,test://w1]" && reads() == "[test://w0,test://w1,test://w2]" &&
+                  counts() == "6|6|6",
+              "a list that waits is read at once when its order goes back to 0", atOnce);
+
+  host.DestroyWindow(WINDOW);
+  probe.settle();
+  for (const char* path : {"test://w0", "test://w1", "test://w2"})
+    backend.lists.erase(path);
+}
+
 } // namespace
 
 // Views scrolled by native/Glide.qml survive their models changing under them.
@@ -1620,6 +1730,7 @@ void RunItems(SProbe& probe)
   RunMediaWindow(probe, dir);
   RunViewScroll(probe, dir);
   RunKeepPlace(probe, dir);
+  RunReadOrder(probe, dir);
 }
 
 } // namespace NATIVE_PROBE
