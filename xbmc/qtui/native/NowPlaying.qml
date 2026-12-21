@@ -37,11 +37,14 @@ FocusScope {
         }
     }
     function hold(now) {
-        for (const key of ["item", "channel"]) {
-            if (JSON.stringify(card[key]) !== JSON.stringify(now[key]))
-                card[key] = now[key]
+        // Going, it keeps what it showed.
+        if (now.shown) {
+            for (const key of ["item", "channel"]) {
+                if (JSON.stringify(card[key]) !== JSON.stringify(now[key]))
+                    card[key] = now[key]
+            }
+            isLive = now.isLive
         }
-        isLive = now.isLive
         shown = now.shown
     }
     function follow() {
