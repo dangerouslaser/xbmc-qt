@@ -474,8 +474,9 @@ own (stepped, held keys stepping further, made once the keys rest); Kodi's
 own seeking (keys in full screen) is drawn by the seek bar from
 `seekTarget`. The seek bar is empty while the OSD is up, as the OSD has a
 bar of its own, and under the player information. The OSD in turn stands
-down while bookmarks or the player information are open, as the skin hides
-its bar under them, and comes back when they close. Both follow playback time only while shown, so neither
+down under the dialogs the skin hides its bar for (its settings panels, the
+slider, bookmarks, the player information, the channel list and guide), and
+comes back when they close with its focus where it was. Both follow playback time only while shown, so neither
 costs a frame while closed. The OSD is native for all but a recording
 (`qtui-when`); for live TV it adds a strip of the playing channel's group
 over the bar, the programme and the timeshift buffer on one bar, and

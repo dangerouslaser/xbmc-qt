@@ -27,16 +27,12 @@ FocusScope {
     // Open and close transition, 0..1.
     property real appear: 0
 
-    // as the skin hides its bar under them: dialogs that sit where it does
-    WindowStatus {
-        id: bookmarksWindow
-        window: "videobookmarks"
+    // the dialogs the skin hides its bar under, opened from the OSD or over it
+    InfoBool {
+        id: standDown
+        expression: "Window.IsVisible(SliderDialog) | Window.IsVisible(1110) | Window.IsVisible(osdaudiosettings) | Window.IsVisible(osdvideosettings) | Window.IsVisible(VideoBookmarks) | Window.IsVisible(playerprocessinfo) | Window.IsVisible(osdcmssettings) | Window.IsVisible(PVROSDChannels) | Window.IsVisible(pvrchannelguide)"
     }
-    WindowStatus {
-        id: processInfoWindow
-        window: "playerprocessinfo"
-    }
-    readonly property bool shown: open && !bookmarksWindow.visible && !processInfoWindow.visible
+    readonly property bool shown: open && !standDown.value
 
     onOpenChanged: {
         if (open) {
