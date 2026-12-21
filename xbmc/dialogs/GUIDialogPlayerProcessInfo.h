@@ -23,9 +23,15 @@ public:
   void OnInitWindow() override;
   void OnDeinitWindow(int nextWindowID) override;
   void Process(unsigned int currentTime, CDirtyRegionList& dirtyregions) override;
+#if defined(HAVE_QTUI) && defined(HAVE_DVBRIDGE)
+  void DoProcess(unsigned int currentTime, CDirtyRegionList& dirtyregions) override;
+#endif
 
 private:
 #ifdef HAVE_DVBRIDGE
+  //! The DV.* properties, every 500 ms while the stream's telemetry is observed.
+  //! \return true if they were set
+  bool UpdateProperties(unsigned int currentTime);
   DVBRIDGE::RenderUsage m_renderUsage;
 #endif
   unsigned int m_nextRefresh{0};

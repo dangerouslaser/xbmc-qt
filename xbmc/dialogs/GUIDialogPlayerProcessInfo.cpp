@@ -10,6 +10,11 @@
 
 #include "input/actions/Action.h"
 #include "input/actions/ActionIDs.h"
+#ifdef HAVE_QTUI
+#include "ServiceBroker.h"
+#include "guilib/GUIComponent.h"
+#include "guilib/GUIWindowManager.h"
+#endif
 #ifdef HAVE_DVBRIDGE
 #include "DVPixelFormat.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVOutputSettings.h"
@@ -57,9 +62,9 @@ void CGUIDialogPlayerProcessInfo::OnDeinitWindow(int nextWindowID)
   CGUIDialog::OnDeinitWindow(nextWindowID);
 }
 
-void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegionList& dirtyregions)
-{
 #ifdef HAVE_DVBRIDGE
+bool CGUIDialogPlayerProcessInfo::UpdateProperties(unsigned int currentTime)
+{
   const bool refresh = DVBRIDGE::StreamTelemetry::observing.load() && currentTime >= m_nextRefresh;
   if (refresh)
   {
@@ -134,6 +139,14 @@ void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegion
         data.maxMaster, data.minMaster / 10000.0) : "N/A");
     SetProperty("DV.CLL", metadata && data.l6 ? StringUtils::Format("{} | {} nits", data.maxCLL, data.maxFALL) : "N/A");
   }
+  return refresh;
+}
+#endif
+
+void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegionList& dirtyregions)
+{
+#ifdef HAVE_DVBRIDGE
+  const bool refresh = UpdateProperties(currentTime);
 #endif
   CGUIDialog::Process(currentTime, dirtyregions);
 #ifdef HAVE_DVBRIDGE
@@ -161,6 +174,17 @@ void CGUIDialogPlayerProcessInfo::Process(unsigned int currentTime, CDirtyRegion
   }
 #endif
 }
+
+#if defined(HAVE_QTUI) && defined(HAVE_DVBRIDGE)
+void CGUIDialogPlayerProcessInfo::DoProcess(unsigned int currentTime,
+                                            CDirtyRegionList& dirtyregions)
+{
+  // a native window is not processed, but its QML shows these properties
+  if (m_active && CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+    UpdateProperties(currentTime);
+  CGUIDialog::DoProcess(currentTime, dirtyregions);
+}
+#endif
 
 bool CGUIDialogPlayerProcessInfo::OnAction(const CAction &action)
 {
