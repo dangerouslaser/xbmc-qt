@@ -561,9 +561,11 @@ alone.
 A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
 window opens and whenever its view is given items, and the window's
-converted QML is shown otherwise (`native/MyVideoNav.qml`: movie lists
-and every level of the movie library; `native/DialogVideoInfo.qml`: a
-library film, show, season, episode or set).
+converted QML is shown otherwise (`native/MyVideoNav.qml`: every level of
+the Videos window but music videos and add-on directories without library
+content, a folder of files as rows of `EpisodeRow`;
+`native/DialogVideoInfo.qml`: a library film, show, season, episode or
+set).
 
 Native roots share one engine, so QML singletons of `native/` are shared
 between windows. `Handoff` passes an image from one window to the next:

@@ -1,4 +1,4 @@
-// qtui-when: Container.Content(movies) | Container.Content(tvshows) | Container.Content(seasons) | Container.Content(episodes) | String.StartsWith(Container.FolderPath,videodb://movies/) | String.StartsWith(Container.FolderPath,library://video/movies/) | String.StartsWith(Container.FolderPath,videodb://tvshows/) | String.StartsWith(Container.FolderPath,library://video/tvshows/)
+// qtui-when: !String.StartsWith(Container.FolderPath,plugin://) + !Container.Content(musicvideos) + !String.StartsWith(Container.FolderPath,videodb://musicvideos/) + !String.StartsWith(Container.FolderPath,library://video/musicvideos/) | Container.Content(movies) | Container.Content(tvshows) | Container.Content(seasons) | Container.Content(episodes)
 import QtQuick
 import Kodi
 
@@ -8,8 +8,10 @@ import Kodi
 // or as a wall of posters, dense, the focused one named above it. A
 // season's episodes as a list of rows beside its poster. Going into a show
 // or a season and back, its poster flies to where the next level shows it.
-// Other levels (the library's nodes, genres, years, actors) as cards under
-// the focused one's name. Kodi's media window
+// Other levels (the library's nodes, genres, years, actors, the Videos
+// menu, the sources, the add-ons) as cards under the focused one's name. A
+// folder of files as rows of the season's kind, the focused one beside
+// them. Kodi's media window
 // stays the controller: it lists, sorts and filters, opens, plays and goes
 // back; this shows its items, moves its selection, and offers its options
 // in a blade from the left.
@@ -54,7 +56,7 @@ FocusScope {
     // Offers the focused item to a window opened over the library.
     function offerFocused() {
         const child = wall ? wall.itemAtIndex(media.currentIndex) : null
-        const art = child ? (nav.episodes ? child.still : child.artwork) : null
+        const art = child ? (nav.rows ? child.still : child.artwork) : null
         if (!art || !child.image)
             return
         Handoff.offer(child.key, child.image, art.mapToItem(null, 0, 0, art.width, art.height),
@@ -190,6 +192,8 @@ FocusScope {
     property string awaitedLabel
     property var awaitedShape: null
     readonly property bool awaiting: media.loading && media.loadingPath !== "" && frontLevel === null
+    // a folder's rows: they, not the hero, show what is coming
+    readonly property bool awaitingRows: awaiting && awaitedShape !== null && awaitedShape.files
 
     function loadingChanged() {
         if (media.loading) {
@@ -224,7 +228,8 @@ FocusScope {
             openedSet = { id: String(it.dbId), plot: it.plot || "", clearlogo: it.art.clearlogo || "" }
         awaitedLabel = navigation === MediaWindow.Down ? Style.plainLabel(it.label) : ""
         const kinds = { tvshow: "seasons", season: "episodes", set: "movies" }
-        awaitedShape = navigation === MediaWindow.Down ? shapeOf(kinds[it.mediaType] || "", 0, "") : null
+        awaitedShape = navigation === MediaWindow.Down
+                       ? shapeOf(kinds[it.mediaType] || "", 0, kinds[it.mediaType] ? "" : it.path || "") : null
         drill.begin(navigation)
     }
 
@@ -256,25 +261,31 @@ FocusScope {
     readonly property real episodesTop: 176
     // How a level of that content, view and path is laid out.
     function shapeOf(content, viewId, path) {
-        const showcase = ["movies", "sets", "tvshows", "seasons"].includes(content)
         const episodes = content === "episodes"
+        // a folder of files (a source's, even one the library scanned, or a
+        // playlist folder's), not the library's or Kodi's own nodes, nor a
+        // smart playlist, which lists the library
+        const files = !episodes && path !== "" && !/^(videodb|library|addons|sources|plugin):\/\//.test(path)
+                      && !/\.xsp\/?$/i.test(path)
+        const showcase = !files && ["movies", "sets", "tvshows", "seasons"].includes(content)
+        const rows = episodes || files
         // a set's films (videodb://movies/sets/<id>/), under the set's hero
         const set = /^videodb:\/\/movies\/sets\/(\d+)\//.exec(path)
         const setId = content === "movies" && set ? set[1] : ""
         const found = layouts.find(l => l.ids.includes(viewId))
-        const layout = episodes ? "Episodes" : !showcase ? "Cards" : found ? found.name : "Showcase"
+        const layout = episodes ? "Episodes" : files ? "Rows" : !showcase ? "Cards" : found ? found.name : "Showcase"
         const dense = layout === "Wall"
         // each film's year under it
         const captioned = setId !== "" && !dense
-        const tileSize = episodes ? Qt.size(1180, 184) : dense ? Qt.size(172, 258)
+        const tileSize = episodes ? Qt.size(1180, 184) : files ? Qt.size(1180, 112) : dense ? Qt.size(172, 258)
                          : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
         return {
-            showcase: showcase, episodes: episodes, setId: setId, layout: layout, dense: dense,
-            captioned: captioned, heroless: dense || episodes, tileSize: tileSize,
-            columns: episodes ? 1 : dense ? 9 : showcase ? 8 : 5,
-            gap: episodes ? 0 : dense ? 20 : Style.gap,
-            wallTop: episodes ? episodesTop : dense ? 156 : 452,
-            rowHeight: tileSize.height + (episodes ? 16 : dense ? 24 : 30) + (captioned ? 34 : 0)
+            showcase: showcase, episodes: episodes, files: files, rows: rows, setId: setId, layout: layout,
+            dense: dense, captioned: captioned, heroless: dense || rows, tileSize: tileSize,
+            columns: rows ? 1 : dense ? 9 : showcase ? 8 : 5,
+            gap: rows ? 0 : dense ? 20 : Style.gap,
+            wallTop: rows ? episodesTop : dense ? 156 : 452,
+            rowHeight: tileSize.height + (episodes ? 16 : files ? 12 : dense ? 24 : 30) + (captioned ? 34 : 0)
         }
     }
     // The level in front's.
@@ -282,6 +293,7 @@ FocusScope {
                                             : shapeOf("", 0, "")
     readonly property bool showcase: shape.showcase
     readonly property bool episodes: shape.episodes
+    readonly property bool rows: shape.rows
     readonly property string setId: shape.setId
     readonly property bool inSet: setId !== ""
     readonly property bool captioned: shape.captioned
@@ -562,8 +574,8 @@ FocusScope {
             textArea: {
                 if (nav.lent)
                     return Handoff.textArea
-                const panel = nav.frontView ? nav.frontView.seasonPanel : null
-                if (nav.episodes && panel)
+                const panel = nav.frontView ? (nav.episodes ? nav.frontView.seasonPanel : nav.frontView.filePanel) : null
+                if (nav.rows && panel)
                     return Qt.rect(0, 0, (panel.x + panel.width) / width, (panel.y + panel.height) / height)
                 if (nav.dense) {
                     const right = Math.max(heading.x + heading.contentWidth,
@@ -579,7 +591,7 @@ FocusScope {
             }
             clockArea: Qt.rect(clock.x / width, clock.y / height, clock.width / width, clock.height / height)
             // the episodes' rows
-            headerArea: nav.episodes && nav.frontView
+            headerArea: nav.rows && nav.frontView
                         ? Qt.rect(nav.frontView.wall.x / width, nav.frontView.wall.y / height,
                                   nav.frontView.wall.width / width, 1 - nav.frontView.wall.y / height)
                         : Qt.rect(0, 0, 0, 0)
@@ -594,7 +606,7 @@ FocusScope {
         visible: !nav.stale
         text: nav.awaiting ? nav.awaitedLabel
               : !nav.shownLevel ? ""
-              : Style.plainLabel(nav.shownLevel.label) + (nav.shownLevel.count > 0 ? "  ·  " + nav.shownLevel.count : "")
+              : (Style.plainLabel(nav.shownLevel.label) || Kodi.localize(3)) + (nav.shownLevel.count > 0 ? "  ·  " + nav.shownLevel.count : "")
         font.family: Style.font
         font.pixelSize: 26
         color: "#d8f0f0f0"
@@ -673,7 +685,7 @@ FocusScope {
         height: nav.wallTop - 28 - y
         // kept where it is not shown: it may have a change of item pending
         active: nav.released < 3
-        visible: !nav.stale && !nav.heroless
+        visible: !nav.stale && !nav.heroless && !nav.awaitingRows
         opacity: nav.shown
         sourceComponent: Hero {
             item: nav.heroless ? null : nav.heroItem
@@ -681,6 +693,21 @@ FocusScope {
             direction: nav.direction
             repeating: nav.repeating || nav.fast
         }
+    }
+
+    // A list of Kodi's with nothing in it (no video add-ons): that it is empty,
+    // where the hero would name the focused one.
+    Text {
+        x: 96
+        y: nav.wallTop - 28 - height
+        visible: !nav.stale && !nav.awaiting && !media.loading && !nav.showcase && !nav.rows
+                 && nav.shownLevel !== null && nav.shownLevel.count === 0
+        opacity: nav.shown
+        text: Kodi.localize(504)
+        font.family: Style.boldFont
+        font.bold: true
+        font.pixelSize: 64
+        color: Style.dimText
     }
 
     // The image a tile shows, for the drill.
@@ -708,9 +735,9 @@ FocusScope {
 
     Item {
         id: progress
-        x: 96
-        y: nav.wallTop - 18
-        width: nav.width - 192
+        x: nav.awaitingRows ? nav.width - 96 - nav.awaitedShape.tileSize.width : 96
+        y: (nav.awaitingRows ? nav.awaitedShape.wallTop : nav.wallTop) - 18
+        width: nav.width - 96 - x
         height: 3
         visible: nav.progressShown
         clip: true
@@ -751,13 +778,13 @@ FocusScope {
         Behavior on opacity { NumberAnimation { duration: Style.quick } }
 
         Repeater {
-            model: placeholder.visible ? placeholder.shape.columns * (placeholder.shape.episodes ? 4 : 2) : 0
+            model: placeholder.visible ? placeholder.shape.columns * (placeholder.shape.rows ? 4 : 2) : 0
             delegate: Rectangle {
                 required property int index
                 readonly property var shape: placeholder.shape
                 readonly property real cell: shape.tileSize.width + shape.gap
 
-                x: (shape.episodes ? nav.width - 96 - cell : (nav.width - shape.columns * cell + shape.gap) / 2)
+                x: (shape.rows ? nav.width - 96 - cell : (nav.width - shape.columns * cell + shape.gap) / 2)
                    + index % shape.columns * cell
                 y: shape.wallTop + Math.floor(index / shape.columns) * shape.rowHeight
                 width: shape.tileSize.width
@@ -795,7 +822,7 @@ FocusScope {
         forTilesOnScreen((child, x, y) => tiles.push({
             key: child.key, x: x, y: y, width: child.width, height: child.height,
             opacity: wall.fade(child) * wall.opacity,
-            kind: nav.episodes ? "episode" : nav.showcase ? "poster" : "category",
+            kind: nav.rows ? "episode" : nav.showcase ? "poster" : "category",
             label: child.label, art: child.art, lit: child.lit,
             resumePercent: child.resumePercent || 0, mediaType: child.mediaType || "",
             playCount: child.playCount || 0, totalEpisodes: child.totalEpisodes || 0,
@@ -805,7 +832,8 @@ FocusScope {
             season: child.season === undefined ? -1 : child.season,
             episode: child.episode === undefined ? -1 : child.episode,
             duration: child.duration || 0, rating: child.rating || 0, item: child.item || null,
-            nextUp: !!child.nextUp, seasonShown: !!child.seasonShown, showShown: !!child.showShown
+            nextUp: !!child.nextUp, seasonShown: !!child.seasonShown, showShown: !!child.showShown,
+            detail: child.detail || "", icon: child.icon || "", folder: !!child.folder
         }))
         return tiles
     }
@@ -986,6 +1014,9 @@ FocusScope {
                         nextUp: tile.nextUp
                         seasonShown: tile.seasonShown
                         showShown: tile.showShown
+                        detail: tile.detail
+                        icon: tile.icon || Style.typeIcon("episode")
+                        folder: tile.folder
                         width: shadowTile.width
                         height: shadowTile.height
                     }
@@ -1095,6 +1126,7 @@ FocusScope {
             readonly property bool focused: nav.activeFocus && (front || level.live && nav.frontLevel === null)
             readonly property alias wall: wall
             readonly property Item seasonPanel: panel.item
+            readonly property Item filePanel: filesPanel.item
             // 0..1, how far it is in; how it came or went
             property real presence: 0
             property int motion: MediaWindow.Jump
@@ -1259,6 +1291,69 @@ FocusScope {
         }
 
 
+        // Beside a folder's rows, the focused one: its picture, its whole name
+        // and what Kodi says of it; in an empty folder, that it is empty.
+        Loader {
+            id: filesPanel
+            active: levelView.shape.files
+            visible: !nav.stale
+            opacity: nav.shown
+            sourceComponent: Column {
+                readonly property var it: levelView.level.live ? media.current
+                                                               : levelView.level.itemAt(levelView.level.currentIndex)
+                readonly property bool shown: !!it && !!it.key && levelView.level.currentIndex >= 0
+                readonly property bool empty: levelView.level.count === 0
+
+                x: 96
+                y: nav.episodesTop
+                width: 480
+                spacing: 18
+                visible: shown || empty
+
+                Artwork {
+                    width: 480
+                    height: 270
+                    radius: 0
+                    source: parent.shown ? parent.it.art.thumb || parent.it.art.fanart || "" : ""
+                    fallbackIcon: !parent.shown ? "DefaultFolder.png"
+                                  : parent.it.art.icon || (parent.it.isFolder ? "DefaultFolder.png" : "DefaultVideo.png")
+                    progress: parent.shown && parent.it.resumePercent > 0 ? parent.it.resumePercent / 100 : -1
+                }
+                Text {
+                    width: parent.width
+                    text: parent.shown ? Style.plainLabel(parent.it.label) : Kodi.localize(504)
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                    font.family: Style.boldFont
+                    font.bold: true
+                    font.pixelSize: 34
+                    color: Style.text
+                }
+                Text {
+                    width: parent.width
+                    visible: text !== ""
+                    text: {
+                        const it = parent.it
+                        if (!parent.shown)
+                            return ""
+                        const parts = []
+                        if (it.duration > 0)
+                            parts.push(Math.round(it.duration / 60) + " min")
+                        if (it.label2)
+                            parts.push(it.label2)
+                        if (it.playCount > 0 && it.resumePercent <= 0)
+                            parts.push(Kodi.localize(16102))
+                        return parts.join("  ·  ")
+                    }
+                    elide: Text.ElideRight
+                    font.family: Style.font
+                    font.pixelSize: 25
+                    color: "#d8f0f0f0"
+                }
+            }
+        }
+
         // The season the episodes are of: its poster (where the drill lands),
         // its show, how much of it is watched and what is next.
         Loader {
@@ -1389,7 +1484,7 @@ FocusScope {
                 readonly property bool gliding: speed.running
                 readonly property int pageRows: Math.max(1, (shape.heroless ? Math.floor : Math.round)((nav.height - shape.wallTop) / shape.rowHeight))
 
-                x: shape.episodes ? nav.width - 96 - cellWidth : (nav.width - shape.columns * cellWidth + shape.gap) / 2
+                x: shape.rows ? nav.width - 96 - cellWidth : (nav.width - shape.columns * cellWidth + shape.gap) / 2
                 y: shape.heroless ? shape.wallTop : shape.wallTop - shape.rowHeight
                 width: shape.columns * cellWidth
                 height: nav.height - y
@@ -1409,7 +1504,7 @@ FocusScope {
                 currentIndex: -1
                 keyNavigationEnabled: false
                 model: level
-                delegate: shape.episodes ? episodeRow : shape.showcase ? poster : category
+                delegate: shape.rows ? episodeRow : shape.showcase ? poster : category
 
                 // Where contentY is headed, from the first row: the focused row a row
                 // below the top. The first row is not always at 0: rows rearranged
@@ -1631,6 +1726,8 @@ FocusScope {
                         id: episodeTile
 
                         required property string key
+                        required property string label2
+                        required property bool isFolder
 
                         // as the posters'
                         property bool taken: false
@@ -1658,10 +1755,16 @@ FocusScope {
 
                         // a re-sort can give this row another item at the same index
                         item: {
+                            if (!wall.shape.episodes)
+                                return null
                             key; wall.level.infoRevision
                             return { premiered: wall.level.infoLater(index, "ListItem.Premiered"),
                                      plot: wall.level.infoLater(index, "ListItem.Plot") }
                         }
+                        detail: wall.shape.files ? label2 : ""
+                        icon: wall.shape.files ? art.icon || (isFolder ? "DefaultFolder.png" : "DefaultVideo.png")
+                                               : Style.typeIcon("episode")
+                        folder: wall.shape.files && isFolder
                         nextUp: index === levelView.episodeState.next
                         seasonShown: levelView.episodeState.seasons > 1
                         showShown: levelView.episodeState.shows > 1

@@ -4,7 +4,9 @@ import Kodi
 // An episode as a row of a season's list: its still, with its resume point
 // and a check once watched; its number and title, running time, first
 // aired, rating and the start of its plot. The episode to watch next is
-// marked.
+// marked. A file or a folder outside the library is a row of the same kind:
+// its thumbnail or icon, its name, its running time and what Kodi says of
+// it (its size or date); a folder ends in a chevron.
 Item {
     id: row
 
@@ -27,6 +29,10 @@ Item {
     // Episodes of more than one season, or of more than one show.
     property bool seasonShown: false
     property bool showShown: false
+    // Outside the library: Kodi's second label, the icon without a picture.
+    property string detail
+    property string icon: Style.typeIcon("episode")
+    property bool folder: false
 
     readonly property string image: art.thumb || art.landscape || art.fanart || ""
     readonly property alias still: still
@@ -59,7 +65,7 @@ Item {
         height: parent.height
         radius: 0
         source: row.admits() ? row.image : ""
-        fallbackIcon: row.admits() ? Style.typeIcon("episode") : ""
+        fallbackIcon: row.admits() ? row.icon : ""
         progress: row.resumePercent > 0 ? row.resumePercent / 100 : -1
 
         Rectangle {
@@ -79,9 +85,23 @@ Item {
         }
     }
 
+    Text {
+        anchors.right: parent.right
+        anchors.rightMargin: 30
+        anchors.verticalCenter: parent.verticalCenter
+        visible: row.folder
+        text: "\u203a"
+        font.family: Style.font
+        font.pixelSize: 54
+        color: row.lit ? Style.text : Style.dimText
+    }
+
     Column {
+        // a row outside the library has no plot: its lines are centred
+        readonly property bool metaShown: running.visible || detailText.visible || rated.visible
+
         x: still.width + 30
-        y: 16
+        y: row.item ? 16 : Math.round((row.height - (metaShown ? 78 : 42)) / 2)
         width: row.width - x - 30
         spacing: 4
 
@@ -102,7 +122,7 @@ Item {
             Text {
                 id: name
                 x: number.text ? number.contentWidth + 18 : 0
-                width: parent.width - x - (next.visible ? next.width + 20 : 0)
+                width: parent.width - x - (next.visible ? next.width + 20 : 0) - (row.folder ? 50 : 0)
                 height: parent.height
                 verticalAlignment: Text.AlignVCenter
                 text: (row.showShown && row.tvShowTitle ? row.tvShowTitle + "  ·  " : "") + (row.title || row.label)
@@ -146,12 +166,23 @@ Item {
             }
 
             Text {
+                id: running
                 anchors.verticalCenter: parent.verticalCenter
                 visible: text !== ""
                 text: parent.remaining || (row.minutes > 0 ? row.minutes + " min" : "")
                 font.family: Style.font
                 font.pixelSize: 23
                 color: parent.remaining ? (row.lit ? Style.text : Style.accent) : parent.tone
+            }
+            Dot { visible: detailText.visible && running.visible }
+            Text {
+                id: detailText
+                anchors.verticalCenter: parent.verticalCenter
+                visible: text !== ""
+                text: row.detail
+                font.family: Style.font
+                font.pixelSize: 23
+                color: parent.tone
             }
             Dot { visible: aired.visible }
             Text {
