@@ -2991,7 +2991,7 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
       static_cast<unsigned long long>(info.late), static_cast<unsigned long long>(info.dropped),
       static_cast<unsigned long long>(info.unscheduled));
   Check(info.published == presenter.Pages().size() + aimPages &&
-            info.shown + info.dropped <= info.published,
+            info.shown + info.dropped + info.refused <= info.published,
         "the host counts the pages and their fates");
   Check(backend.offThread == 0, "every backend call came on the driver thread",
         std::to_string(backend.offThread) + " did not");

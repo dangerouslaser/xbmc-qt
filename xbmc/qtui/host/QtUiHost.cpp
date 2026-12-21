@@ -444,6 +444,7 @@ struct CQtUiHost::Impl
   std::atomic<uint64_t> shown{0};
   std::atomic<uint64_t> late{0};
   std::atomic<uint64_t> dropped{0};
+  std::atomic<uint64_t> refused{0};
   std::atomic<uint64_t> syncedWithoutPage{0};
   bool ChangesShown() const;
   void FollowSubtitles();
@@ -1811,9 +1812,9 @@ void CQtUiHost::PageTaken()
     m_thread->Wake();
 }
 
-void CQtUiHost::PageShown(bool shown, bool late, int64_t targetNs, int64_t shownNs)
+void CQtUiHost::PageShown(bool shown, bool late, int64_t targetNs, int64_t shownNs, bool refused)
 {
-  ++(shown ? m_impl->shown : m_impl->dropped);
+  ++(shown ? m_impl->shown : refused ? m_impl->refused : m_impl->dropped);
   if (shown && late)
     ++m_impl->late;
   std::lock_guard lock(m_impl->undecidedLock);
@@ -1857,6 +1858,7 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   info.shown = m_impl->shown;
   info.late = m_impl->late;
   info.dropped = m_impl->dropped;
+  info.refused = m_impl->refused;
   info.syncedWithoutPage = m_impl->syncedWithoutPage;
   info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
   if (m_thread)

@@ -338,7 +338,7 @@ public:
     if (!m_sink.PublishPage(std::move(page)))
     {
       m_host.PageTaken();
-      m_host.PageShown(false, false, timeNs);
+      m_host.PageShown(false, false, timeNs, 0, true);
     }
   }
 
@@ -1359,9 +1359,10 @@ void CQtUi::LogStatistics()
     std::string calls;
     for (const auto& [name, count] : info.unscheduledByName)
       calls += StringUtils::Format(" {}={}", name, count);
-    CLog::Log(LOGINFO, "QtUi: pages published={} shown={} late={} dropped={}, publishing={}; "
+    CLog::Log(LOGINFO,
+              "QtUi: pages published={} shown={} late={} dropped={} refused={}, publishing={}; "
               "frames synced without a page: {}; calls outside a rendezvous={}{}",
-              info.published, info.shown, info.late, info.dropped, m_publishing,
+              info.published, info.shown, info.late, info.dropped, info.refused, m_publishing,
               info.syncedWithoutPage, info.unscheduled, calls);
     std::string first;
     const auto& edges = PresentInfo::FIRST_LEAD_EDGES_MS;
