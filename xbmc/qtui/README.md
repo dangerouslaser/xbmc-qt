@@ -440,6 +440,10 @@ as the skin's buttons set it when Kodi focuses them (Left and Right move
 that focus). `CGUIDialogPlayerProcessInfo` sets the `DV.*` properties from
 `DoProcess()` for a native window. The values shown are taken all at once
 every 500 ms, so the panel changes at most twice a second.
+`native/DialogSubtitles.qml` shows `CGUIDialogSubtitles`'s services (150),
+results (120), status (140) and search button (160) and hands Kodi the
+presses; the dialog updates those controls from `DoProcess()` for a native
+window.
 
 `VideoArea` is where a native window shows the playing video: Kodi draws
 it there below the scene, fitted as in full screen, so the window leaves
