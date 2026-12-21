@@ -649,8 +649,12 @@ FocusScope {
     function step(by) {
         if (section === "shots")
             shotList.currentIndex = Math.max(0, Math.min(shotList.count - 1, shotList.currentIndex + by))
-        else if (section === "actions")
+        else if (section === "actions") {
             actions.currentIndex = Math.max(0, Math.min(actions.count - 1, actions.currentIndex + by))
+            // Kodi's focus follows the lit button
+            if (actions.currentIndex < actionList.length)
+                actionList[actions.currentIndex].control.act("noop")
+        }
     }
     // up and down through the description, the screenshots and the actions
     function move(by) {
