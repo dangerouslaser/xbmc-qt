@@ -10,6 +10,7 @@
 #include "QtUiHost.h"
 #include "QtUiState.h"
 #include "QtUiSubtitleLift.h"
+#include "QtUiTasks.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -259,6 +260,44 @@ void CheckSubtitleLift(const Check& check)
   const std::optional<int> unchanged = high.Update(closed);
   check(!set && !unchanged, "subtitles already above the panel are not moved",
         str(set) + " " + str(unchanged));
+}
+
+// The order rules of the work the scene posts to Kodi's thread, driven as GuilibBackend drives
+// them: a message per task (Next), WantMessage() once a frame, RunMoves() when a key was handled.
+template<typename Check>
+void CheckTasks(const Check& check)
+{
+  std::string ran;
+  const auto task = [&ran](const char* name) { return [&ran, name] { ran += name; }; };
+
+  CTasks tasks;
+  tasks.Post(task("m"), 10, false, true);
+  tasks.RunMoves(10, false);
+  check(ran == "m", "a move posted while a key is handled has run when the key returns", ran);
+  tasks.Post(task("c"), 12, false, false);
+  // the move's message, then the click's, both before the click is due
+  tasks.Next(10, false);
+  tasks.Next(10, false);
+  const bool early = ran.find('c') == std::string::npos;
+  const bool asked = tasks.WantMessage(12, false);
+  tasks.Next(12, false);
+  check(ran == "mc" && early && asked,
+        "a message for a task already run does nothing; held work is asked for again when due",
+        ran);
+
+  ran.clear();
+  tasks.Post(task("s"), 12, false, false);
+  tasks.Post(task("m"), 10, false, true);
+  tasks.RunMoves(10, false);
+  tasks.Next(10, false);
+  tasks.Next(10, false);
+  check(ran.empty(), "held work in front of a move stops it", ran);
+  for (uint64_t frame = 11; frame <= 13; ++frame)
+  {
+    while (tasks.WantMessage(frame, false))
+      tasks.Next(frame, false);
+  }
+  check(ran == "sm", "both run in order once the held work is due", ran);
 }
 
 void RunState(SProbe& probe)
@@ -514,6 +553,7 @@ void RunState(SProbe& probe)
             backend.PlayerCommands().back().value == 560,
         "Kodi.player.setSubtitleLimit goes through the command queue", "");
   CheckSubtitleLift(check);
+  CheckTasks(check);
 
   // A setting's value, and a skin expression made of followed values.
   backend.builtins.clear();

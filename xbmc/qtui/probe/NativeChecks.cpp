@@ -1339,6 +1339,9 @@ void RunControls(SProbe& probe)
 
   from = backend.controlActions.size();
   host.SendAction(NavKey::Right, 2, "right");
+  // so that Kodi can run a move inside the key that asked for it
+  check(since(from) == Acted{{700, 12, 2}},
+        "a control's action has reached Kodi's side when the key returns", acted(from));
   probe.settle();
   host.SendAction(NavKey::Right, 2, "right");
   probe.settle();
