@@ -5,10 +5,13 @@ import Kodi
 // window, dimmed; otherwise their gradient.
 Item {
     readonly property bool video: Kodi.player.hasVideo
+    // Over another window: the video clears it (VideoArea's erase).
+    property bool over: false
 
     VideoArea {
         anchors.fill: parent
         active: parent.video
+        erase: parent.over
     }
     Rectangle {
         anchors.fill: parent

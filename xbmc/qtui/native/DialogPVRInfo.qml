@@ -104,15 +104,12 @@ FocusScope {
         }
     }
 
-    // Over the TV window, or the video, it came from.
-    Rectangle {
+    // The TV windows' ground: the playing video, dimmed, or their gradient.
+    TvBackdrop {
         anchors.fill: parent
+        over: true
         visible: dialog.started
         opacity: dialog.appear
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#1b2a30" }
-            GradientStop { position: 1; color: "#0d1418" }
-        }
     }
 
     // "Show fanart": the fanart alone, the whole screen.
