@@ -1625,9 +1625,11 @@ void CApplication::FrameMove(bool processEvents, bool processGUI)
     m_skipGuiRender = false;
 
     // a new request, or a latched one-shot still awaiting service, marks the
-    // window manager dirty so an otherwise-idle GUI really renders a frame to tap
-    if (const auto captureService = CServiceBroker::GetCaptureService();
-        captureService && captureService->LatchFrame())
+    // window manager dirty so an otherwise-idle GUI really renders a frame to tap;
+    // a scene drawn by the Qt UI reports no dirty regions, so the skips below test it too
+    const auto captureService = CServiceBroker::GetCaptureService();
+    const bool capturing = captureService && captureService->LatchFrame();
+    if (capturing)
       CServiceBroker::GetGUI()->GetWindowManager().MarkDirty();
 
     /*! @todo look into the possibility to use this for GBM
@@ -1658,11 +1660,11 @@ void CApplication::FrameMove(bool processEvents, bool processGUI)
     // Dirty-driven skip: on paths with a persistent framebuffer (D2P plane or
     // HDR GUI compositing FBO), skip Render when no controls dirtied themselves
     // this frame. The persistence keeps the previous OSD on screen for free.
-    if (!m_skipGuiRender && appPlayer->IsRenderingVideoLayer() &&
+    if (!m_skipGuiRender && !capturing && appPlayer->IsRenderingVideoLayer() &&
         !CServiceBroker::GetGUI()->GetWindowManager().HasDirtyRegions())
       m_skipGuiRender = true;
     const char* homeCache = std::getenv("DV_PRIVATE_GUI_CACHE_HOME");
-    if (!m_skipGuiRender &&
+    if (!m_skipGuiRender && !capturing &&
         (CServiceBroker::GetWinSystem()->GetGfxContext().IsFullScreenVideo() ||
          (homeCache && std::strcmp(homeCache, "1") == 0)) &&
         CServiceBroker::GetWinSystem()->CanReuseGuiComposite() &&
