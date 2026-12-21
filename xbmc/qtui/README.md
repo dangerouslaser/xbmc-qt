@@ -433,6 +433,16 @@ video the dialog is a panel at the right edge, as tall as its rows.
 and slider 11, and hands Left and Right to the slider; Select and Back are
 Kodi's. Opened from a row of that panel it sits on the row, in the panel's
 column (DialogSettings leaves the row's place in `NativeState`).
+`native/SettingsCategory.qml` is the settings sections: Kodi's categories
+(group list 3) beside the category's rows (`SettingsRows` on group list 5),
+the help (6) and the settings level (20). The arrows go to the focused
+control as Kodi's own moves (`act("up")` and so on), so Kodi changes
+category as the focus reaches one, and what is lit follows Kodi's focus;
+Kodi keeps the category it is in focused while a row has the focus.
+`native/Settings.qml` is the settings menu, the skin's panels 9000, 9002
+and 9001 as tiles, and `native/DialogButtonMenu.qml` the power menu (panel
+9000); both move Kodi's cursor the same way. `act("noop")` on a container
+is a click (`CGUIBaseContainer` clicks with any action it does not know).
 `native/DialogPlayerProcessInfo.qml` is the player information at the foot
 of the picture: YBLOD's view in columns while `DV.Enhanced`, else the
 skin's pages, the page being `Window(Home).Property(PlayerInfoDialogFocus)`
