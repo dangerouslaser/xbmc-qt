@@ -16,6 +16,8 @@ Item {
     property bool repeating: false
     // The item is shown at once, with nothing on its way in or out.
     property bool instant: false
+    // It holds no image: its logo, icon and watermark are let go of.
+    property bool bare: false
 
     readonly property string key: item ? item.key : ""
     property int front: 0
@@ -23,7 +25,8 @@ Item {
     readonly property real textWidth: Math.max(a.textWidth, b.textWidth)
     readonly property real textHeight: Math.max(a.textHeight, b.textHeight)
 
-    onKeyChanged: Qt.callLater(hero.update)
+    // At once, the first frame has the item: an instant change has nothing to wait for.
+    onKeyChanged: if (instant) update(); else Qt.callLater(hero.update)
     onInstantChanged: if (instant) update()
     onItemChanged: if (item && item.key === shown) (front === 0 ? a : b).item = item
 
@@ -184,7 +187,7 @@ Item {
             opacity: 0.07
             fillMode: Image.PreserveAspectFit
             sourceSize: Qt.size(width, height)
-            source: visible ? Kodi.image(page.watermark) : ""
+            source: visible && !hero.bare ? Kodi.image(page.watermark) : ""
         }
 
         Column {
@@ -209,7 +212,7 @@ Item {
                     visible: page.icon !== ""
                     fillMode: Image.PreserveAspectFit
                     sourceSize: Qt.size(128, 128)
-                    source: page.icon ? Kodi.image(page.icon) : ""
+                    source: page.icon && !hero.bare ? Kodi.image(page.icon) : ""
                 }
 
                 Image {
@@ -221,7 +224,7 @@ Item {
                     horizontalAlignment: Image.AlignLeft
                     verticalAlignment: Image.AlignBottom
                     sourceSize: Qt.size(width, 150)
-                    source: page.hasLogo ? Kodi.image(page.item.art.clearlogo) : ""
+                    source: page.hasLogo && !hero.bare ? Kodi.image(page.item.art.clearlogo) : ""
                     // Drawn by the effect below, which reads its smallest mipmap.
                     visible: false
                     mipmap: true
@@ -312,7 +315,11 @@ Item {
             Row {
                 id: badgeRow
 
-                readonly property var badges: page.item && page.item.badges ? page.item.badges : []
+                readonly property var wanted: page.item && page.item.badges ? page.item.badges : []
+                // The same badges again keep their delegates.
+                property var badges: []
+                onWantedChanged: if (JSON.stringify(wanted) !== JSON.stringify(badges)) badges = wanted
+                Component.onCompleted: badges = wanted
 
                 visible: badges.length > 0
                 height: 32

@@ -104,20 +104,28 @@ FocusScope {
     // keepFor ms, or once fullscreen video plays, not in the switch, one part
     // at a time: 1 its levels' images, a few tiles at a time, 2 the backdrop,
     // 3 the hero. Back before then, nothing was let go. Nothing is taken
-    // before it is first shown.
+    // before it is first shown. Under fullscreen video the hero lets go of
+    // its images only, so that at the stop it shows its item as it was; it
+    // goes keepFor ms after the video, if the window is still hidden.
     property int keepFor: 120000
     property int released: 3
+    property bool heroKept: false
+    readonly property bool underVideo: Kodi.windows.active === 12005 // fullscreen video
     // Tiles of each wall, in reading order, that have let go of their images.
     property int releasedTiles: 0
     Component.onCompleted: if (visible) released = 0
     Release {
-        pending: !nav.visible && nav.released < 3
+        pending: !nav.visible && (nav.released < 3 || nav.heroKept && !nav.underVideo)
         delay: nav.keepFor
-        now: Kodi.windows.active === 12005 // fullscreen video
+        now: nav.underVideo
         onStep: nav.releaseStep()
     }
 
     function releaseStep() {
+        if (released === 3) {
+            heroKept = false
+            return
+        }
         for (let i = 0; released === 0 && i < levelViews.count; ++i) {
             const view = levelViews.itemAt(i)
             if (view && !view.wall.bare) {
@@ -126,6 +134,8 @@ FocusScope {
             }
         }
         // in this order, so that no tile takes its image back for a moment
+        if (released === 2)
+            heroKept = underVideo
         ++released
         releasedTiles = 0
     }
@@ -147,6 +157,7 @@ FocusScope {
         // jump) are not moves the user should see.
         onWindowSelected: {
             nav.stale = false
+            nav.heroKept = false
             nav.opened()
             if (!nav.rearranging && nav.wall)
                 nav.wall.place(true)
@@ -717,7 +728,7 @@ FocusScope {
         width: 1040
         height: nav.wallTop - 28 - y
         // kept where it is not shown: it may have a change of item pending
-        active: nav.released < 3
+        active: nav.released < 3 || nav.heroKept
         visible: !nav.stale && !nav.heroless && !nav.awaitingRows
         opacity: nav.shown
         sourceComponent: Hero {
@@ -725,6 +736,8 @@ FocusScope {
             instant: nav.opening
             direction: nav.direction
             repeating: nav.repeating || nav.fast
+            // kept under video: no images until it has the item Kodi selects
+            bare: nav.heroKept && nav.stale
         }
     }
 

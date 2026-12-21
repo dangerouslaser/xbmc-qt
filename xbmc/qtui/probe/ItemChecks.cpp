@@ -18,6 +18,7 @@
 #include <map>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <random>
 #include <thread>
 #include <sys/stat.h>
@@ -1464,6 +1465,185 @@ void RunReadOrder(SProbe& probe, const std::string& dir)
     backend.lists.erase(path);
 }
 
+// MyVideoNav in a window of its own, with the means to find its hero and say what it shows.
+const char* WALL_HERO_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    id: root
+    property bool open
+    property bool keepAlive: true
+    property var kept: null
+
+    Loader {
+        id: wall
+        anchors.fill: parent
+        focus: true
+        source: "MyVideoNav.qml"
+        onLoaded: item.open = Qt.binding(() => root.open)
+    }
+    function find(item, has) {
+        for (const child of item.children) {
+            if (has(child))
+                return child
+            const found = find(child, has)
+            if (found)
+                return found
+        }
+        return null
+    }
+    function count(item, has) {
+        let n = 0
+        for (const child of item.children)
+            n += (has(child) ? 1 : 0) + count(child, has)
+        return n
+    }
+    function hero() {
+        return wall.item ? find(wall.item, o => o.bare !== undefined && o.front !== undefined) : null
+    }
+    Connections {
+        target: Kodi
+        function onActionTriggered(action) {
+            if (action.name === "keep") {
+                root.kept = root.hero()
+            } else if (action.name === "soon") {
+                wall.item.keepFor = 300
+            } else if (action.name === "hero") {
+                const h = root.hero()
+                const isPage = o => o.phase !== undefined && o.item
+                const page = h ? root.find(h, o => isPage(o) && o.phase === 0) : null
+                const pages = h ? root.count(h, o => isPage(o) && o.phase > -1 && o.phase < 1) : 0
+                Kodi.execute("log hero=" + (h !== null && h === root.kept) + "|" + (h ? h.bare : "")
+                             + "|" + (page ? page.item.title : "-") + "|" + pages)
+            } else {
+                return
+            }
+            action.accepted = true
+        }
+    }
+}
+)QML";
+
+// The wall hidden under fullscreen video keeps its hero without its images; shown again, the
+// hero has the focused item in the first frame, the same item or another, on one page.
+void RunWallHero(SProbe& probe, const std::string& dir)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  constexpr int WINDOW = 10025;
+  const char* skin = std::getenv("QTUI_NATIVE_SKIN");
+  if (!skin)
+  {
+    std::printf("SKIP the wall's hero under video (QTUI_NATIVE_SKIN is not set)\n");
+    return;
+  }
+  const std::string wallDir = dir + "/wall";
+  std::filesystem::create_directories(wallDir);
+  std::filesystem::copy(std::string(skin) + "/native", wallDir + "/native",
+                        std::filesystem::copy_options::recursive |
+                            std::filesystem::copy_options::overwrite_existing);
+  WriteFile(wallDir + "/native/WallHero.qml", WALL_HERO_QML);
+  host.SetSkinDir(wallDir);
+
+  MediaWindowState& state = backend.mediaWindows[WINDOW];
+  auto& rows = backend.lists["media://" + std::to_string(WINDOW)];
+  const auto fill = [&](int first)
+  {
+    rows.items.clear();
+    for (int i = 0; i < 6; ++i)
+      rows.items.push_back(Title(first + i));
+    ++rows.generation;
+  };
+  fill(0);
+  state = {};
+  state.path = state.directory = "videodb://movies/titles/";
+  state.label = "Movies";
+  state.content = "movies";
+  state.selected = 0;
+  state.selectSequence = 1;
+  state.view = {54, "info", "InfoWall"};
+  state.views = {state.view};
+  const auto hero = [&]
+  {
+    backend.builtins.clear();
+    host.SendAction(NavKey::None, 1, "hero");
+    const std::vector<std::string> logged = Logs(backend, "hero");
+    return logged.empty() ? std::string() : logged.back();
+  };
+  // Frames 16 ms apart on the wall clock, for the release steps' timers.
+  const auto wait = [&](int ms)
+  {
+    for (int t = 0; t < ms; t += 16)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+      probe.countDraws(1);
+    }
+  };
+  // Hidden under video until the release steps are done (a few seconds); then what the hero
+  // holds. An action holds the steps back for 500 ms, so it is read seldom.
+  const auto underVideo = [&]
+  {
+    host.SendAction(NavKey::None, 1, "keep");
+    host.DestroyWindow(WINDOW);
+    backend.state.Set("windows.active", "12005", probe.now());
+    std::string held;
+    for (int t = 0; t < 12000 && held.find("|true|") == std::string::npos; t += 2000)
+    {
+      wait(2000);
+      held = hero();
+    }
+    return held;
+  };
+  // Shown again, Kodi selecting its item anew: the hero in the first frame.
+  const auto back = [&]
+  {
+    backend.state.Set("windows.active", std::to_string(WINDOW), probe.now());
+    ++state.selectSequence;
+    host.OpenWindow(WINDOW, "WallHero");
+    probe.countDraws(1);
+    const std::string first = hero();
+    probe.settle();
+    return first;
+  };
+
+  backend.state.Set("windows.active", std::to_string(WINDOW), probe.now());
+  const bool opened = host.OpenWindow(WINDOW, "WallHero");
+  probe.settle();
+  host.SendAction(NavKey::None, 1, "keep");
+  const std::string shown = hero();
+
+  const std::string hidden = underVideo();
+  rows.items[0].resumePercent = 40;
+  ++rows.generation;
+  const std::string same = back();
+  probe.check(opened && shown == "true|false|Title0|1" && hidden == "true|true|Title0|1" &&
+                  same == "true|false|Title0|1",
+              "the wall under video keeps its hero without its images, and shown again has its "
+              "item in the first frame",
+              shown + " " + hidden + " " + same);
+
+  underVideo();
+  fill(10);
+  state.selected = 3;
+  const std::string other = back();
+  probe.check(other == "true|false|Title13|1",
+              "and another item in the first frame when the focus moved meanwhile", other);
+
+  // The video stopped into another window: the hero goes as the wall's other parts do.
+  underVideo();
+  host.SendAction(NavKey::None, 1, "soon");
+  backend.state.Set("windows.active", "10000", probe.now());
+  wait(1500);
+  const std::string gone = hero();
+  probe.check(gone == "false||-|0",
+              "the wall left for another window after the video lets its hero go", gone);
+
+  backend.mediaWindows.erase(WINDOW);
+  backend.lists.erase("media://" + std::to_string(WINDOW));
+  probe.settle();
+}
+
 } // namespace
 
 // Views scrolled by native/Glide.qml survive their models changing under them.
@@ -1731,6 +1911,7 @@ void RunItems(SProbe& probe)
   RunViewScroll(probe, dir);
   RunKeepPlace(probe, dir);
   RunReadOrder(probe, dir);
+  RunWallHero(probe, dir);
 }
 
 } // namespace NATIVE_PROBE
