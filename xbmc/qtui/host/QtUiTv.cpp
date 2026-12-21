@@ -186,6 +186,12 @@ void CTvModel::act(int row, int programme, const QString& action)
     kind = TvAction::GuideMenu;
   else if (action == QLatin1String("pickdate"))
     kind = TvAction::PickDate;
+  else if (action == QLatin1String("record"))
+    kind = TvAction::Record;
+  else if (action == QLatin1String("timerrule"))
+    kind = TvAction::TimerRule;
+  else if (action == QLatin1String("hide"))
+    kind = TvAction::Hide;
   else
     return;
   Send([handle = m_handle, channel = m_state.channels[row].key,

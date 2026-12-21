@@ -810,6 +810,9 @@ enum class TvAction
   GuideMenu,
   //! Kodi's date input, from the programme's start (now for a channel), for a date to go to
   PickDate,
+  Record, //!< add or remove the programme's timer, as Kodi's guide does on Record
+  TimerRule, //!< add a timer rule for the programme, as Kodi's guide does
+  Hide, //!< hide the channel, as Kodi's channels window does on Delete
 };
 
 struct PlayerCommand

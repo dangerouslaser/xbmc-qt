@@ -95,7 +95,8 @@ public:
    * \brief Have Kodi act on the row's channel, or on its programme \p programme (0: none):
    * "select" as Kodi's guide does (epg.selectaction), "switch", "info", "menu"; "guidemenu", the
    * menu as Kodi's guide window has it, whose Navigate... emits navigate(); "pickdate", Kodi's
-   * date input from the programme's start (now for none), emitting datePicked() when given.
+   * date input from the programme's start (now for none), emitting datePicked() when given;
+   * "record", "timerrule" and "hide" as Kodi's guide and channels windows do on their actions.
    */
   Q_INVOKABLE void act(int row, int programme, const QString& action);
   //! The row of the channel with that number; -1 if none

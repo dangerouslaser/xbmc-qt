@@ -27,8 +27,10 @@
 #include "pvr/epg/Epg.h"
 #include "pvr/epg/EpgContainer.h"
 #include "pvr/epg/EpgInfoTag.h"
+#include "pvr/guilib/PVRGUIActionsChannels.h"
 #include "pvr/guilib/PVRGUIActionsEPG.h"
 #include "pvr/guilib/PVRGUIActionsPlayback.h"
+#include "pvr/guilib/PVRGUIActionsTimers.h"
 #include "pvr/timers/PVRTimers.h"
 #include "pvr/windows/GUIWindowPVRBase.h"
 #include "pvr/windows/GUIWindowPVRGuide.h"
@@ -395,6 +397,16 @@ void CTvSource::Act(int64_t channel, unsigned int programme, TvAction action)
       NotifyStateChanged(STATE_TV);
       break;
     }
+    case TvAction::Record:
+      pvr.Get<PVR::GUI::Timers>().ToggleTimer(*item);
+      break;
+    case TvAction::TimerRule:
+      pvr.Get<PVR::GUI::Timers>().AddTimerRule(*item, true, false);
+      break;
+    case TvAction::Hide:
+      if (programme == 0)
+        pvr.Get<PVR::GUI::Channels>().HideChannel(*item);
+      break;
   }
 }
 

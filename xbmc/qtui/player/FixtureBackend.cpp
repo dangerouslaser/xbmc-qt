@@ -1685,7 +1685,8 @@ void CFixtureBackend::WantTvGuide(int handle,
 
 void CFixtureBackend::ActOnTv(int handle, int64_t channel, unsigned int programme, TvAction action)
 {
-  static const char* const NAMES[] = {"select", "switch", "info", "menu", "guidemenu", "pickdate"};
+  static const char* const NAMES[] = {"select",    "switch", "info", "menu", "guidemenu",
+                                        "pickdate",  "record", "timerrule", "hide"};
   // as if Navigate... were chosen, or the fixture's date typed
   if (action == TvAction::GuideMenu)
     ++m_tv.navigations;
