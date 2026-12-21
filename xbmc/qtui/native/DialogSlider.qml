@@ -141,12 +141,12 @@ FocusScope {
                 height: parent.height
                 color: Style.accent
             }
+            // the mark of the OSD seek bar while it seeks
             Rectangle {
                 x: parent.width * parent.position - width / 2
                 anchors.verticalCenter: parent.verticalCenter
-                width: 24
-                height: 24
-                radius: 12
+                width: 6
+                height: 36
                 color: Style.text
             }
         }
