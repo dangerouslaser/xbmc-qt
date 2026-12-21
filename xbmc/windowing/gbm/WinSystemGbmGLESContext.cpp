@@ -370,8 +370,16 @@ bool CWinSystemGbmGLESContext::GetNextPresentation(int64_t& timeNs, int64_t& per
     timeNs = vblank + (m_guiPages.Undecided() ? 2 : 1) * periodNs;
     return true;
   }
-  if (m_presenter && m_presenter->Engaged())
-    return m_presenter->NextPresentation(timeNs, periodNs);
+  if (m_presenter && m_presenter->Engaged() && m_presenter->NextPresentation(timeNs, periodNs))
+  {
+    // Until its first refresh after engaging, the presenter's last vertical blank is from before
+    // it parked, perhaps in another mode: the driver's is used then.
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    if (now - timeNs < periodNs)
+      return true;
+  }
 #endif
   return CWinSystemGbmEGLContext::GetNextPresentation(timeNs, periodNs);
 }
