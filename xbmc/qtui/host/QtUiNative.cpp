@@ -61,8 +61,8 @@ constexpr size_t TONES_KEPT = 512;
 
 struct SToneCell
 {
-  // Mean linear colour, weighted by alpha, and the alpha's sum.
-  float r{0}, g{0}, b{0}, weight{0};
+  // Mean linear colour, weighted by alpha, the alpha's sum and the samples taken.
+  float r{0}, g{0}, b{0}, weight{0}, samples{0};
   // The relative luminance 95% of the cell's opaque pixels are at or under.
   float peak{0};
 };
@@ -126,6 +126,7 @@ Tone MeasureTone(const Image& image)
       cell.g += g * a;
       cell.b += b * a;
       cell.weight += a;
+      ++cell.samples;
       if (px[3] < 128)
         continue;
       const float l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
@@ -670,7 +671,7 @@ QVariant CKodiNative::imageTone(const QString& url, const QRectF& region) const
   };
   const auto [left, right] = span(region.x(), region.width());
   const auto [top, bottom] = span(region.y(), region.height());
-  double r = 0, g = 0, b = 0, weight = 0, peak = 0;
+  double r = 0, g = 0, b = 0, weight = 0, samples = 0, peak = 0;
   for (int row = top; row <= bottom; ++row)
   {
     for (int column = left; column <= right; ++column)
@@ -680,6 +681,7 @@ QVariant CKodiNative::imageTone(const QString& url, const QRectF& region) const
       g += cell.g * cell.weight;
       b += cell.b * cell.weight;
       weight += cell.weight;
+      samples += cell.samples;
       peak = std::max(peak, static_cast<double>(cell.peak));
     }
   }
@@ -695,6 +697,7 @@ QVariant CKodiNative::imageTone(const QString& url, const QRectF& region) const
                        Encoded(static_cast<float>(b)));
   result[QStringLiteral("luminance")] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   result[QStringLiteral("peak")] = peak;
+  result[QStringLiteral("cover")] = samples > 0 ? weight / samples : 0.0;
   return result;
 }
 

@@ -2,8 +2,9 @@ import QtQuick
 import Kodi
 
 // A channel's logo fitted on a neutral ground: dark under a logo whose ink
-// is light (white wordmarks, most colour), light under a dark one. Its
-// initials while it has none.
+// is light (white wordmarks, most colour) or that brings its own ground (no
+// transparency), light under dark ink on transparency. Its initials while
+// it has none.
 Rectangle {
     id: logo
 
@@ -12,13 +13,25 @@ Rectangle {
     property real initialsSize: height * 0.38
     // the margin around the logo, of the height
     property real inset: 0.1
+    // the light ground only behind the logo, the rest dark: for a large box
+    property bool chip: false
 
     readonly property bool shown: image.status === Image.Ready
+    readonly property var tone: shown ? Kodi.imageTone(source, Qt.rect(0, 0, 1, 1)) : null
     // The ink's mean relative luminance (alpha weighted); past 0.19 a dark
     // ground contrasts more than a light one.
-    readonly property bool light: !shown || (Kodi.imageTone(source, Qt.rect(0, 0, 1, 1)) || { luminance: 1 }).luminance > 0.19
+    readonly property bool light: !tone || tone.cover > 0.95 || tone.luminance > 0.19
 
-    color: light ? "#2a3439" : "#cfd5d8"
+    color: light || chip ? "#2a3439" : "#cfd5d8"
+
+    Rectangle {
+        visible: logo.chip && !logo.light
+        anchors.centerIn: image
+        width: image.paintedWidth + 2 * padding
+        height: image.paintedHeight + 2 * padding
+        readonly property real padding: Math.round(logo.height * 0.04)
+        color: "#cfd5d8"
+    }
 
     Image {
         id: image

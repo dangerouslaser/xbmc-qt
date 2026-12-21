@@ -130,8 +130,8 @@ public:
   //! The source for Image of an image as LoadImage() takes it; empty for an empty url.
   Q_INVOKABLE QString image(const QString& url);
   //! The tone of a region of an image (url as image() takes it, region in the image's
-  //! coordinates 0..1), measured when it was decoded: { color, luminance, peak }; null
-  //! before that.
+  //! coordinates 0..1), measured when it was decoded: { color, luminance, peak, cover }, cover
+  //! the mean opacity; null before that.
   Q_INVOKABLE QVariant imageTone(const QString& url, const QRectF& region) const;
 
   QObject* windows() const;

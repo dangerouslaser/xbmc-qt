@@ -394,6 +394,12 @@ FocusScope {
     Indicator { slot: 6; ok: root.toggles === 1 }
     Indicator { slot: 7; ok: Kodi.localize(42) === "forty-two" && Kodi.localize(43) === "" && root.executed }
     Indicator { slot: 8; ok: image.status === Image.Ready }
+    function cover(url) { return (Kodi.imageTone(url, Qt.rect(0, 0, 1, 1)) || { cover: -1 }).cover }
+    Indicator {
+        slot: 9
+        ok: opaque.status === Image.Ready && half.status === Image.Ready && cover("red") > 0.99 &&
+            Math.abs(cover("half") - 128 / 255) < 0.01
+    }
 
     Image {
         id: image
@@ -401,6 +407,8 @@ FocusScope {
         sourceSize: Qt.size(50, 30)
         source: Kodi.image("big")
     }
+    Image { id: opaque; x: 60; y: 40; width: 4; height: 4; source: Kodi.image("red") }
+    Image { id: half; x: 70; y: 40; width: 4; height: 4; source: Kodi.image("half") }
 }
 )QML";
 
@@ -644,6 +652,8 @@ void Run(SProbe& probe)
   probe.settle();
   check(Green(indicator(3)), "the model's rows, roles, get() and info()", Str(indicator(3)));
   check(Green(indicator(8)), "Kodi.image() loads through the backend", Str(indicator(8)));
+  check(Green(indicator(9)), "Kodi.imageTone() tells an opaque image from a translucent one",
+        Str(indicator(9)));
   const auto request = probe.imageRequest("big");
   check(request.first == 100 && request.second == 60,
         "an image is decoded at sourceSize times the device pixel ratio",

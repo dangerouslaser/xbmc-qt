@@ -143,6 +143,7 @@ FocusScope {
                 anchors.fill: parent
                 visible: !dialog.hasImage
                 inset: 0.24
+                chip: true
                 initialsSize: 120
                 source: visible ? dialog.channelLogo : ""
                 name: dialog.item.channelName || dialog.item.title || ""
