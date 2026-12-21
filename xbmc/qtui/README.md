@@ -438,6 +438,10 @@ choices `dialogselectvideo`, `dialogselectaudio` and
 the row Kodi selected, and gives it `act(row, "select")` and the clicks of
 buttons 5, 8 and 7. A stream's row tells its `stream.*` properties under
 its name.
+`native/DialogColorPicker.qml` shows the colours `CGUIDialogColorPicker`
+puts in panel 6 (their ARGB in `label2`) as swatches, starts on the
+setting's colour, moves Kodi's focus with its own (`act(row, "noop")`),
+and gives it `act(row, "select")` and the click of cancel 7.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
