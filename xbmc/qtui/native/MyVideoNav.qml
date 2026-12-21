@@ -1554,7 +1554,9 @@ FocusScope {
                     const row = Math.floor(Math.max(0, level.currentIndex) / shape.columns)
                     // the dense wall and the episodes stay full at their end
                     const last = Math.floor((level.count - 1) / shape.columns)
-                    return (shape.heroless ? Math.max(0, Math.min(row - 1, last - pageRows + 1)) : row - 1)
+                    // cards that all fit under the hero do not move
+                    const still = shape.layout === "Cards" && last < pageRows
+                    return (shape.heroless ? Math.max(0, Math.min(row - 1, last - pageRows + 1)) : still ? -1 : row - 1)
                            * shape.rowHeight
                 }
 
