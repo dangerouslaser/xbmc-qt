@@ -59,6 +59,8 @@
 #include <QtQml/QQmlEngine>
 #include <QtQml/QQmlIncubationController>
 #include <QtQml/QQmlIncubator>
+#include <QtQml/private/qv4engine_p.h>
+#include <QtQml/private/qv4mm_p.h>
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickRenderControl>
 #include <QtQuick/QQuickWindow>
@@ -308,6 +310,24 @@ int QtKey(NavKey key)
   return 0;
 }
 
+// The JS heap is collected while the host is still: STILL_GC_NS after anything was drawn,
+// animated or made ahead, once it has grown by GC_GROWTH_PERCENT since the last sweep. A cycle's
+// steps wait while anything waits for the Qt thread, at most GC_HOLD_NS.
+constexpr int64_t STILL_GC_NS = 500'000'000;
+constexpr size_t GC_GROWTH_PERCENT = 25;
+constexpr int64_t GC_HOLD_NS = 1'000'000'000;
+
+//! Holds the calls queued to the object it filters, for its owner to make when it chooses.
+struct SHeldCalls : QObject
+{
+  explicit SHeldCalls(std::function<void()> held) : held(std::move(held)) {}
+  bool eventFilter(QObject*, QEvent* event) override
+  {
+    return event->type() == QEvent::MetaCall && (held(), true);
+  }
+  std::function<void()> held;
+};
+
 } // namespace
 
 struct CQtUiHost::Impl
@@ -328,6 +348,14 @@ struct CQtUiHost::Impl
   std::unique_ptr<QQuickRenderControl> renderControl;
   std::unique_ptr<QQuickWindow> window;
   std::unique_ptr<QQmlEngine> engine;
+  std::unique_ptr<SHeldCalls> gcHeld; //!< the engine's collection steps: CollectGarbage()
+  bool gcStepOwed{false};
+  int64_t gcOwedNs{0}; //!< since when a step is held
+  int64_t busyNs{0}; //!< when the scene last changed, animated or a window was made ahead
+  int64_t gcWakeNs{0};
+#ifdef HAVE_DEBUG_TOOLS
+  std::atomic<int> gcStarted{0};
+#endif
   CIncubationController incubation;
   std::unique_ptr<QQuickItem> root;
 
@@ -457,6 +485,8 @@ struct CQtUiHost::Impl
   bool SceneEmpty() const;
   void EndPresenting();
   void RecoverDevice(int64_t nowMs);
+  //! \p busy: the scene changes, animates or a window is made ahead; \p waited: a call waits.
+  void CollectGarbage(bool busy, bool waited);
   bool Load(QQmlComponent& component);
   WindowKind Kind(const QString& name);
   QString WindowFile(const QString& name, WindowKind kind) const;
@@ -692,6 +722,13 @@ bool CQtUiHost::Impl::Start(std::unique_ptr<IRenderer> r, int w, int h, IBackend
 
   d.engine = std::make_unique<QQmlEngine>();
   d.shared.engine = d.engine.get();
+  d.gcHeld = std::make_unique<SHeldCalls>(
+      [&d]
+      {
+        if (!std::exchange(d.gcStepOwed, true))
+          d.gcOwedNs = SteadyNs();
+      });
+  d.engine->installEventFilter(d.gcHeld.get());
   d.engine->addImageProvider(QStringLiteral("kodi"), new CKodiImageProvider(backend));
   d.engine->setIncubationController(&d.incubation);
   d.defaultImportPaths = d.engine->importPathList();
@@ -1214,7 +1251,11 @@ bool CQtUiHost::Frame(int64_t nowMs)
   }
   d.Advance(nowMs);
   d.Update(nowMs, t);
-  return d.Draw(nowMs, t);
+  const bool drew = d.Draw(nowMs, t);
+  d.CollectGarbage(drew || d.sceneChanged || d.renderRequested || d.driver->isRunning() ||
+                       d.preparing.has_value(),
+                   false);
+  return drew;
 }
 
 void CQtUiHost::Impl::Advance(int64_t nowMs)
@@ -1914,6 +1955,7 @@ void CQtUiHost::Impl::Present()
         ++untaken;
         pagesSinceFrame = true;
         ++published;
+        busyNs = startNs;
         CQtUiBuffer page = buffers->Acquire();
         if (pageFences[0] >= 0)
           close(pageFences[0]);
@@ -1941,8 +1983,71 @@ void CQtUiHost::Impl::Present()
       presentation->start(std::chrono::milliseconds((waitNs + 999999) / 1000000));
     }
   }
+  // The playback clock alone draws nothing: full-screen video with none of ours is still.
+  CollectGarbage(sceneChanged || renderRequested || driver->isRunning() || QueuedImages() > 0 ||
+                     preparing.has_value() || deviceMissing,
+                 thread->CallPending());
   QAbstractEventDispatcher::instance()->processEvents(QEventLoop::WaitForMoreEvents);
 }
+
+// Read against Qt 6.10.2's QV4::MemoryManager (qv4mm_p.h): a cycle runs in steps, each queuing
+// the next as a call to the engine object (nothing else queues calls to it); runGC() starts a
+// cycle, onEventLoop() takes a step, markStack() is set while one is in progress.
+static_assert(QT_VERSION >= QT_VERSION_CHECK(6, 10, 0) && QT_VERSION < QT_VERSION_CHECK(6, 11, 0),
+              "CollectGarbage() uses Qt 6.10's private QV4::MemoryManager: check it for this Qt");
+
+void CQtUiHost::Impl::CollectGarbage(bool busy, bool waited)
+{
+  if (!engine)
+    return;
+  QV4::MemoryManager& mm = *engine->handle()->memoryManager;
+  const int64_t nowNs = SteadyNs();
+  if (busy)
+    busyNs = nowNs;
+  if (mm.markStack())
+  {
+    if (gcStepOwed && (!(busy || waited) || nowNs - gcOwedNs > GC_HOLD_NS))
+    {
+      gcStepOwed = false;
+      mm.onEventLoop();
+    }
+    return;
+  }
+  gcStepOwed = false;
+  if (busy || waited)
+    return;
+  if (nowNs - busyNs < STILL_GC_NS)
+  {
+    // Nothing else may wake the Qt thread when the scene becomes still.
+    if (presenter && gcWakeNs <= busyNs)
+    {
+      gcWakeNs = busyNs + STILL_GC_NS;
+      QTimer::singleShot(std::chrono::nanoseconds(gcWakeNs - nowNs), gcHeld.get(), [] {});
+    }
+    return;
+  }
+  const size_t usedSlots =
+      (mm.blockAllocator.usedMem() + mm.icAllocator.usedMem()) / QV4::Chunk::SlotSize;
+  if (usedSlots * 100 < mm.usedSlotsAfterLastFullSweep * (100 + GC_GROWTH_PERCENT))
+    return;
+#ifdef HAVE_DEBUG_TOOLS
+  ++gcStarted;
+  std::fprintf(stderr,
+               "QtUi: JS heap collected after %lld ms %s: %zu slots used, %zu after the last "
+               "sweep\n",
+               static_cast<long long>((nowNs - busyNs) / 1000000),
+               SceneEmpty() ? "with nothing drawn" : "still", usedSlots,
+               mm.usedSlotsAfterLastFullSweep);
+#endif
+  mm.runGC();
+}
+
+#ifdef HAVE_DEBUG_TOOLS
+int CQtUiHost::CollectionsStarted() const
+{
+  return m_impl->gcStarted;
+}
+#endif
 
 void CQtUiHost::Impl::MeasureGpu()
 {

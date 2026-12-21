@@ -2254,6 +2254,67 @@ void TimerChecks(CQtUiHost& host, CTestBackend& backend, int64_t& now,
   Settle(host, now);
 }
 
+// A scene that leaves garbage on the JS heap, after a full collection on loading, while it
+// animates or not.
+const char* GARBAGE_QML = R"(
+import QtQuick
+
+Item {
+    id: root
+    property bool moving: false
+    property bool litter: false
+    Component.onCompleted: gc()
+    onLitterChanged: { var a = []; for (var i = 0; i < 2000; ++i) a.push({ n: i, s: [i, i + 1] }) }
+    Rectangle {
+        width: 100; height: 100; color: "white"
+        NumberAnimation on x {
+            running: root.moving; loops: Animation.Infinite; from: 0; to: 300; duration: 300
+        }
+    }
+}
+)";
+
+/*!
+ * The host collects the JS heap's garbage once the scene is still, not while it animates.
+ * \p presenting: no Frame() call meanwhile; else Frame() is called every 16 ms.
+ */
+void GarbageChecks(CQtUiHost& host, int64_t& now, bool presenting, const std::string& mode)
+{
+  TimedCheck(("The JS heap's garbage is collected when the scene is still, not while it "
+              "animates, " + mode).c_str(), [&]
+  {
+    Check(host.LoadData(GARBAGE_QML, "garbage.qml"), "the garbage scene loads", host.GetError());
+    Settle(host, now);
+    const auto run = [&](int ms)
+    {
+      for (const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+           std::chrono::steady_clock::now() < end;)
+      {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        if (!presenting)
+          host.Frame(now += 16);
+      }
+    };
+    run(800);
+    const CCpuWait waited;
+    const int before = host.CollectionsStarted();
+    host.SetRootProperty("moving", true);
+    host.SetRootProperty("litter", true);
+    run(1500);
+    const int moving = host.CollectionsStarted() - before;
+    host.SetRootProperty("moving", false);
+    run(300);
+    const int soon = host.CollectionsStarted() - before;
+    run(700);
+    const int still = host.CollectionsStarted() - before;
+    return STimedResult{moving == 0 && soon == 0 && still == 1,
+                        std::to_string(moving) + " while animating, " + std::to_string(soon) +
+                            " in 300 ms, " + std::to_string(still) + " in 1 s still",
+                        waited.Ms()};
+  });
+  Settle(host, now);
+}
+
 // Waits up to 2 s for \p done, which the Qt thread brings about while the probe sleeps.
 bool WaitFor(const std::function<bool()>& done)
 {
@@ -2679,6 +2740,7 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
 
   TimerChecks(host, backend, now, [&] { return presenter.Pages().size(); },
               "while presenting, with no frame asked for");
+  GarbageChecks(host, now, true, "while presenting");
 
   ItemData laterMovie;
   laterMovie.title = "Movie";
@@ -3482,6 +3544,7 @@ int main(int argc, char** argv)
     VulkanChecks(host, backend, reader, import, now, kodiDir, vulkan);
   HiddenChecks(host, reader, now);
   TimerChecks(host, backend, now, {}, "with a frame every 16 ms");
+  GarbageChecks(host, now, false, "with a frame every 16 ms");
   host.LoadData(SCENE, "probe.qml");
   Settle(host, now);
   if (threaded)

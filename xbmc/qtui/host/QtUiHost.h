@@ -406,6 +406,10 @@ public:
   void PageShown(bool shown, bool late = false, int64_t targetNs = 0, int64_t shownNs = 0);
   PresentInfo GetPresentInfo() const;
   TextureInfo GetTextureInfo();
+#ifdef HAVE_DEBUG_TOOLS
+  //! Debug: collections of the JS heap the host has started while still.
+  int CollectionsStarted() const;
+#endif
 
 private:
   IBackend* StartThread(IBackend* backend);
