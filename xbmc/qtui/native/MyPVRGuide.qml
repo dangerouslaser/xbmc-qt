@@ -15,8 +15,8 @@ FocusScope {
     }
 
     readonly property bool radio: kodiWindowId === 10707
-    // Once shown, it does not follow the clock while hidden; it reads the time as it shows.
-    property real now: Kodi.clock.now.getTime()
+    // The time as it is made and while shown; hidden, it does not follow the clock.
+    property real now
     Binding on now { when: win.visible; value: win.visible ? Kodi.clock.now.getTime() : win.now; restoreMode: Binding.RestoreNone }
     readonly property real minute: 60000
     readonly property real halfHour: 30 * minute
@@ -50,7 +50,10 @@ FocusScope {
     // where a pan is going, and an hour either side; it changes by half
     // hours.
     property real origin: 0
-    Component.onCompleted: origin = Math.floor(now / halfHour) * halfHour - 48 * 60 * minute
+    Component.onCompleted: {
+        now = Kodi.clock.now.getTime()
+        origin = Math.floor(now / halfHour) * halfHour - 48 * 60 * minute
+    }
     readonly property real keptFrom: Math.floor(Math.min(viewStart, viewTarget) / halfHour) * halfHour - 2 * halfHour
     readonly property real keptTo: Math.ceil(Math.max(viewStart, viewTarget) / halfHour) * halfHour + span + 2 * halfHour
     readonly property string kept: keptFrom + "-" + keptTo

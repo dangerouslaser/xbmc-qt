@@ -375,9 +375,17 @@ void RunTv(SProbe& probe)
   probe.advance(1500);
   host.SendAction(NavKey::None, 1, "size");
   probe.advance(1000);
+  backend.state.Set("clock.epochms", std::to_string(probe.now() + 3 * 60000), probe.now());
+  probe.settle();
+  host.SendAction(NavKey::None, 1, "now");
   host.SendAction(NavKey::None, 1, "show");
   probe.advance(1000);
   probe.settle();
+  check(Logs(backend, "nowShown") == std::vector<std::string>{"true"} &&
+            Logs(backend, "nowHidden") == std::vector<std::string>{"false"},
+        "a guide made hidden and never shown does not follow the clock, and has the time as it "
+        "first shows",
+        Join(Logs(backend, "nowShown")) + " / " + Join(Logs(backend, "nowHidden")));
   // the second row (the first has the focus): light title text on its dark cells
   const double s = probe.height / 1080.0;
   int light = 0;
@@ -396,7 +404,7 @@ void RunTv(SProbe& probe)
   host.SendAction(NavKey::None, 1, "show");
   probe.settle();
   check(Logs(backend, "nowShown") == std::vector<std::string>{"true", "true"} &&
-            Logs(backend, "nowHidden") == std::vector<std::string>{"false"},
+            Logs(backend, "nowHidden") == std::vector<std::string>{"false", "false"},
         "a hidden guide does not follow the clock, and has the time as it shows",
         Join(Logs(backend, "nowShown")) + " / " + Join(Logs(backend, "nowHidden")));
   host.CloseWindow(10702);

@@ -37,9 +37,10 @@ FocusScope {
         expression: "Window.IsActive(PVRGuideInfo)"
     }
 
-    // Once shown, it does not follow the clock while hidden; it reads the time as it shows.
-    property real now: Kodi.clock.now.getTime()
+    // The time as it is made and while shown; hidden, it does not follow the clock.
+    property real now
     Binding on now { when: dialog.visible; value: dialog.visible ? Kodi.clock.now.getTime() : dialog.now; restoreMode: Binding.RestoreNone }
+    Component.onCompleted: now = Kodi.clock.now.getTime()
     readonly property bool airing: guide.value && item.startTime <= now && now < item.endTime
     readonly property real progress: airing ? (now - item.startTime) / (item.endTime - item.startTime) : 0
 
