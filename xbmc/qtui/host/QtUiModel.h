@@ -132,6 +132,8 @@ protected:
 private:
   void Apply(std::vector<ItemRow>&& rows);
   int RowOf(const std::string& key) const;
+  //! The backend's row of \p row, -1 if it has none: they differ while Apply() changes the rows.
+  int BackendRow(int row) const;
   void RefreshItems();
   void AnswerInfo(IBackend& backend);
   void ForgetInfo();
@@ -149,6 +151,8 @@ private:
   std::unordered_map<std::string, QPointer<CMediaItem>> m_items; //!< by m_keys
   std::unordered_map<std::string, QHash<QString, SInfo>> m_info; //!< infoLater()'s, by m_keys
   std::unordered_map<std::string, QStringList> m_infoAsked; //!< by m_keys
+  //! While Apply() changes the rows: the backend's row of each key.
+  const std::unordered_map<std::string, int>* m_backendRow{nullptr};
   bool m_infoScheduled{false};
   int m_infoRevision{0};
 };

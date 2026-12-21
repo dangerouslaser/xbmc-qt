@@ -295,6 +295,13 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
       if (from[i] >= 0)
         now[from[i]] = static_cast<int>(i);
     }
+    // The rows and their keys change together, a step at a time: at each signal a view can ask
+    // any row below count() about its item, and the backend's row is found by its key.
+    std::unordered_map<std::string, int> backendRow;
+    backendRow.reserve(want.size());
+    for (size_t i = 0; i < want.size(); ++i)
+      backendRow.emplace(want[i], static_cast<int>(i));
+    m_backendRow = &backendRow;
 
     // Removals, last first, a run at a time.
     for (int i = static_cast<int>(now.size()) - 1; i >= 0;)
@@ -309,6 +316,7 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
         --i;
       beginRemoveRows({}, i + 1, last);
       m_rows.erase(m_rows.begin() + i + 1, m_rows.begin() + last + 1);
+      m_keys.erase(m_keys.begin() + i + 1, m_keys.begin() + last + 1);
       now.erase(now.begin() + i + 1, now.begin() + last + 1);
       endRemoveRows();
     }
@@ -331,11 +339,13 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
       if (at < dest)
       {
         std::rotate(m_rows.begin() + at, m_rows.begin() + at + 1, m_rows.begin() + dest + 1);
+        std::rotate(m_keys.begin() + at, m_keys.begin() + at + 1, m_keys.begin() + dest + 1);
         std::rotate(now.begin() + at, now.begin() + at + 1, now.begin() + dest + 1);
       }
       else
       {
         std::rotate(m_rows.begin() + dest, m_rows.begin() + at, m_rows.begin() + at + 1);
+        std::rotate(m_keys.begin() + dest, m_keys.begin() + at, m_keys.begin() + at + 1);
         std::rotate(now.begin() + dest, now.begin() + at, now.begin() + at + 1);
       }
       endMoveRows();
@@ -354,9 +364,10 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
         ++i;
       beginInsertRows({}, static_cast<int>(first), static_cast<int>(i) - 1);
       m_rows.insert(m_rows.begin() + first, next.begin() + first, next.begin() + i);
+      m_keys.insert(m_keys.begin() + first, want.begin() + first, want.begin() + i);
       endInsertRows();
     }
-    m_keys = std::move(want);
+    m_backendRow = nullptr;
 
     // Rows whose data changed, a run at a time.
     for (size_t i = 0; i < m_rows.size();)
@@ -385,6 +396,16 @@ int CItemListModel::RowOf(const std::string& key) const
   return it != m_keys.end() ? static_cast<int>(it - m_keys.begin()) : -1;
 }
 
+int CItemListModel::BackendRow(int row) const
+{
+  if (row < 0 || row >= count() || row >= static_cast<int>(m_keys.size()))
+    return -1;
+  if (!m_backendRow)
+    return row;
+  const auto it = m_backendRow->find(m_keys[row]);
+  return it != m_backendRow->end() ? it->second : -1;
+}
+
 void CItemListModel::RefreshItems()
 {
   IBackend* backend = Backend();
@@ -406,7 +427,7 @@ void CItemListModel::RefreshItems()
 
 QObject* CItemListModel::itemAt(int row)
 {
-  if (row < 0 || row >= count())
+  if (row < 0 || row >= count() || row >= static_cast<int>(m_keys.size()))
     return nullptr;
   QPointer<CMediaItem>& item = m_items[m_keys[row]];
   if (!item)
@@ -422,7 +443,8 @@ QObject* CItemListModel::itemAt(int row)
         });
     ItemData data;
     IBackend* backend = Backend();
-    if (backend && m_handle >= 0 && backend->GetListItem(m_handle, row, data))
+    const int at = BackendRow(row);
+    if (backend && m_handle >= 0 && at >= 0 && backend->GetListItem(m_handle, at, data))
       item->Set(data);
     else
       item->Set(ItemData{m_rows[row]});
@@ -433,15 +455,17 @@ QObject* CItemListModel::itemAt(int row)
 QString CItemListModel::info(int row, const QString& label)
 {
   IBackend* backend = Backend();
-  if (!backend || m_handle < 0 || row < 0 || row >= count())
+  const int at = BackendRow(row);
+  if (!backend || m_handle < 0 || at < 0)
     return {};
-  return QString::fromStdString(backend->GetListItemLabel(m_handle, row, label.toStdString()));
+  return QString::fromStdString(backend->GetListItemLabel(m_handle, at, label.toStdString()));
 }
 
 QString CItemListModel::infoLater(int row, const QString& label)
 {
   IBackend* backend = Backend();
-  if (!backend || m_handle < 0 || row < 0 || row >= count())
+  const int at = BackendRow(row);
+  if (!backend || m_handle < 0 || at < 0)
     return {};
   const std::string& key = m_keys[row];
   const int64_t minute = QDateTime::currentSecsSinceEpoch() / 60;
@@ -465,7 +489,7 @@ QString CItemListModel::infoLater(int row, const QString& label)
     {
       // in a rendezvous, or not threaded: at once
       const QString value =
-          QString::fromStdString(backend->GetListItemLabel(m_handle, row, label.toStdString()));
+          QString::fromStdString(backend->GetListItemLabel(m_handle, at, label.toStdString()));
       answers.insert(label, {value, minute});
       return value;
     }
@@ -502,13 +526,14 @@ void CItemListModel::ForgetInfo()
 bool CItemListModel::act(int row, const QVariant& action)
 {
   IBackend* backend = Backend();
-  if (!backend || m_handle < 0 || row < 0 || row >= count() || !AcceptsActions())
+  const int at = BackendRow(row);
+  if (!backend || m_handle < 0 || at < 0 || !AcceptsActions())
     return false;
   bool numeric = false;
   int id = action.toInt(&numeric);
   if (!numeric)
     id = backend->TranslateAction(action.toString().toStdString());
-  return id > 0 && backend->DoListItemAction(m_handle, row, id);
+  return id > 0 && backend->DoListItemAction(m_handle, at, id);
 }
 
 QVariantMap CItemListModel::get(int row) const

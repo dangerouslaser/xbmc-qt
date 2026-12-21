@@ -650,6 +650,54 @@ void RunDiff(SProbe& probe)
         std::to_string(replaced.signals) + " row signals, " + std::to_string(replaced.changed) +
             " data changes" + (held ? "" : ", row 3 moved"));
 
+  // A view asks about its rows at each signal, as it gets it: every row below count() answers
+  // for its own item, or with nothing for one that is going, as the list grows, shrinks and
+  // moves.
+  int asks = 0;
+  int wrong = 0;
+  bool ordered = true;
+  const auto askedAlong = [&](std::vector<int> ids)
+  {
+    std::vector<ItemData> next;
+    for (int id : ids)
+      next.push_back(Row(id));
+    list.labels.clear();
+    for (size_t i = 0; i < next.size(); ++i)
+      list.labels[std::to_string(i) + ":ListItem.Path"] = next[i].path;
+    const auto ask = [&]
+    {
+      for (int row = 0; row < model.count(); ++row)
+      {
+        ++asks;
+        const QString key = model.keyAt(row);
+        const bool going = std::none_of(next.begin(), next.end(), [&key](const ItemData& item)
+                                        { return QString::fromStdString(item.key) == key; });
+        const QString later = model.infoLater(row, QStringLiteral("ListItem.Path"));
+        const QString now = model.info(row, QStringLiteral("ListItem.Path"));
+        if (going ? !later.isEmpty() || !now.isEmpty() : later != key || now != key)
+          ++wrong;
+      }
+    };
+    QObject guard;
+    QObject::connect(&model, &QAbstractItemModel::rowsInserted, &guard, ask);
+    QObject::connect(&model, &QAbstractItemModel::rowsRemoved, &guard, ask);
+    QObject::connect(&model, &QAbstractItemModel::rowsMoved, &guard, ask);
+    QObject::connect(&model, &QAbstractItemModel::dataChanged, &guard, ask);
+    QObject::connect(&model, &QAbstractItemModel::layoutChanged, &guard, ask);
+    QObject::connect(&model, &QAbstractItemModel::modelReset, &guard, ask);
+    ordered = ApplyDiff(model, list, next).order && ordered;
+  };
+  ApplyDiff(model, list, {});
+  askedAlong({1, 2, 3});
+  askedAlong({9, 1, 2, 3, 4});
+  askedAlong({1, 3});
+  askedAlong({1, 3, 5, 6, 7});
+  askedAlong({7, 1, 6, 3, 5});
+  askedAlong({8, 6, 1, 10});
+  check(ordered && asks > 0 && wrong == 0,
+        "a row asked about at each signal of a change answers for its own item",
+        std::to_string(wrong) + " of " + std::to_string(asks) + " asks wrong");
+
   model.Attach(-1);
   backend.CloseList(handle);
 }
