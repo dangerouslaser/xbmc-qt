@@ -30,7 +30,14 @@ FocusScope {
         id: numeric
         expression: "Window.IsVisible(numericinput)"
     }
-    readonly property bool compact: overVideo.value
+    // Decided as it opens, and followed while open, not while kept hidden:
+    // a start would lay it out again for the video under it.
+    property bool compact: false
+    Binding on compact {
+        when: board.open
+        value: overVideo.value
+        restoreMode: Binding.RestoreNone
+    }
 
     readonly property int keyWidth: 100
     readonly property int keyHeight: compact ? 46 : 76

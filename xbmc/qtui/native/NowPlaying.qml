@@ -12,13 +12,76 @@ FocusScope {
     // The Backdrop the card is frosted over.
     property Item backdrop
     property bool following
-    readonly property bool shown: player.active && (player.hasVideo || player.hasAudio || player.hasGame)
 
     readonly property var player: Kodi.player
-    readonly property var item: player.item
-    readonly property var art: item && item.art ? item.art : ({})
-    readonly property bool episode: item !== null && item.mediaType === "episode"
-    readonly property bool song: item !== null && item.mediaType === "song"
+
+    // What is playing, as the card shows it: read while `following` and
+    // held while not, so that a start does not reach the card of a hidden
+    // Home. Not following, it catches up, without a fade, a while after the
+    // player last changed or as it follows again.
+    property bool shown: false
+    property var item: ({})
+    property var channel: ({})
+    property bool isLive: false
+
+    function read() {
+        const it = player.item
+        return {
+            shown: player.active && (player.hasVideo || player.hasAudio || player.hasGame),
+            item: { title: it.title || "", label: it.label || "", tvShowTitle: it.tvShowTitle || "",
+                    mediaType: it.mediaType || "", art: it.art || {}, season: it.season ?? -1,
+                    episode: it.episode ?? -1, year: it.year || 0, artist: it.artist || "",
+                    album: it.album || "" },
+            channel: player.live, isLive: player.isLive
+        }
+    }
+    function hold(now) {
+        for (const key of ["item", "channel"]) {
+            if (JSON.stringify(card[key]) !== JSON.stringify(now[key]))
+                card[key] = now[key]
+        }
+        isLive = now.isLive
+        shown = now.shown
+    }
+    readonly property var now: following ? read() : null
+    onNowChanged: if (now) hold(now)
+    // Fades only what changes while it is followed.
+    property bool fades: false
+    Component.onCompleted: {
+        hold(read())
+        fades = following
+    }
+    onFollowingChanged: {
+        fades = false
+        if (following)
+            Qt.callLater(() => fades = following)
+    }
+    Timer {
+        id: catchUp
+        interval: 3000
+        onTriggered: card.hold(card.read())
+    }
+    Connections {
+        target: card.player
+        enabled: !card.following
+        function onActiveChanged() { catchUp.restart() }
+        function onHasVideoChanged() { catchUp.restart() }
+        function onHasAudioChanged() { catchUp.restart() }
+        function onHasGameChanged() { catchUp.restart() }
+        function onDetailsChanged() { catchUp.restart() }
+        function onIsLiveChanged() { catchUp.restart() }
+    }
+    Connections {
+        target: card.player.item
+        enabled: !card.following
+        function onKeyChanged() { catchUp.restart() }
+        function onTitleChanged() { catchUp.restart() }
+        function onArtChanged() { catchUp.restart() }
+    }
+
+    readonly property var art: item.art || ({})
+    readonly property bool episode: item.mediaType === "episode"
+    readonly property bool song: item.mediaType === "song"
     readonly property real total: following && !live ? player.duration / 1000 : 0
     readonly property real done: live ? (programme ? Math.min(Math.max((picture - channel.start) / (channel.end - channel.start), 0), 1) : 0)
                                  : total > 0 ? Math.min(1, player.seconds / total) : 0
@@ -26,8 +89,7 @@ FocusScope {
                                        : total > 0 ? Math.ceil(Math.max(0, total - player.seconds) / 60) : 0
 
     // Live TV: the programme on the wall clock, as the OSD has it.
-    readonly property bool live: player.isLive && player.live.channelName !== ""
-    readonly property var channel: player.live
+    readonly property bool live: isLive && channel.channelName !== ""
     readonly property bool programme: live && channel.end > channel.start
     readonly property real origin: live && following ? player.liveOrigin : 0
     readonly property real wallNow: live && following ? (player.seconds, Date.now()) : 0
@@ -36,7 +98,10 @@ FocusScope {
     readonly property real behind: live && edge - picture >= 10000 ? edge - picture : 0
 
     property real presence: shown ? 1 : 0
-    Behavior on presence { NumberAnimation { duration: Style.move; easing.type: Easing.OutCubic } }
+    Behavior on presence {
+        enabled: card.fades
+        NumberAnimation { duration: Style.move; easing.type: Easing.OutCubic }
+    }
 
     width: 560
     height: 112
@@ -133,7 +198,7 @@ FocusScope {
             text: card.live ? card.channel.title || card.channel.channelName
                   : !card.item ? ""
                   : card.episode && card.item.tvShowTitle ? card.item.tvShowTitle
-                  : card.item.title || card.item.label
+                  : card.item.title || card.item.label || ""
             font.family: Style.font
             font.pixelSize: 26
             elide: Text.ElideRight

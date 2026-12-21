@@ -228,7 +228,9 @@ The root:
 * may have `property bool keepAlive: true`: when its window is destroyed
   the root is set not `open` and hidden instead, and opening the window
   again (same id and file) shows it again with its objects and models as
-  they were. It should let go of its images while not `visible`. Kept
+  they were. It should let go of its images while not `visible`, and not
+  follow the player or the window under it then: a playback start would
+  lay out every kept root otherwise. Kept
   roots go with the skin directory and with `SetNativeWindowsEnabled`.
 * may have `readonly property bool earlyKeys: true`: moves (arrows,
   page up/down, first/last) are then answered as they arrive, ahead of

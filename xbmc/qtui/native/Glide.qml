@@ -24,9 +24,32 @@ Item {
     // The view moves its items and changes its current one while it lays
     // them out: scrolling it then would lay it out again inside that, which
     // it does not survive. It is followed once it is done.
-    function schedule() { Qt.callLater(glide.follow) }
+    function schedule() {
+        if (!visible) {
+            behind = true
+            return
+        }
+        Qt.callLater(glide.follow)
+    }
 
-    function follow() {
+    // Hidden, it does not scroll: a move under way stops where it is, and the
+    // view is brought to its current item, at once, as it shows.
+    property bool behind: false
+    onVisibleChanged: {
+        if (!visible) {
+            if (spring.running) {
+                behavior.enabled = false
+                position = vertical ? view.contentY : view.contentX
+                behavior.enabled = true
+                behind = true
+            }
+        } else if (behind) {
+            behind = false
+            follow(true)
+        }
+    }
+
+    function follow(now) {
         const item = view ? view.currentItem : null
         if (!item)
             return
@@ -44,7 +67,7 @@ Item {
         to = Math.max(origin, to)
         if (to === from)
             return
-        if (instant) {
+        if (instant || now) {
             behavior.enabled = false
             target = to
             position = to

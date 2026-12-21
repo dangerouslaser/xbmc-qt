@@ -32,7 +32,14 @@ FocusScope {
         id: overVideo
         expression: "Window.IsActive(fullscreenvideo)"
     }
-    readonly property bool side: overVideo.value
+    // Decided as it opens, and followed while open, not while kept hidden:
+    // a start would lay it out again for the video under it.
+    property bool side: false
+    Binding on side {
+        when: dialog.open
+        value: overVideo.value
+        restoreMode: Binding.RestoreNone
+    }
 
     // "rows" or "buttons"
     property string zone: "rows"

@@ -23,7 +23,14 @@ FocusScope {
         id: overVideo
         expression: "Window.IsActive(fullscreenvideo)"
     }
-    readonly property bool compact: overVideo.value
+    // Decided as it opens, and followed while open, not while kept hidden:
+    // a start would lay it out again for the video under it.
+    property bool compact: false
+    Binding on compact {
+        when: pad.open
+        value: overVideo.value
+        restoreMode: Binding.RestoreNone
+    }
 
     readonly property int keyWidth: compact ? 100 : 120
     readonly property int keyHeight: compact ? 72 : 96

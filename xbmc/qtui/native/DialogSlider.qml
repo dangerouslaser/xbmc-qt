@@ -30,7 +30,15 @@ FocusScope {
     // the settings panel's row it was opened from, if any (DialogSettings)
     property var anchor: null
     readonly property bool onPanel: anchor !== null && anchor.side
-    readonly property bool side: onPanel || overVideo.value
+    // Decided as it opens, and followed while open, not while kept hidden:
+    // a start would lay it out again for the video under it.
+    property bool overVideoOpen: false
+    Binding on overVideoOpen {
+        when: dialog.open
+        value: overVideo.value
+        restoreMode: Binding.RestoreNone
+    }
+    readonly property bool side: onPanel || overVideoOpen
 
     property real appear: 0
     onOpenChanged: {

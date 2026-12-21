@@ -30,13 +30,61 @@ Item {
     readonly property real coverTop: kickerRow.visible ? kickerRow.y : 0
 
     readonly property var player: Kodi.player
-    readonly property var item: player.item
-    readonly property var art: item && item.art ? item.art : ({})
-    readonly property bool episode: item !== null && item.mediaType === "episode"
+
+    // What is playing, as the panel shows it: read while the panel is
+    // visible and held while it is not, so that a start does not lay out a
+    // hidden panel in the updates that start the video. Hidden, it catches
+    // up a while after the player last changed, so that showing it has
+    // nothing new to lay out either.
+    property var item: ({})
+    property var video: ({})
+    property var channel: ({})
+    property var chapters: []
+    property bool isLive: false
+
+    function read() {
+        const it = player.item
+        return {
+            item: { title: it.title || "", label: it.label || "", tvShowTitle: it.tvShowTitle || "",
+                    mediaType: it.mediaType || "", art: it.art || {}, season: it.season ?? -1,
+                    episode: it.episode ?? -1, year: it.year || 0, genre: it.genre || "" },
+            video: player.video, channel: player.live, chapters: player.chapters, isLive: player.isLive
+        }
+    }
+    function hold(now) {
+        for (const key of ["item", "video", "channel", "chapters"]) {
+            if (JSON.stringify(panel[key]) !== JSON.stringify(now[key]))
+                panel[key] = now[key]
+        }
+        isLive = now.isLive
+    }
+    readonly property var now: visible ? read() : null
+    onNowChanged: if (now) hold(now)
+    Component.onCompleted: hold(read())
+    Timer {
+        id: catchUp
+        interval: 3000
+        onTriggered: panel.hold(panel.read())
+    }
+    Connections {
+        target: panel.player
+        enabled: !panel.visible
+        function onActiveChanged() { catchUp.restart() }
+        function onDetailsChanged() { catchUp.restart() }
+        function onIsLiveChanged() { catchUp.restart() }
+    }
+    Connections {
+        target: panel.player.item
+        enabled: !panel.visible
+        function onKeyChanged() { catchUp.restart() }
+        function onTitleChanged() { catchUp.restart() }
+        function onArtChanged() { catchUp.restart() }
+    }
+
+    readonly property var art: item.art || ({})
+    readonly property bool episode: item.mediaType === "episode"
     readonly property string logo: art.clearlogo || art["tvshow.clearlogo"] || ""
-    readonly property string title: !item ? ""
-                                    : episode && item.tvShowTitle ? item.tvShowTitle
-                                    : item.title || item.label
+    readonly property string title: episode && item.tvShowTitle ? item.tvShowTitle : item.title || item.label || ""
 
     readonly property real duration: following ? player.duration : 0
     readonly property real position: following ? player.position : 0
@@ -50,12 +98,10 @@ Item {
                                      : player.speed < 0 ? Kodi.localize(31038) + "  \u00d7" + (-player.speed)
                                      : tempoNote
 
-    readonly property var badges: {
-        const v = player.video
-        return Style.streamBadges(v.width, v.height, v.hdrType, v.audioCodec, v.audioChannels)
-    }
+    readonly property var badges: Style.streamBadges(video.width, video.height, video.hdrType,
+                                                     video.audioCodec, video.audioChannels)
     readonly property string facts: {
-        if (!item || live)
+        if (live)
             return ""
         const parts = []
         if (episode) {
@@ -69,8 +115,8 @@ Item {
             if (item.genre)
                 parts.push(item.genre.split(" / ").slice(0, 2).join(", "))
         }
-        if (chapter >= 0 && player.chapters[chapter].name)
-            parts.push(player.chapters[chapter].name)
+        if (chapter >= 0 && chapters[chapter].name)
+            parts.push(chapters[chapter].name)
         return parts.join("  \u00b7  ")
     }
 
@@ -80,8 +126,7 @@ Item {
     // Live TV, on the wall clock (epoch ms). A stream without times of its
     // own (no timeshift) is at the live edge, now; no edge is later than now,
     // whatever a jump in the stream's timestamps makes of its duration.
-    readonly property bool live: player.isLive && player.live.channelName !== ""
-    readonly property var channel: player.live
+    readonly property bool live: isLive && channel.channelName !== ""
     readonly property real origin: live && following ? player.liveOrigin : 0
     readonly property real wallNow: live && following ? (seconds, Date.now()) : 0
     readonly property real edge: origin > 0 ? Math.min(origin + duration, wallNow) : wallNow
@@ -463,7 +508,7 @@ Item {
         position: panel.position
         duration: panel.duration
         cached: panel.following ? panel.player.cached : 0
-        chapters: panel.player.chapters
+        chapters: panel.chapters
         target: panel.target
         namesChapter: panel.targetNamed
         lit: panel.barLit
