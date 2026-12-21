@@ -443,7 +443,12 @@ every 500 ms, so the panel changes at most twice a second.
 `native/DialogSubtitles.qml` shows `CGUIDialogSubtitles`'s services (150),
 results (120), status (140) and search button (160) and hands Kodi the
 presses; the dialog updates those controls from `DoProcess()` for a native
-window.
+window. `native/VideoOSDBookmarks.qml` is a strip at the foot of the
+picture with Kodi's buttons (2, 3, 4 while enabled) over its panel of
+bookmarks and chapters (11); Left and Right move Kodi's cursor in the
+panel, so Select and the context menu, Kodi's, are for that item.
+`native/DialogFullScreenInfo.qml` draws nothing and hands the keys to the
+skin's full-screen button (999), whose actions step, skip and open the OSD.
 
 `VideoArea` is where a native window shows the playing video: Kodi draws
 it there below the scene, fitted as in full screen, so the window leaves
@@ -468,7 +473,9 @@ built-ins; those stay converted. Seeks the OSD makes on its bar are its
 own (stepped, held keys stepping further, made once the keys rest); Kodi's
 own seeking (keys in full screen) is drawn by the seek bar from
 `seekTarget`. The seek bar is empty while the OSD is up, as the OSD has a
-bar of its own, and under the player information. Both follow playback time only while shown, so neither
+bar of its own, and under the player information. The OSD in turn stands
+down while bookmarks or the player information are open, as the skin hides
+its bar under them, and comes back when they close. Both follow playback time only while shown, so neither
 costs a frame while closed. The OSD is native for all but a recording
 (`qtui-when`); for live TV it adds a strip of the playing channel's group
 over the bar, the programme and the timeshift buffer on one bar, and
