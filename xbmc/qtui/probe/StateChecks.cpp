@@ -300,6 +300,28 @@ void CheckTasks(const Check& check)
   check(ran == "sm", "both run in order once the held work is due", ran);
 }
 
+// Where a media window went, by the paths it went from and to.
+template<typename Check>
+void CheckNavigation(const Check& check)
+{
+  const auto is = [](const char* from, const char* to, Navigation want)
+  { return NavigationOf(from, to) == want; };
+  check(is("videodb://movies/", "videodb://movies/titles/", Navigation::Down) &&
+            is("videodb://movies/titles/", "videodb://movies/sets/12/", Navigation::Down) &&
+            is("videodb://movies/sets/12/", "videodb://movies/titles/", Navigation::Up) &&
+            is("videodb://movies/titles/", "videodb://tvshows/titles/", Navigation::Jump),
+        "library levels go down, up and elsewhere as before", {});
+  check(is("library://video/", "sources://video/", Navigation::Down) &&
+            is("sources://video/", "smb://nas/films/", Navigation::Down) &&
+            is("smb://nas/films/", "smb://nas/films/new/", Navigation::Down) &&
+            is("smb://nas/films/", "sources://video/", Navigation::Up) &&
+            is("addons://sources/video/", "library://video/", Navigation::Up),
+        "a source is under the sources list, and that and the add-ons under the Videos menu", {});
+  check(is("sources://video/", "videodb://movies/", Navigation::Jump) &&
+            is("/storage/videos/", "smb://nas/films/", Navigation::Jump),
+        "one source to another, or to the library, is elsewhere", {});
+}
+
 void RunState(SProbe& probe)
 {
   CQtUiHost& host = probe.host;
@@ -554,6 +576,7 @@ void RunState(SProbe& probe)
         "Kodi.player.setSubtitleLimit goes through the command queue", "");
   CheckSubtitleLift(check);
   CheckTasks(check);
+  CheckNavigation(check);
 
   // A setting's value, and a skin expression made of followed values.
   backend.builtins.clear();

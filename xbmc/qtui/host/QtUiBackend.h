@@ -292,11 +292,30 @@ inline Navigation NavigationOf(const std::string& from, const std::string& to)
   const std::string sets = movies + "sets/";
   const auto isSet = [&sets](const std::string& path)
   { return path.starts_with(sets) && path.size() > sets.size(); };
+  // the Videos menu lists Kodi's other roots; the sources list holds the
+  // sources, whose paths are their own
+  const auto isMenu = [](const std::string& path) { return path == "library://video/"; };
+  const auto isSources = [](const std::string& path) { return path.starts_with("sources://"); };
+  const auto isFiles = [](const std::string& path)
+  {
+    for (const char* scheme : {"videodb://", "library://", "addons://", "sources://", "plugin://"})
+    {
+      if (path.starts_with(scheme))
+        return false;
+    }
+    return true;
+  };
+  const auto under = [&](const std::string& parent, const std::string& child)
+  {
+    return child.starts_with(parent) || (isSet(child) && parent.starts_with(movies) && !isSet(parent)) ||
+           (isMenu(parent) && !child.starts_with("library://")) ||
+           (isSources(parent) && isFiles(child));
+  };
   if (from.empty())
     return Navigation::Jump;
-  if (to.starts_with(from) || (isSet(to) && from.starts_with(movies) && !isSet(from)))
+  if (under(from, to))
     return Navigation::Down;
-  if (from.starts_with(to) || (isSet(from) && to.starts_with(movies) && !isSet(to)))
+  if (under(to, from))
     return Navigation::Up;
   return Navigation::Jump;
 }
