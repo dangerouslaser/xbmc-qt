@@ -1,11 +1,12 @@
-// qtui-when: Window.Is(yesnodialog) | Window.Is(okdialog)
+// qtui-when: Window.Is(yesnodialog) | Window.Is(okdialog) | Window.Is(progressdialog)
 import QtQuick
 import Kodi
 
-// The yes/no and OK dialogs. CGUIDialogYesNo and CGUIDialogOK give their
-// heading (1), text (9) and the labels of the buttons they offer (11 yes
-// or OK, 10 no, 12 a third choice) to the controls; this shows them and
-// clicks the one chosen.
+// The yes/no, OK and progress dialogs. CGUIDialogYesNo, CGUIDialogOK and
+// CGUIDialogProgress give their heading (1), text (9), the progress (20,
+// shown by the progress dialog alone) and the labels of the buttons they
+// offer (11 yes or OK, 10 no or cancel, 12 a third choice) to the
+// controls; this shows them and clicks the one chosen.
 FocusScope {
     id: dialog
 
@@ -27,6 +28,8 @@ FocusScope {
     ControlState { id: yes; controlId: 11 }
     ControlState { id: no; controlId: 10 }
     ControlState { id: custom; controlId: 12 }
+    ControlState { id: progress; controlId: 20 }
+    readonly property bool progressShown: progress.exists && progress.visible
     readonly property var buttons: [yes, no, custom].filter(b => b.exists && b.visible)
 
     // Kodi's label markup taken out: [CR] a new line, the others dropped
@@ -102,7 +105,8 @@ FocusScope {
         id: panel
         anchors.centerIn: parent
         width: 1000
-        height: header.height + text.height + 80 + row.height + 40
+        height: header.height + text.height + 80 + (dialog.progressShown ? bar.height + 40 : 0)
+                + (row.height > 0 ? row.height + 40 : 0)
         color: Style.dialog
         opacity: dialog.appear
         scale: 0.96 + 0.04 * dialog.appear
@@ -138,7 +142,8 @@ FocusScope {
             x: 40
             y: header.height + 40
             width: parent.width - 80
-            height: Math.max(rows, 2) * line
+            // a progress dialog's text changes as it goes: room for three lines, so the card keeps its size
+            height: Math.max(rows, dialog.progressShown ? 3 : 2) * line
             clip: true
 
             Text {
@@ -155,10 +160,26 @@ FocusScope {
             }
         }
 
+        Rectangle {
+            id: bar
+            visible: dialog.progressShown
+            x: 40
+            y: text.y + text.height + 40
+            width: parent.width - 80
+            height: 8
+            color: "#1fffffff"
+
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(progress.value, 100)) / 100
+                height: parent.height
+                color: Style.accent
+            }
+        }
+
         Row {
             id: row
             anchors.horizontalCenter: parent.horizontalCenter
-            y: text.y + text.height + 40
+            y: (dialog.progressShown ? bar.y + bar.height : text.y + text.height) + 40
 
             Repeater {
                 model: dialog.buttons

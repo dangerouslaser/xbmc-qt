@@ -422,9 +422,9 @@ the one chosen.
 the XML) shows `CGUIDialogSelect`'s list from container 3, or 6 with
 details, starts on the row Kodi selected, and gives it `act(row,
 "select")` and the clicks of buttons 5, 8 and 7.
-`native/DialogConfirm.qml` (`yesnodialog` and `okdialog`; the progress
-dialog keeps its converted QML) shows heading 1 and text 9 and clicks
-buttons 11, 10 and 12.
+`native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
+`progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
+shows it, and clicks buttons 11, 10 and 12.
 `native/DialogSettings.qml` is every settings dialog guilib builds on
 `DialogSettings.xml` (the player's audio, subtitle and video settings, timer
 settings, add-on settings, ...). `native/SettingsRows.qml` mirrors the rows
