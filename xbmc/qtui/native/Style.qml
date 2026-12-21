@@ -20,6 +20,7 @@ QtObject {
     readonly property string font: Kodi.fontFamily("NotoSans-Regular.ttf")
     readonly property string boldFont: Kodi.fontFamily("NotoSans-Regular.bold.ttf")
     readonly property string thinFont: Kodi.fontFamily("Roboto-Thin.ttf")
+    readonly property string monoFont: Kodi.fontFamily("NotoMono-Regular.ttf")
 
     // Corners of cards, tiles, panels and bars; 0 is square, as Estuary's.
     // What is round by nature stays round: the progress ring, the menu's

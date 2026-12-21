@@ -442,6 +442,9 @@ its name.
 puts in panel 6 (their ARGB in `label2`) as swatches, starts on the
 setting's colour, moves Kodi's focus with its own (`act(row, "noop")`),
 and gives it `act(row, "select")` and the click of cancel 7.
+`native/DialogTextViewer.qml` shows heading 1 and text box 5 in pages it
+scrolls itself, in the mono font when the text box draws in its own
+(`selected`), and selects button 1000, which closes it.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
