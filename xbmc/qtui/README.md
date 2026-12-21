@@ -430,7 +430,10 @@ its name.
 shows it, and clicks buttons 11, 10 and 12.
 `native/DialogSettings.qml` is every settings dialog guilib builds on
 `DialogSettings.xml` (the player's audio, subtitle and video settings, timer
-settings, add-on settings, ...). `native/SettingsRows.qml` mirrors the rows
+settings, ...). `native/DialogAddonSettings.qml` is an add-on's settings
+(and a PVR client instance's), laid out as the settings sections: its
+categories (group list 3), the rows, OK, cancel and defaults (28, 29, 30),
+the help (6) and the level (20), the focus moved by Kodi's navigation. `native/SettingsRows.qml` mirrors the rows
 `CGUIDialogSettingsBase` puts in group list 5 (`GroupState.children`, each
 read with `ControlState`) and operates them with `act()`: Left/Right on a
 spin and on a settings slider Select has activated, Select on the others,
