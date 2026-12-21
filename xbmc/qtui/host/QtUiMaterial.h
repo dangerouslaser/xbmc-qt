@@ -43,4 +43,14 @@ public:
   QSGTexture* texture{nullptr};
 };
 
+//! Clears what is drawn under it, as much as its opacity: drawn with QSGGeometry's Point2D.
+class CEraseMaterial : public QSGMaterial
+{
+public:
+  CEraseMaterial() { setFlag(Blending); }
+
+  QSGMaterialType* type() const override;
+  QSGMaterialShader* createShader(QSGRendererInterface::RenderMode) const override;
+};
+
 } // namespace KODI::QTUI

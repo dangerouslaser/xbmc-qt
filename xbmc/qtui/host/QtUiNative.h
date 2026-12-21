@@ -176,12 +176,15 @@ private:
 
 /*!
  * \brief Where a native window shows the playing video (IBackend::SetVideoArea()): its own
- * rectangle while it is active and visible and its window is open. It draws nothing.
+ * rectangle while it is active and visible and its window is open. It draws nothing, unless erase
+ * is set: then, while active, it clears what is drawn under it (other windows), as much as its
+ * opacity, so that the video shows there.
  */
 class CVideoArea : public QQuickItem
 {
   Q_OBJECT
   Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+  Q_PROPERTY(bool erase READ erase WRITE setErase NOTIFY eraseChanged)
 
 public:
   explicit CVideoArea(QQuickItem* parent = nullptr);
@@ -189,6 +192,8 @@ public:
 
   bool active() const { return m_active; }
   void setActive(bool active);
+  bool erase() const { return m_erase; }
+  void setErase(bool erase);
 
   int WindowId() const { return m_windowId; }
   //! Another area of its window is in effect and used: this one is not, which is said once.
@@ -196,12 +201,16 @@ public:
 
 Q_SIGNALS:
   void activeChanged();
+  void eraseChanged();
 
 protected:
   void componentComplete() override;
+  void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
+  QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;
 
 private:
   bool m_active{true};
+  bool m_erase{false};
   bool m_ignored{false};
   int m_windowId{0};
 };

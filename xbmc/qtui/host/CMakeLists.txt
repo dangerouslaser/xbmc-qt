@@ -34,7 +34,7 @@ endif()
 
 set(QTUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 set(QTUI_SHADER_HEADER ${QTUI_SHADER_DIR}/QtUiShaders.h)
-set(QTUI_SHADERS texture.vert texture.frag)
+set(QTUI_SHADERS texture.vert texture.frag erase.vert erase.frag)
 set(QTUI_QSB_FILES)
 foreach(shader ${QTUI_SHADERS})
   set(out ${QTUI_SHADER_DIR}/${shader}.qsb)

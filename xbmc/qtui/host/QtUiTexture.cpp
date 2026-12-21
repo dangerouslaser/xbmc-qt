@@ -83,7 +83,62 @@ public:
   }
 };
 
+class CEraseShader : public QSGMaterialShader
+{
+public:
+  CEraseShader()
+  {
+    static const QShader vertex = EmbeddedShader(erase_vert_qsb, sizeof(erase_vert_qsb));
+    static const QShader fragment = EmbeddedShader(erase_frag_qsb, sizeof(erase_frag_qsb));
+    setShader(VertexStage, vertex);
+    setShader(FragmentStage, fragment);
+    setFlag(UpdatesGraphicsPipelineState);
+  }
+
+  bool updateUniformData(RenderState& state, QSGMaterial*, QSGMaterial*) override
+  {
+    QByteArray* buffer = state.uniformData();
+    bool changed = false;
+    if (state.isMatrixDirty())
+    {
+      std::memcpy(buffer->data(), state.combinedMatrix().constData(), 64);
+      changed = true;
+    }
+    if (state.isOpacityDirty())
+    {
+      const float opacity = state.opacity();
+      std::memcpy(buffer->data() + 64, &opacity, 4);
+      changed = true;
+    }
+    return changed;
+  }
+
+  bool updateGraphicsPipelineState(RenderState&,
+                                   GraphicsPipelineState* ps,
+                                   QSGMaterial*,
+                                   QSGMaterial*) override
+  {
+    // destination times (1 - alpha), colour and alpha alike
+    ps->blendEnable = true;
+    ps->srcColor = GraphicsPipelineState::Zero;
+    ps->dstColor = GraphicsPipelineState::OneMinusSrcAlpha;
+    ps->separateBlendFactors = false;
+    return true;
+  }
+};
+
 } // namespace
+
+QSGMaterialType* CEraseMaterial::type() const
+{
+  static QSGMaterialType type;
+  return &type;
+}
+
+QSGMaterialShader* CEraseMaterial::createShader(QSGRendererInterface::RenderMode) const
+{
+  return new CEraseShader;
+}
 
 const QSGGeometry::AttributeSet& KODI::QTUI::TextureVertexAttributes()
 {

@@ -11,6 +11,7 @@
 #include "QtUiBackend.h"
 #include "QtUiContext.h"
 #include "QtUiLog.h"
+#include "QtUiMaterial.h"
 #include "QtUiModel.h"
 #include "QtUiState.h"
 #include "QtUiTv.h"
@@ -34,6 +35,7 @@
 #include <QtGui/QImage>
 #include <QtQml/qqml.h>
 #include <QtQuick/QQuickWindow>
+#include <QtQuick/QSGGeometryNode>
 
 using namespace KODI::QTUI;
 
@@ -427,6 +429,48 @@ void CVideoArea::setActive(bool active)
   Q_EMIT activeChanged();
   // Nothing drawn changes: a polish has the host draw and report it.
   polish();
+  // unless it erases
+  if (m_erase)
+    update();
+}
+
+void CVideoArea::setErase(bool erase)
+{
+  if (m_erase == erase)
+    return;
+  m_erase = erase;
+  Q_EMIT eraseChanged();
+  if (erase)
+    setFlag(ItemHasContents);
+  update();
+}
+
+void CVideoArea::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry)
+{
+  QQuickItem::geometryChange(newGeometry, oldGeometry);
+  if (m_erase && newGeometry.size() != oldGeometry.size())
+    update();
+}
+
+QSGNode* CVideoArea::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
+{
+  if (!m_erase || !m_active || width() <= 0 || height() <= 0)
+  {
+    delete old;
+    return nullptr;
+  }
+  auto* node = static_cast<QSGGeometryNode*>(old);
+  if (!node)
+  {
+    node = new QSGGeometryNode;
+    node->setGeometry(new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), 4));
+    node->setFlag(QSGNode::OwnsGeometry);
+    node->setMaterial(new CEraseMaterial);
+    node->setFlag(QSGNode::OwnsMaterial);
+  }
+  QSGGeometry::updateRectGeometry(node->geometry(), boundingRect());
+  node->markDirty(QSGNode::DirtyGeometry);
+  return node;
 }
 
 void CVideoArea::Ignored()
