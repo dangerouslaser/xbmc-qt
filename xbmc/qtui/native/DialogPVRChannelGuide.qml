@@ -27,7 +27,6 @@ Item {
         id: fixedList
         controlId: 11
     }
-    ControlState { id: headerLabel; controlId: 2 }
 
     readonly property int count: programmes.count
     readonly property real now: Kodi.clock.now.getTime()
@@ -81,7 +80,8 @@ Item {
     TvOsdPanel {
         id: panel
         appear: dialog.appear
-        heading: headerLabel.label
+        // the channel alone: Kodi's header adds the date, which the line under it has
+        heading: dialog.item && dialog.item.channelName ? dialog.item.channelName : Kodi.localize(19069)
         subheading: dialog.item ? dialog.dayOf(dialog.item.start) : ""
 
         FixedListMirror {
@@ -99,6 +99,7 @@ Item {
                 required property int index
                 required property string label
                 required property string episodeName
+                required property string channelName
                 required property real startTime
                 required property real endTime
                 required property string timerState
