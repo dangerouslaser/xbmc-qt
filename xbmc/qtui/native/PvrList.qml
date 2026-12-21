@@ -15,9 +15,9 @@ Item {
     property bool focused
     // a heading over the first row of each day
     property bool dayHeadings
-    // Hidden, it does not follow the clock; it reads the time as it shows.
-    property real now
-    Binding on now { when: list.visible; value: Kodi.clock.now.getTime(); restoreMode: Binding.RestoreNone }
+    // Once shown, it does not follow the clock while hidden; it reads the time as it shows.
+    property real now: Kodi.clock.now.getTime()
+    Binding on now { when: list.visible; value: list.visible ? Kodi.clock.now.getTime() : list.now; restoreMode: Binding.RestoreNone }
     readonly property int count: Math.max(media.count - skip, 0)
     readonly property var item: media.current
 

@@ -29,9 +29,9 @@ Item {
     }
 
     readonly property int count: programmes.count
-    // Hidden, it does not follow the clock; it reads the time as it shows.
-    property real now
-    Binding on now { when: dialog.visible; value: Kodi.clock.now.getTime(); restoreMode: Binding.RestoreNone }
+    // Once shown, it does not follow the clock while hidden; it reads the time as it shows.
+    property real now: Kodi.clock.now.getTime()
+    Binding on now { when: dialog.visible; value: dialog.visible ? Kodi.clock.now.getTime() : dialog.now; restoreMode: Binding.RestoreNone }
     readonly property var item: list.currentItem
 
     function info(row, label) {

@@ -132,7 +132,13 @@ FocusScope {
                 holder.width = root.width
             } else if (action.name === "show") {
                 holder.visible = true
+                Kodi.execute("log nowShown=" + (guide.item.now === Kodi.clock.now.getTime()))
                 guide.item.open = true
+            } else if (action.name === "hide") {
+                guide.item.open = false
+                holder.visible = false
+            } else if (action.name === "now") {
+                Kodi.execute("log nowHidden=" + (guide.item.now === Kodi.clock.now.getTime()))
             }
         }
     }
@@ -381,6 +387,18 @@ void RunTv(SProbe& probe)
       ++light;
   check(light > 100, "a guide filled hidden before it has its size shows its titles once shown",
         std::to_string(light) + " light pixels in the second row's titles");
+  // Hidden again, it does not follow the clock, and has the time again as it shows.
+  host.SendAction(NavKey::None, 1, "hide");
+  probe.settle();
+  backend.state.Set("clock.epochms", std::to_string(probe.now() + 7 * 60000), probe.now());
+  probe.settle();
+  host.SendAction(NavKey::None, 1, "now");
+  host.SendAction(NavKey::None, 1, "show");
+  probe.settle();
+  check(Logs(backend, "nowShown") == std::vector<std::string>{"true", "true"} &&
+            Logs(backend, "nowHidden") == std::vector<std::string>{"false"},
+        "a hidden guide does not follow the clock, and has the time as it shows",
+        Join(Logs(backend, "nowShown")) + " / " + Join(Logs(backend, "nowHidden")));
   host.CloseWindow(10702);
   probe.advance(600);
   host.DestroyWindow(10702);

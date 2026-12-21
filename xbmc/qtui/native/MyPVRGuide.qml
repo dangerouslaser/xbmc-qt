@@ -15,9 +15,9 @@ FocusScope {
     }
 
     readonly property bool radio: kodiWindowId === 10707
-    // Hidden, it does not follow the clock; it reads the time as it shows.
-    property real now
-    Binding on now { when: win.visible; value: Kodi.clock.now.getTime(); restoreMode: Binding.RestoreNone }
+    // Once shown, it does not follow the clock while hidden; it reads the time as it shows.
+    property real now: Kodi.clock.now.getTime()
+    Binding on now { when: win.visible; value: win.visible ? Kodi.clock.now.getTime() : win.now; restoreMode: Binding.RestoreNone }
     readonly property real minute: 60000
     readonly property real halfHour: 30 * minute
     property int headerFocus: -1
