@@ -139,6 +139,9 @@ struct PresentInfo
   uint64_t late{0}; //!< shown, after the presentation they were drawn for
   uint64_t dropped{0}; //!< not shown
   uint64_t refused{0}; //!< not taken by the presenter, as at a park
+  //! late or not shown, of the first two pages decided after a mode change: not in late or
+  //! dropped
+  uint64_t settling{0};
   //! Frames whose changes were all to hidden items: synchronised, no page drawn.
   uint64_t syncedWithoutPage{0};
   //! The scene asked the application for something while the driver was not in a host
@@ -403,13 +406,15 @@ public:
    * \brief Any thread: whether a published page was shown, \p late or not, or dropped; pages
    * are decided in the order they were published. The page drawn for \p targetNs was shown at
    * \p shownNs; the next pages are drawn for presentations it leaves free. A page not shown
-   * because the presenter \p refused it, as at a park, is not counted as dropped.
+   * because the presenter \p refused it, as at a park, is not counted as dropped; one late or
+   * not shown while the display is \p settling after a mode commit is counted as neither.
    */
   void PageShown(bool shown,
                  bool late = false,
                  int64_t targetNs = 0,
                  int64_t shownNs = 0,
-                 bool refused = false);
+                 bool refused = false,
+                 bool settling = false);
   PresentInfo GetPresentInfo() const;
   TextureInfo GetTextureInfo();
 #ifdef HAVE_DEBUG_TOOLS

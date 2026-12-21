@@ -78,6 +78,10 @@ public:
    */
   virtual bool NextPageTime(int64_t& timeNs, int64_t& periodNs) = 0;
 
+  //! Any thread: when the last commit that changed the display's mode returned
+  //! (CLOCK_MONOTONIC ns), or 0.
+  virtual int64_t ModeCommittedNs() { return 0; }
+
   /*!
    * \brief Any thread: show \p page after the pages published before it, at its target or as
    * soon after as possible; a late page is dropped when the one after it is due and drawn.

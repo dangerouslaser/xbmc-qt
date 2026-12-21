@@ -234,7 +234,8 @@ std::shared_ptr<const SubtitleLook> MakeLook(
 class CQtUi::CPagePublisher : public IPagePresenter
 {
 public:
-  CPagePublisher(CQtUiHost& host, KODI::WINDOWING::IGuiPageSink& sink) : m_host(host), m_sink(sink)
+  CPagePublisher(CQtUiHost& host, KODI::WINDOWING::IGuiPageSink& sink)
+    : m_host(host), m_sink(sink), m_modeNs(sink.ModeCommittedNs())
   {
   }
 
@@ -304,7 +305,9 @@ public:
       if (!times->taken)
         m_host.PageTaken();
       const bool late = shown && shownNs - timeNs > periodNs / 2;
-      m_host.PageShown(shown, late, timeNs, shownNs);
+      int64_t modeNs = 0;
+      const bool settling = Settling(timeNs, late || !shown, modeNs);
+      m_host.PageShown(shown, late, timeNs, shownNs, false, settling);
       if (CFrameStats::Enabled())
       {
         // relative to the presentation the page was drawn for
@@ -322,11 +325,14 @@ public:
       }
       if ((late || !shown) && CFrameStats::Enabled())
         CLog::Log(LOGINFO,
-                  "QtUi: page for {:.3f} ms {}: drawn from {:.1f} ms before it, published {:.1f}",
+                  "QtUi: page for {:.3f} ms {}: drawn from {:.1f} ms before it, published {:.1f}{}",
                   timeNs / 1e6,
                   shown ? StringUtils::Format("shown {:.1f} ms late", (shownNs - timeNs) / 1e6)
                         : std::string("dropped"),
-                  (timeNs - times->start) / 1e6, (timeNs - times->published) / 1e6);
+                  (timeNs - times->start) / 1e6, (timeNs - times->published) / 1e6,
+                  settling ? StringUtils::Format(", {:.1f} ms after a mode commit",
+                                                 (timeNs - modeNs) / 1e6)
+                           : std::string());
       if (shown && times->key)
         CLog::Log(LOGINFO,
                   "QtUi: key to page shown {:.1f} ms: drawn from {:.1f}, published {:.1f}, taken "
@@ -358,6 +364,31 @@ public:
   }
 
 private:
+  //! At most this long after a mode change: a page decided later is not the presenter's first
+  //! after it (a mode change at a start, then nothing until the OSD).
+  static constexpr int64_t MODE_SETTLING_NS = 1'000'000'000;
+
+  /*!
+   * \brief Whether a decided page drawn for \p timeNs, \p missed or not, is counted as settling:
+   * the first commits after a mode change can miss their refresh while the display re-locks to
+   * the new signal anyway. Each mode change makes the next two decided pages, whatever their
+   * fate, the ones that can be.
+   */
+  bool Settling(int64_t timeNs, bool missed, int64_t& modeNs)
+  {
+    modeNs = m_sink.ModeCommittedNs();
+    std::lock_guard lock(m_settlingLock);
+    if (modeNs != m_modeNs)
+    {
+      m_modeNs = modeNs;
+      m_settlingLeft = 2;
+    }
+    if (m_settlingLeft == 0)
+      return false;
+    --m_settlingLeft;
+    return missed && timeNs >= modeNs && timeNs - modeNs <= MODE_SETTLING_NS;
+  }
+
   //! Of a page, from SteadyNs()
   struct STimes
   {
@@ -379,6 +410,9 @@ private:
   int64_t m_periodNs{16'666'667};
   std::mutex m_shownLock;
   CQtUiBuffer m_shown;
+  std::mutex m_settlingLock;
+  int64_t m_modeNs{0}; //!< the mode change the pages last decided came after
+  int m_settlingLeft{0};
 };
 
 CQtUi::CQtUi(CGUIWindowManager& windowManager)
@@ -1360,9 +1394,10 @@ void CQtUi::LogStatistics()
     for (const auto& [name, count] : info.unscheduledByName)
       calls += StringUtils::Format(" {}={}", name, count);
     CLog::Log(LOGINFO,
-              "QtUi: pages published={} shown={} late={} dropped={} refused={}, publishing={}; "
-              "frames synced without a page: {}; calls outside a rendezvous={}{}",
-              info.published, info.shown, info.late, info.dropped, info.refused, m_publishing,
+              "QtUi: pages published={} shown={} late={} dropped={} refused={} settling={}, "
+              "publishing={}; frames synced without a page: {}; calls outside a rendezvous={}{}",
+              info.published, info.shown, info.late, info.dropped, info.refused, info.settling,
+              m_publishing,
               info.syncedWithoutPage, info.unscheduled, calls);
     std::string first;
     const auto& edges = PresentInfo::FIRST_LEAD_EDGES_MS;

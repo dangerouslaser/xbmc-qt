@@ -130,6 +130,10 @@ private:
   bool m_need_modeset{true};
   bool m_dvScanoutStable{false};
   bool m_active = true;
+  //! The output as the modeset mark last saw it committed
+  uint32_t m_markCrtc{0};
+  bool m_markActive{false};
+  drmModeModeInfo m_markMode{};
   bool m_propertyFailure = false;
 
   class CDRMAtomicRequest

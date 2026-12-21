@@ -26,6 +26,7 @@
 #include <errno.h>
 #include <string.h>
 #include <thread>
+#include <tuple>
 #include <time.h>
 
 #include <drm_fourcc.h>
@@ -351,6 +352,25 @@ bool CDRMAtomic::DrmAtomicCommit(int fb_id, int flags, bool rendered, bool video
         m_dvFailures.Record(DVNowMs(), "native-atomic-commit", error))
       CollectDVKernelLog();
     return reject("atomic-commit", error);
+  }
+  // Only a commit that changes the mode or turns the output on or off moves the mark, not every
+  // one allowed to (a Dolby Vision picture after a regular page is).
+  const drmModeModeInfo mode = m_mode ? *m_mode : drmModeModeInfo{};
+  const auto timing = [](const drmModeModeInfo& m)
+  {
+    return std::tie(m.clock, m.hdisplay, m.hsync_start, m.hsync_end, m.htotal, m.vdisplay,
+                    m.vsync_start, m.vsync_end, m.vtotal, m.flags);
+  };
+  if ((flags & DRM_MODE_ATOMIC_ALLOW_MODESET) &&
+      (m_crtc->GetCrtcId() != m_markCrtc || m_active != m_markActive ||
+       timing(mode) != timing(m_markMode)))
+  {
+    m_markCrtc = m_crtc->GetCrtcId();
+    m_markActive = m_active;
+    m_markMode = mode;
+    m_modesetNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count();
   }
   ReportCommit(!(flags & DRM_MODE_ATOMIC_NONBLOCK),
                m_dvQueue ? m_dvOutFence : (m_inFenceFd != -1 ? m_outFenceFd : -1));

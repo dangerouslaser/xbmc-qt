@@ -445,6 +445,7 @@ struct CQtUiHost::Impl
   std::atomic<uint64_t> late{0};
   std::atomic<uint64_t> dropped{0};
   std::atomic<uint64_t> refused{0};
+  std::atomic<uint64_t> settling{0};
   std::atomic<uint64_t> syncedWithoutPage{0};
   bool ChangesShown() const;
   void FollowSubtitles();
@@ -1812,11 +1813,15 @@ void CQtUiHost::PageTaken()
     m_thread->Wake();
 }
 
-void CQtUiHost::PageShown(bool shown, bool late, int64_t targetNs, int64_t shownNs, bool refused)
+void CQtUiHost::PageShown(
+    bool shown, bool late, int64_t targetNs, int64_t shownNs, bool refused, bool settling)
 {
-  ++(shown ? m_impl->shown : refused ? m_impl->refused : m_impl->dropped);
+  ++(shown      ? m_impl->shown
+     : refused  ? m_impl->refused
+     : settling ? m_impl->settling
+                : m_impl->dropped);
   if (shown && late)
-    ++m_impl->late;
+    ++(settling ? m_impl->settling : m_impl->late);
   std::lock_guard lock(m_impl->undecidedLock);
   std::deque<int64_t>& undecided = m_impl->undecided;
   if (!targetNs && !undecided.empty())
@@ -1828,9 +1833,10 @@ void CQtUiHost::PageShown(bool shown, bool late, int64_t targetNs, int64_t shown
   Impl& d = *m_impl;
   if (targetNs && targetNs == d.firstTargetNs)
   {
-    ++d.firstAfterStill[d.firstLead][shown ? (late ? 1 : 0) : 2];
+    if (!settling)
+      ++d.firstAfterStill[d.firstLead][shown ? (late ? 1 : 0) : 2];
     d.firstTargetNs = 0;
-    d.lateFirstLead = shown && late ? std::optional(d.firstLead) : std::nullopt;
+    d.lateFirstLead = shown && late && !settling ? std::optional(d.firstLead) : std::nullopt;
   }
   else if (d.lateFirstLead)
   {
@@ -1859,6 +1865,7 @@ PresentInfo CQtUiHost::GetPresentInfo() const
   info.late = m_impl->late;
   info.dropped = m_impl->dropped;
   info.refused = m_impl->refused;
+  info.settling = m_impl->settling;
   info.syncedWithoutPage = m_impl->syncedWithoutPage;
   info.unscheduled = m_thread ? m_thread->Unscheduled() : 0;
   if (m_thread)

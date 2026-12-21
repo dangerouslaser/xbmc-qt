@@ -15,6 +15,7 @@
 #include "windowing/Resolution.h"
 #include "windowing/gbm/GBMUtils.h"
 
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <utility>
@@ -103,6 +104,9 @@ public:
   bool VBlank(uint64_t& sequence, uint64_t& ns) const;
   //! KODI_FRAME_STATS: the nonblocking commits not yet reported are, once shown
   void FinishReports() { ReportFlips(true); }
+  //! Any thread: when the last commit that changed the mode, or turned the output on or off,
+  //! returned (CLOCK_MONOTONIC), or 0
+  int64_t ModesetNs() const { return m_modesetNs; }
 
   //! KODI_PRESENT_THREAD: called before a change to the display's state; it parks the
   //! presenter thread when another thread makes the change.
@@ -125,6 +129,7 @@ protected:
   uint32_t DrmOpaqueFbGetFromBo(struct gbm_bo* bo);
 
   int m_fd{-1};
+  std::atomic<int64_t> m_modesetNs{0};
   CDRMConnector* m_connector{nullptr};
   CDRMEncoder* m_encoder{nullptr};
   CDRMCrtc* m_crtc{nullptr};
