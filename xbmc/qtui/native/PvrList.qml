@@ -91,9 +91,7 @@ Item {
         model: list.media.level
         currentIndex: list.media.currentIndex
         highlightFollowsCurrentItem: false
-        highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 2 * 112
-        preferredHighlightEnd: height - 2 * 112
+        onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
         boundsBehavior: Flickable.StopAtBounds
 
         delegate: Item {

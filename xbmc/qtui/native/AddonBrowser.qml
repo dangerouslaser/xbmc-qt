@@ -147,10 +147,8 @@ FocusScope {
         keyNavigationEnabled: false
         model: media.level
         currentIndex: media.currentIndex
-        highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: rowHeight * 2
-        preferredHighlightEnd: height - rowHeight * 2
-        highlightMoveDuration: Style.move
+        highlightFollowsCurrentItem: false
+        onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
 
         delegate: Item {
             id: row
