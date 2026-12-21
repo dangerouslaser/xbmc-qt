@@ -41,6 +41,7 @@ Item {
     property var channel: ({})
     property var chapters: []
     property bool isLive: false
+    property string endTime: ""
 
     function read() {
         const it = player.item
@@ -48,7 +49,8 @@ Item {
             item: { title: it.title || "", label: it.label || "", tvShowTitle: it.tvShowTitle || "",
                     mediaType: it.mediaType || "", art: it.art || {}, season: it.season ?? -1,
                     episode: it.episode ?? -1, year: it.year || 0, genre: it.genre || "" },
-            video: player.video, channel: player.live, chapters: player.chapters, isLive: player.isLive
+            video: player.video, channel: player.live, chapters: player.chapters, isLive: player.isLive,
+            endTime: player.endTime
         }
     }
     function hold(now) {
@@ -57,13 +59,14 @@ Item {
                 panel[key] = now[key]
         }
         isLive = now.isLive
+        endTime = now.endTime
     }
     readonly property var now: visible ? read() : null
     onNowChanged: if (now) hold(now)
     Component.onCompleted: hold(read())
     Timer {
         id: catchUp
-        interval: 3000
+        interval: 1500
         onTriggered: panel.hold(panel.read())
     }
     Connections {
@@ -248,7 +251,16 @@ Item {
         }
     }
 
-    // The title block: a clearlogo, or the title set large.
+    // The title block: a clearlogo, or the title set large. Its size comes
+    // from one measure at 64 (widths scale with the size): 64 if it fits a
+    // line, else 40 if it about fits two, else 34; fitting a size instead
+    // would lay it out again and again.
+    FontMetrics {
+        id: titleMetrics
+        font.family: Style.boldFont
+        font.bold: true
+        font.pixelSize: 64
+    }
     Item {
         id: heading
         width: Math.min(720, parent.width)
@@ -302,13 +314,12 @@ Item {
                 x: channelCard.width + 30
                 anchors.bottom: parent.bottom
                 width: parent.width - x
+                height: titleMetrics.height
                 text: panel.live ? panel.channel.title || panel.channel.channelName : ""
                 elide: Text.ElideRight
                 font.family: Style.boldFont
                 font.bold: true
-                font.pixelSize: 64
-                fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: 40
+                font.pixelSize: titleMetrics.advanceWidth(text) <= width ? 64 : 40
                 color: Style.text
             }
         }
@@ -341,11 +352,10 @@ Item {
             text: panel.title
             font.family: Style.boldFont
             font.bold: true
-            font.pixelSize: text.length > 30 ? 50 : 64
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: 34
+            readonly property real width64: titleMetrics.advanceWidth(text)
+            font.pixelSize: width64 <= width ? 64 : width64 * 40 / 64 <= 1.8 * width ? 40 : 34
             maximumLineCount: 2
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
             elide: Text.ElideRight
             lineHeight: 0.92
             color: Style.text
@@ -396,10 +406,11 @@ Item {
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
-            Repeater {
-                model: panel.badges
-                Badge { required property string modelData; text: modelData }
-            }
+            // as many as Style.streamBadges gives: a change sets their text
+            Badge { visible: text !== ""; text: panel.badges[0] || "" }
+            Badge { visible: text !== ""; text: panel.badges[1] || "" }
+            Badge { visible: text !== ""; text: panel.badges[2] || "" }
+            Badge { visible: text !== ""; text: panel.badges[3] || "" }
         }
     }
 
@@ -446,7 +457,7 @@ Item {
             anchors.baseline: positionText.baseline
             text: (panel.following ? "\u2212" + Style.playTime(Math.max(panel.duration - panel.seconds * 1000, 0),
                                                                  panel.duration) : "")
-                  + (panel.player.endTime ? "    " + Kodi.localize(31080) + " " + panel.player.endTime : "")
+                  + (panel.endTime ? "    " + Kodi.localize(31080) + " " + panel.endTime : "")
             font.family: Style.font
             font.pixelSize: 26
             color: Style.text
