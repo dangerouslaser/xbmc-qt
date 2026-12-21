@@ -9,6 +9,7 @@
 #include "ListRows.h"
 #include "NativeChecks.h"
 #include "QtUiHost.h"
+#include "QtUiItem.h"
 #include "QtUiModel.h"
 
 #include <algorithm>
@@ -507,6 +508,8 @@ struct SDiffResult
   int layouts{0};
   int signals{0};
   int changed{0}; //!< dataChanged() signals
+  std::vector<std::pair<int, int>> changedRows; //!< each dataChanged()'s first and last row
+  QList<int> changedRoles; //!< the roles of every dataChanged()
   double ms{0};
 };
 
@@ -553,7 +556,13 @@ SDiffResult ApplyDiff(CTestModel& model,
   });
   QObject::connect(&model, &QAbstractItemModel::rowsInserted, &guard, [&result] { ++result.signals; });
   QObject::connect(&model, &QAbstractItemModel::rowsRemoved, &guard, [&result] { ++result.signals; });
-  QObject::connect(&model, &QAbstractItemModel::dataChanged, &guard, [&result] { ++result.changed; });
+  QObject::connect(&model, &QAbstractItemModel::dataChanged, &guard,
+                   [&result](const QModelIndex& first, const QModelIndex& last, const QList<int>& roles)
+                   {
+                     ++result.changed;
+                     result.changedRows.emplace_back(first.row(), last.row());
+                     result.changedRoles += roles;
+                   });
 
   list.items = next;
   ++list.generation;
@@ -672,7 +681,8 @@ void RunDiff(SProbe& probe)
         "re-sorting 10000 rows less one is one reset", std::to_string(fewer.ms) + " ms");
 
   // A widget row read again with every item another, as many (a random row): its rows change
-  // in place; with one item kept, or one more, they come as row operations.
+  // in place. So with a few items kept, or kept out of order; one item more, or one entered in
+  // front with the others after it, come as row operations.
   rows.clear();
   for (int i = 0; i < 15; ++i)
     rows.push_back(Row(20000 + i));
@@ -682,18 +692,48 @@ void RunDiff(SProbe& probe)
     rows[i] = Row(20100 + i);
   const SDiffResult replaced = ApplyDiff(model, list, rows);
   const bool held = fourth.row() == 3;
-  for (int i = 0; i < 14; ++i)
+  // three kept, one where it was, two elsewhere and swapped
+  const ItemData stays = rows[3];
+  const ItemData early = rows[5];
+  const ItemData late = rows[12];
+  for (int i = 0; i < 15; ++i)
     rows[i] = Row(20400 + i);
+  rows[3] = stays;
+  rows[1] = late;
+  rows[9] = early;
   const SDiffResult kept = ApplyDiff(model, list, rows);
+  const bool keptSilent = kept.changedRows == std::vector<std::pair<int, int>>{{0, 2}, {4, 14}};
+  // the same, shuffled
+  std::shuffle(rows.begin(), rows.end(), random);
+  std::reverse(rows.begin(), rows.end());
+  const SDiffResult reshuffled = ApplyDiff(model, list, rows);
+  rows.insert(rows.begin(), Row(20500));
+  rows.pop_back();
+  const SDiffResult front = ApplyDiff(model, list, rows);
   for (int i = 0; i < 15; ++i)
     rows[i] = Row(20200 + i);
   rows.push_back(Row(20300));
   const SDiffResult more = ApplyDiff(model, list, rows);
   check(replaced.order && held && replaced.signals == 0 && replaced.changed == 1 && kept.order &&
-            kept.signals > 0 && more.order && more.signals > 0,
-        "every item of a row replaced, as many, is one data change in place",
-        std::to_string(replaced.signals) + " row signals, " + std::to_string(replaced.changed) +
-            " data changes" + (held ? "" : ", row 3 moved"));
+            kept.signals == 0 && keptSilent && reshuffled.order && reshuffled.signals == 0 &&
+            front.order && front.signals > 0 && front.changed == 0 && more.order &&
+            more.signals > 0,
+        "a row read again with most items another or out of order changes in place",
+        std::to_string(replaced.signals) + "/" + std::to_string(kept.signals) + "/" +
+            std::to_string(reshuffled.signals) + " row signals, " +
+            std::to_string(front.signals) + " in front" + (held ? "" : ", row 3 moved") +
+            (keptSilent ? "" : ", an item kept in its row was changed"));
+
+  // An item's data changed: its row, with the roles that changed only.
+  rows[6].playCount = 1;
+  rows[6].resumePercent = 40;
+  const SDiffResult played = ApplyDiff(model, list, rows);
+  const QList<int> playedRoles{
+      CItemListModel::FirstFieldRole + static_cast<int>(RowFieldNames().indexOf("playCount")),
+      CItemListModel::FirstFieldRole + static_cast<int>(RowFieldNames().indexOf("resumePercent"))};
+  check(played.signals == 0 && played.changedRows == std::vector<std::pair<int, int>>{{6, 6}} &&
+            played.changedRoles == playedRoles,
+        "an item's changed data is its row's changed roles", "");
 
   // A view asks about its rows at each signal, as it gets it: every row below count() answers
   // for its own item, or with nothing for one that is going, as the list grows, shrinks and

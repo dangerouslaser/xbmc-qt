@@ -76,6 +76,26 @@ size_t Marked(const std::vector<bool>& marks)
   return static_cast<size_t>(std::count(marks.begin(), marks.end(), true));
 }
 
+// The roles of a row that differ between \p a and \p b.
+QList<int> ChangedRoles(const ItemRow& a, const ItemRow& b)
+{
+  QList<int> roles;
+  if (a.label != b.label)
+    roles.push_back(Qt::DisplayRole);
+  if (a.key != b.key)
+    roles.push_back(CItemListModel::KeyRole);
+  if (a.art != b.art)
+    roles.push_back(CItemListModel::ArtRole);
+  int role = CItemListModel::FirstFieldRole;
+#define QTUI_FIELD_ROLE(name, type, init) \
+  if (a.name != b.name) \
+    roles.push_back(role); \
+  ++role;
+  QTUI_ROW_FIELDS(QTUI_FIELD_ROLE)
+#undef QTUI_FIELD_ROLE
+  return roles;
+}
+
 // Between rendezvous the list is closed at the next one, the Qt thread not waiting for it.
 void CloseList(IBackend& backend, int handle)
 {
@@ -187,29 +207,51 @@ bool CItemListModel::SameRows(const std::vector<ItemRow>& rows) const
 
 void CItemListModel::ApplyRows(const std::vector<const RowUpdate*>& updates)
 {
-  std::vector<int> changed;
+  std::vector<QList<int>> roles(m_rows.size());
+  bool changed = false;
   for (const RowUpdate* update : updates)
   {
     if (update->handle != m_handle || update->generation != m_state.generation ||
         update->row < 0 || update->row >= count() || m_rows[update->row].key != update->item.key)
       continue;
+    for (int role : ChangedRoles(m_rows[update->row], update->item))
+    {
+      if (!roles[update->row].contains(role))
+        roles[update->row].push_back(role);
+    }
     m_rows[update->row] = update->item;
     m_info.erase(m_keys[update->row]);
-    changed.push_back(update->row);
+    changed = true;
   }
-  if (changed.empty())
+  if (!changed)
     return;
-  std::ranges::sort(changed);
-  for (size_t first = 0; first < changed.size();)
-  {
-    size_t last = first;
-    while (last + 1 < changed.size() && changed[last + 1] <= changed[last] + 1)
-      ++last;
-    Q_EMIT dataChanged(index(changed[first]), index(changed[last]));
-    first = last + 1;
-  }
+  EmitChanged(roles);
   RefreshItems();
   RowsChanged();
+}
+
+void CItemListModel::EmitChanged(const std::vector<QList<int>>& roles)
+{
+  for (size_t first = 0; first < roles.size();)
+  {
+    if (roles[first].empty())
+    {
+      ++first;
+      continue;
+    }
+    QList<int> run = roles[first];
+    size_t last = first;
+    for (; last + 1 < roles.size() && !roles[last + 1].empty(); ++last)
+    {
+      for (int role : roles[last + 1])
+      {
+        if (!run.contains(role))
+          run.push_back(role);
+      }
+    }
+    Q_EMIT dataChanged(index(static_cast<int>(first)), index(static_cast<int>(last)), run);
+    first = last + 1;
+  }
 }
 
 void CItemListModel::Apply(std::vector<ItemRow>&& next)
@@ -249,13 +291,22 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
   const size_t changed = moves + Marked(removed) + Marked(inserted);
 
   const bool reordered = Marked(removed) == 0 && Marked(inserted) == 0;
-  if (oldCount > 0 && next.size() == m_rows.size() && keptOld.empty())
+  // As many items, none of them kept; or, in a list whose rows need not be followed, few kept in
+  // the order they had: a random list read again. Its rows change in place, and a view gives
+  // its delegates their new rows where it stands. A long list only reordered is a re-sort.
+  const size_t inOrder = Marked(stays);
+  const size_t rows = m_rows.size();
+  if (oldCount > 0 && next.size() == rows &&
+      (keptOld.empty() ||
+       (ResetsRows() && 3 * inOrder < 2 * rows && rows - inOrder >= 2 &&
+        (!reordered || changed <= ResetThreshold(rows)))))
   {
-    // Every row another item, as many as before (a random list read again): the rows change
-    // in place, and a view gives its delegates their new rows where it stands.
+    std::vector<QList<int>> roles(rows);
+    for (size_t i = 0; i < rows; ++i)
+      roles[i] = ChangedRoles(m_rows[i], next[i]);
     m_rows = std::move(next);
     m_keys = std::move(want);
-    Q_EMIT dataChanged(index(0), index(oldCount - 1));
+    EmitChanged(roles);
   }
   else if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())) &&
            (reordered || ResetsRows()))
@@ -369,19 +420,19 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
     }
     m_backendRow = nullptr;
 
-    // Rows whose data changed, a run at a time.
-    for (size_t i = 0; i < m_rows.size();)
+    // Rows whose data changed.
+    std::vector<QList<int>> roles(m_rows.size());
+    bool changedData = false;
+    for (size_t i = 0; i < m_rows.size(); ++i)
     {
       if (m_rows[i] == next[i])
-      {
-        ++i;
         continue;
-      }
-      const size_t first = i;
-      for (; i < m_rows.size() && !(m_rows[i] == next[i]); ++i)
-        m_rows[i] = std::move(next[i]);
-      Q_EMIT dataChanged(index(static_cast<int>(first)), index(static_cast<int>(i) - 1));
+      roles[i] = ChangedRoles(m_rows[i], next[i]);
+      m_rows[i] = std::move(next[i]);
+      changedData = true;
     }
+    if (changedData)
+      EmitChanged(roles);
   }
 
   RefreshItems();

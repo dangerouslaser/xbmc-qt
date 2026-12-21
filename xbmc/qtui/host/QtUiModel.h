@@ -131,6 +131,8 @@ protected:
 
 private:
   void Apply(std::vector<ItemRow>&& rows);
+  //! dataChanged() for each run of rows with roles, with the roles that changed in any of them
+  void EmitChanged(const std::vector<QList<int>>& roles);
   int RowOf(const std::string& key) const;
   //! The backend's row of \p row, -1 if it has none: they differ while Apply() changes the rows.
   int BackendRow(int row) const;
