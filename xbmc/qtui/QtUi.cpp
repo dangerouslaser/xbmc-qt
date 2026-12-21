@@ -1352,6 +1352,11 @@ void CQtUi::LogStatistics()
               info.firstMeasured);
     if (const std::string early = EarlyKeys().TakeStatistics(); !early.empty())
       CLog::Log(LOGINFO, "QtUi: early keys {}", early);
+#ifdef HAVE_DEBUG_TOOLS
+    const VulkanInfo buffers = m_host->GetVulkanInfo();
+    CLog::Log(LOGINFO, "QtUi: buffers drawn={} reader_waits={} starved={}", buffers.drawn,
+              buffers.readerWaits, buffers.starved);
+#endif
   }
   m_frames = 0;
   m_draws = 0;
