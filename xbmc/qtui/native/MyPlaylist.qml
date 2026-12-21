@@ -68,13 +68,12 @@ FocusScope {
     readonly property bool astray: open && !options.open && found > 0 && !view.focused
     onAstrayChanged: if (astray) view.act("noop")
 
-    // Delete removes the item: an action only Kodi's view would see otherwise
-    Connections {
-        target: Kodi
-        function onActionTriggered(action) {
-            if (action.id === 80 && win.activeFocus && !options.open && !media.loading && win.found > 0)
-                action.accepted = media.act(win.current, action.id)
-        }
+    ItemActions {
+        media: media
+        row: win.current
+        enabled: win.activeFocus && !options.open && win.found > 0
+        // delete
+        clicks: [80]
     }
 
     ControlState { id: shuffle; controlId: 20 }

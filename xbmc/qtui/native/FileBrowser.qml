@@ -108,6 +108,20 @@ FocusScope {
         function onOffsetChanged() { dialog.place() }
         function onCursorChanged() { dialog.place() }
     }
+    // the letter and SMS jumps move Kodi's list, which the dialog then follows
+    Connections {
+        target: Kodi
+        enabled: dialog.open && dialog.activeFocus && dialog.zone === "list" && dialog.count > 0
+        function onActionTriggered(action) {
+            const id = action.id
+            if (id === 140 || id === 141 || (id >= 142 && id <= 149)) {
+                dialog.moved = false
+                viewControl.act(id)
+                action.accepted = true
+            }
+        }
+    }
+
     // the next button from \p from that Kodi can focus, \p by 1 or -1, round the end
     function nextButton(from, by) {
         for (let i = 1; i <= buttons.length; ++i) {

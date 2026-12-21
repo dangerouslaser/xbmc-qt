@@ -300,6 +300,10 @@ FocusScope {
                 if (n > 0)
                     tv.group = tv.groups[(i + (id === 186 ? 1 : n - 1)) % n].id
                 action.accepted = true
+            } else if ((id === 170 || id === 191) && win.headerFocus < 0 && win.focused) {
+                // Record and the timer rule on the focused programme, as Kodi's guide does
+                tv.act(list.currentIndex, win.focused.id, id === 170 ? "record" : "timerrule")
+                action.accepted = true
             }
         }
     }
@@ -372,6 +376,10 @@ FocusScope {
             break
         case Qt.Key_Menu:
             tv.act(list.currentIndex, focused ? focused.id : 0, "guidemenu")
+            break
+        case Qt.Key_MediaPlay:
+            if (focused)
+                tv.act(list.currentIndex, focused.id, "switch")
             break
         default:
             event.accepted = false

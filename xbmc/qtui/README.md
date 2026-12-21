@@ -266,6 +266,15 @@ When guilib closes a native window it waits for the root's `busy` to end
 The root is destroyed with the window, so focus is not remembered across
 activations.
 
+Kodi's window takes the item actions of its view (queue, play next, delete,
+record, a letter jump) from the view's click, which a native page bypasses.
+`native/ItemActions.qml` passes them on for a `MediaWindow` page: while
+`enabled` (its list has the focus, not its options, a header or a sheet),
+the action ids in `clicks` go to the window as its view's click on `row`,
+so Kodi asks what it asks for its own view, and the letter and SMS jumps go
+to the view by `sendAction`. The TV channels and guide, whose rows are a
+`TvModel`'s, give delete, record and the timer rule to `TvModel.act`.
+
 Singleton `Kodi`, in addition to `color()`:
 
 * `execute(builtin)`: runs a built-in for the input window (posted, as clicks
@@ -466,9 +475,9 @@ remove (11, 13, 14), the name 12, and OK and cancel (18, 19); the lit
 button follows Kodi's focus when Kodi moves it, as after a remove.
 `native/MyPlaylist.qml` is the play queue, video and music: the items as
 `EpisodeRow`s with the one playing marked, the focused one's plot, and the
-side menu's shuffle 20, repeat 26, save 21 and clear 22 in its options. It
-removes the item on Delete itself, and puts Kodi's focus back on the view
-when a side menu button took it, as Kodi's Play and move keys need.
+side menu's shuffle 20, repeat 26, save 21 and clear 22 in its options. It,
+the event log and the add-on browser put Kodi's focus back on the view when
+a side menu button took it, as Kodi's Play, move and letter keys need.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.

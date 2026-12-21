@@ -155,6 +155,10 @@ FocusScope {
                 if (n > 0)
                     tv.group = tv.groups[(i + (id === 186 ? 1 : n - 1)) % n].id
                 action.accepted = true
+            } else if (id === 80 && win.headerFocus < 0 && tv.count > 0) {
+                // Delete hides the channel, as Kodi's channel list does
+                tv.act(list.currentIndex, 0, "hide")
+                action.accepted = true
             }
         }
     }
@@ -205,6 +209,7 @@ FocusScope {
         case Qt.Key_Return: case Qt.Key_Enter: tv.act(list.currentIndex, 0, "select"); break
         case Qt.Key_Info: tv.act(list.currentIndex, 0, "info"); break
         case Qt.Key_Menu: tv.act(list.currentIndex, 0, "menu"); break
+        case Qt.Key_MediaPlay: tv.act(list.currentIndex, 0, "switch"); break
         default: event.accepted = false
         }
     }

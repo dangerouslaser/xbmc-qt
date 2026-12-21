@@ -64,6 +64,17 @@ FocusScope {
         return list
     }
 
+    // Kodi's focus goes back to its view from a side menu button once the options close
+    ControlState { id: view; controlId: media.view.id || -1 }
+    readonly property bool astray: open && !options.open && found > 0 && !view.focused
+    onAstrayChanged: if (astray) view.act("noop")
+
+    ItemActions {
+        media: media
+        row: win.current
+        enabled: win.activeFocus && !options.open && win.found > 0
+    }
+
     Keys.onPressed: event => {
         if (options.open) {
             event.accepted = false

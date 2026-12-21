@@ -44,6 +44,14 @@ FocusScope {
         radio: win.radio
     }
 
+    ItemActions {
+        media: media
+        row: media.currentIndex
+        enabled: win.activeFocus && win.headerFocus < 0 && media.count > 0
+        // delete
+        clicks: [80]
+    }
+
     Keys.onPressed: event => {
         event.accepted = true
         if (headerFocus >= 0) {
@@ -72,6 +80,7 @@ FocusScope {
         case Qt.Key_Return: case Qt.Key_Enter: media.activate(media.currentIndex); break
         case Qt.Key_Info: media.showInfo(media.currentIndex); break
         case Qt.Key_Menu: media.contextMenu(media.currentIndex); break
+        case Qt.Key_MediaPlay: event.accepted = media.count > 0 && media.play(media.currentIndex); break
         default: event.accepted = false
         }
     }

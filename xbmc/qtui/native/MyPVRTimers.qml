@@ -61,6 +61,14 @@ FocusScope {
         radio: win.radio
     }
 
+    ItemActions {
+        media: media
+        row: media.currentIndex
+        enabled: win.activeFocus && win.headerFocus < 0 && !win.lineFocus && win.found > 0
+        // delete
+        clicks: [80]
+    }
+
     Keys.onPressed: event => {
         event.accepted = true
         if (headerFocus >= 0) {

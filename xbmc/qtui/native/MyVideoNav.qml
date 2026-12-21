@@ -1137,6 +1137,15 @@ FocusScope {
         }
     }
 
+    ItemActions {
+        media: media
+        row: Math.max(0, media.currentIndex)
+        enabled: nav.activeFocus && nav.visible && !options.open && media.count > 0
+        // queue, play next, delete
+        clicks: [34, 251, 80]
+        jumps: false
+    }
+
     // A level's view: its wall, and beside a season's episodes the season.
     // It comes in when its level is put in front, and goes when another is:
     // going in, the level left recedes and the next rises; going back, the

@@ -28,6 +28,12 @@ FocusScope {
             media.currentIndex = to
     }
 
+    ItemActions {
+        media: media
+        row: media.currentIndex
+        enabled: win.activeFocus && media.count > 0
+    }
+
     Keys.onPressed: event => {
         const at = Math.max(0, media.currentIndex)
         const columns = wall.columns
