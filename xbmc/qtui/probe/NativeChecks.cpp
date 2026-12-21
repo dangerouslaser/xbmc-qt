@@ -240,8 +240,8 @@ bool CNativeBackend::DoListItemAction(int handle, int row, int action)
 int CNativeBackend::TranslateAction(const std::string& name)
 {
   static const std::map<std::string, int> ids{
-      {"left", 1},   {"right", 2},   {"select", 7},       {"info", 11},
-      {"queue", 34}, {"play", 79},   {"contextmenu", 117}};
+      {"left", 1},   {"right", 2},   {"up", 3},           {"down", 4},  {"select", 7},
+      {"info", 11},  {"queue", 34},  {"play", 79},        {"contextmenu", 117}};
   const auto it = ids.find(name);
   return it != ids.end() ? it->second : 0;
 }
@@ -1377,6 +1377,49 @@ void RunDialogs(SProbe& probe)
   probe.setContainer(450, {});
   for (const int id : {411, 450, 413, 414})
     probe.setControl(id, {});
+  probe.settle();
+
+  // CGUIDialogPVRChannelsOSD: list 11
+  CNativeBackend::List& channels = backend.lists["window://11"];
+  for (const char* name : {"Atlas", "Harbour", "Kestrel", "Meridian", "Northfield", "Quarry"})
+  {
+    ItemData item;
+    item.label = name;
+    item.path = name;
+    item.key = name;
+    channels.items.push_back(item);
+  }
+  channels.generation = 1;
+  probe.setControl(11, ControlState{.exists = true, .visible = true, .type = "fixedlist"});
+  probe.setContainer(11, ContainerState{.exists = true, .itemCount = 6, .offset = 0, .cursor = 0});
+  check(host.IsNativeWindow("DialogPVRChannelsOSD") &&
+            host.OpenWindow(10608, "DialogPVRChannelsOSD"),
+        "the native channels panel opens", host.GetError());
+  probe.settle();
+  const size_t typedFrom = backend.controlActions.size();
+  host.SendAction(NavKey::None, 0xFFFE, "", false, 0, "k");
+  probe.settle();
+  const bool channelHanded = backend.controlActions.size() == typedFrom + 1 &&
+                             backend.controlActions.back() == std::tuple{10608, 11, 0xFFFE} &&
+                             backend.controlTexts.back() == "k";
+  // Kodi's list jumps to Kestrel; the next move starts from it
+  probe.setContainer(11, ContainerState{.exists = true, .itemCount = 6, .offset = 0, .cursor = 2});
+  probe.settle();
+  host.SendAction(NavKey::Down, 4, "down");
+  probe.settle();
+  const int movedFrom =
+      backend.actions.empty() || std::get<0>(backend.actions.back()) != "window://11"
+          ? -1
+          : std::get<1>(backend.actions.back());
+  check(channelHanded && movedFrom == 2,
+        "a letter typed in the channels panel is handed to Kodi's list, which the panel follows",
+        std::to_string(channelHanded) + " " + std::to_string(movedFrom));
+  host.CloseWindow(10608);
+  probe.advance(400);
+  host.DestroyWindow(10608);
+  backend.lists.erase("window://11");
+  probe.setContainer(11, {});
+  probe.setControl(11, {});
   probe.settle();
   host.SetDevicePixelRatio(1.0);
 }

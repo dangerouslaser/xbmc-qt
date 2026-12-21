@@ -3,9 +3,9 @@ import Kodi
 
 // The channels over live TV (CGUIDialogPVRChannelsOSD): the playing
 // group's channels in a panel at the left, the picture going on beside it.
-// Kodi's dialog keeps the list (11): the moving keys move it, and every
-// other key is left to the dialog, which switches channel on Select,
-// changes group on Left and Right and takes typed channel numbers.
+// Kodi's dialog keeps the list (11): the moving keys and typed letters move
+// it, and every other key is left to the dialog, which switches channel on
+// Select, changes group on Left and Right and takes typed channel numbers.
 Item {
     id: dialog
 
@@ -17,6 +17,16 @@ Item {
     focus: true
 
     Keys.onPressed: event => { event.accepted = open && list.move(event.key) }
+    Connections {
+        target: Kodi
+        enabled: dialog.open && dialog.count > 0
+        function onActionTriggered(action) {
+            if (action.id === 0xFFFE) {
+                listControl.act(action.id, action.text)
+                action.accepted = true
+            }
+        }
+    }
 
     WindowItems {
         id: channels
@@ -27,6 +37,7 @@ Item {
         controlId: 11
     }
     ControlState { id: headerLabel; controlId: 2 }
+    ControlState { id: listControl; controlId: 11 }
     InfoLabel {
         id: typed
         text: "$INFO[PVR.ChannelNumberInput]"
