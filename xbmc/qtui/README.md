@@ -445,6 +445,10 @@ and gives it `act(row, "select")` and the click of cancel 7.
 `native/DialogTextViewer.qml` shows heading 1 and text box 5 in pages it
 scrolls itself, in the mono font when the text box draws in its own
 (`selected`), and selects button 1000, which closes it.
+`native/FileBrowser.qml` shows `CGUIDialogFileBrowser`'s directory from
+panel 450, or 451 with thumbnails for images, the path label 412 and the
+buttons it enables (413 to 416); Kodi's selection and focus follow its
+own, since OK and the path label go by Kodi's selected item.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
