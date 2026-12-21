@@ -33,6 +33,11 @@ public:
 
 protected:
   void Process(unsigned int currentTime, CDirtyRegionList &dirtyregions) override;
+#ifdef HAVE_QTUI
+  void DoProcess(unsigned int currentTime, CDirtyRegionList& dirtyregions) override;
+#endif
+  //! The status label, the results and the focus, after a change.
+  void UpdateControls();
   void OnJobComplete(unsigned int jobID, bool success, CJob *job) override;
 
   bool SetService(const std::string &service);

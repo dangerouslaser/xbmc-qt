@@ -220,6 +220,26 @@ void CGUIDialogSubtitles::OnInitWindow()
 void CGUIDialogSubtitles::Process(unsigned int currentTime, CDirtyRegionList &dirtyregions)
 {
   if (m_bInvalidated)
+    UpdateControls();
+  CGUIDialog::Process(currentTime, dirtyregions);
+}
+
+#ifdef HAVE_QTUI
+void CGUIDialogSubtitles::DoProcess(unsigned int currentTime, CDirtyRegionList& dirtyregions)
+{
+  // a native window is not processed, but its QML shows the status, the lists and the focus
+  if (m_active && m_bInvalidated &&
+      CServiceBroker::GetGUI()->GetWindowManager().IsNativeQtUi(*this))
+  {
+    UpdateControls();
+    m_bInvalidated = false;
+  }
+  CGUIDialog::DoProcess(currentTime, dirtyregions);
+}
+#endif
+
+void CGUIDialogSubtitles::UpdateControls()
+{
   {
     // take copies of our variables to ensure we don't hold the lock for long.
     std::string status;
@@ -259,7 +279,6 @@ void CGUIDialogSubtitles::Process(unsigned int currentTime, CDirtyRegionList &di
       OnMessage(msg);
     }
   }
-  CGUIDialog::Process(currentTime, dirtyregions);
 }
 
 void CGUIDialogSubtitles::FillServices()
