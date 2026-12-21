@@ -548,7 +548,10 @@ channel −/+ in place of previous/next. On live TV the seek bar is also
 the channel's information Kodi shows after a switch (`showInfo`) and the
 channel number being typed (`channelInput`); a switch from the strip shows
 the same in the OSD, for as long as Kodi's channel information setting
-says, then closes it. A recording keeps the converted seek bar and top
+says, then closes it. Its kicker also says what the skin's seek label
+does: the step being gathered (`seekStep`), the offset of a seek for 3 s
+after it, and a tempo; and a time typed to jump to shows where a typed
+channel number would. A recording keeps the converted seek bar and top
 bar. A native window counts as processed, so a
 dialog's auto-close (`SetAutoClose`, as the OSD opened by the mouse has)
 runs, and a key its QML takes restarts it, as `CGUIDialog::OnAction`

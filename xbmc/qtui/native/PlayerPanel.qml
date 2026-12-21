@@ -20,6 +20,11 @@ Item {
     property bool cleared: false
     // The seek's callout names its chapter.
     property bool targetNamed: true
+    // What the seek bar says of a step seek, ahead of pause and winding, and of
+    // a tempo, after them; and a time being typed to jump to.
+    property string seekNote: ""
+    property string tempoNote: ""
+    property string typedTime: ""
     readonly property alias bar: bar
     // The top of what it shows, from its own top: the kicker rises above it.
     readonly property real coverTop: kickerRow.visible ? kickerRow.y : 0
@@ -39,10 +44,11 @@ Item {
     readonly property int chapter: bar.chapterAt(position)
     readonly property bool paused: player.paused && !player.caching
     readonly property string kicker: player.caching ? Kodi.localize(15107) + "  " + player.cacheLevel + "%"
+                                     : seekNote !== "" ? seekNote
                                      : paused ? Kodi.localize(112)
                                      : player.speed > 1 ? Kodi.localize(31039) + "  \u00d7" + player.speed
                                      : player.speed < 0 ? Kodi.localize(31038) + "  \u00d7" + (-player.speed)
-                                     : ""
+                                     : tempoNote
 
     readonly property var badges: {
         const v = player.video
@@ -90,12 +96,14 @@ Item {
         id: kickerRow
         y: -height - 20
         spacing: 14
-        visible: (panel.kicker !== "" || panel.live) && !panel.cleared
+        visible: (panel.kicker !== "" || panel.live || panel.typedTime !== "") && !panel.cleared
 
-        // The channel number being typed.
+        // The channel number or the time being typed.
         Rectangle {
+            id: inputBox
+            readonly property bool channel: panel.live && panel.player.channelInput !== ""
             anchors.verticalCenter: parent.verticalCenter
-            visible: panel.live && panel.player.channelInput !== ""
+            visible: channel || panel.typedTime !== ""
             width: inputRow.width + 24
             height: 34
             color: Style.dialog
@@ -107,7 +115,7 @@ Item {
                 spacing: 12
                 Text {
                     anchors.baseline: inputText.baseline
-                    text: Kodi.localize(19029)
+                    text: Kodi.localize(inputBox.channel ? 19029 : 555)
                     font.capitalization: Font.AllUppercase
                     font.family: Style.boldFont
                     font.bold: true
@@ -117,7 +125,7 @@ Item {
                 }
                 Text {
                     id: inputText
-                    text: panel.player.channelInput + "_"
+                    text: inputBox.channel ? panel.player.channelInput + "_" : panel.typedTime
                     font.family: Style.boldFont
                     font.bold: true
                     font.pixelSize: 24

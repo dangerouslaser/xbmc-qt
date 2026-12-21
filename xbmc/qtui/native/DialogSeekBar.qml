@@ -67,6 +67,24 @@ FocusScope {
         onFinished: dialog.busy = false
     }
 
+    // Read only while the bar shows: the offset of the seek just made, and
+    // a time to jump to as its digits are typed.
+    Item {
+        visible: dialog.shown
+
+        InfoLabel { id: seekOffset; text: "$INFO[Player.SeekOffset]"; interval: 200 }
+        InfoBool { id: seekDone; expression: "Player.HasPerformedSeek(3)"; interval: 200 }
+        InfoLabel { id: seekNumeric; text: "$INFO[Player.SeekNumeric(hh:mm:ss)]"; interval: 100 }
+    }
+
+    // As Kodi writes Player.SeekOffset: -00:30, +01:02:00.
+    function stepText(seconds) {
+        const s = Math.abs(seconds)
+        const pad = n => (n < 10 ? "0" : "") + n
+        const ms = pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60)
+        return (seconds < 0 ? "-" : "+") + (s >= 3600 ? pad(Math.floor(s / 3600)) + ":" + ms : ms)
+    }
+
     // Paused: the picture steps back.
     Rectangle {
         anchors.fill: parent
@@ -101,6 +119,15 @@ FocusScope {
             y: parent.height - 80 - height
             width: parent.width
             following: dialog.visible && dialog.appear > 0
+            // nothing while hidden, so a start does not reach them
+            seekNote: !dialog.shown ? ""
+                      : dialog.player.seekStep !== 0
+                      ? Kodi.localize(773) + "  " + dialog.stepText(dialog.player.seekStep)
+                      : seekOffset.value !== "" && seekDone.value ? Kodi.localize(773) + "  " + seekOffset.value
+                      : ""
+            tempoNote: dialog.shown && dialog.player.speed === 1 && dialog.player.tempo !== 1
+                       ? Kodi.localize(31142) + ": " + dialog.player.tempo.toFixed(2) : ""
+            typedTime: seekNumeric.value
             Binding {
                 target: SubtitleRoom
                 property: "seekBar"
