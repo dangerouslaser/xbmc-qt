@@ -562,8 +562,11 @@ A native file whose first lines hold `// qtui-when: <condition>` is native
 only while the condition holds, in that window: it is evaluated when the
 window opens and whenever its view is given items, and the window's
 converted QML is shown otherwise (`native/MyVideoNav.qml`: every level of
-the Videos window but music videos and add-on directories without library
-content, a folder of files as rows of `EpisodeRow`;
+the Videos window but music videos, a folder of files as rows of
+`EpisodeRow`; an add-on directory whose content has no view of its own is
+listed as a poster wall when at least half of its first 60 items have a
+poster and as rows otherwise, decided once per directory when its items
+are there and kept for that path;
 `native/DialogVideoInfo.qml`: a library film, show, season, episode or
 set).
 

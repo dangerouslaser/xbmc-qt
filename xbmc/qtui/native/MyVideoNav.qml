@@ -1,4 +1,4 @@
-// qtui-when: !String.StartsWith(Container.FolderPath,plugin://) + !Container.Content(musicvideos) + !String.StartsWith(Container.FolderPath,videodb://musicvideos/) + !String.StartsWith(Container.FolderPath,library://video/musicvideos/) | Container.Content(movies) | Container.Content(tvshows) | Container.Content(seasons) | Container.Content(episodes)
+// qtui-when: !Container.Content(musicvideos) + !String.StartsWith(Container.FolderPath,videodb://musicvideos/) + !String.StartsWith(Container.FolderPath,library://video/musicvideos/) | Container.Content(movies) | Container.Content(tvshows) | Container.Content(seasons) | Container.Content(episodes)
 import QtQuick
 import Kodi
 
@@ -11,7 +11,8 @@ import Kodi
 // Other levels (the library's nodes, genres, years, actors, the Videos
 // menu, the sources, the add-ons) as cards under the focused one's name. A
 // folder of files as rows of the season's kind, the focused one beside
-// them. Kodi's media window
+// them; an add-on's folder, but of films, shows or episodes, as a poster
+// wall or as those rows. Kodi's media window
 // stays the controller: it lists, sorts and filters, opens, plays and goes
 // back; this shows its items, moves its selection, and offers its options
 // in a blade from the left.
@@ -229,7 +230,8 @@ FocusScope {
         awaitedLabel = navigation === MediaWindow.Down ? Style.plainLabel(it.label) : ""
         const kinds = { tvshow: "seasons", season: "episodes", set: "movies" }
         awaitedShape = navigation === MediaWindow.Down
-                       ? shapeOf(kinds[it.mediaType] || "", 0, kinds[it.mediaType] ? "" : it.path || "") : null
+                       ? shapeOf(kinds[it.mediaType] || "", 0, kinds[it.mediaType] ? "" : it.path || "",
+                                 listings[it.path]) : null
         drill.begin(navigation)
     }
 
@@ -259,28 +261,58 @@ FocusScope {
         { name: "Wall", ids: [500, 52] }
     ]
     readonly property real episodesTop: 176
-    // How a level of that content, view and path is laid out.
-    function shapeOf(content, viewId, path) {
+    // How a plugin directory whose content has no native view is listed, by
+    // path: as a poster wall when at least half of its first items have a
+    // poster, as rows otherwise. Decided once, when its items are there, so
+    // that it does not change while it loads or scrolls.
+    property var listings: ({})
+    function listingOf(level) {
+        const path = level.path
+        if (listings[path] === undefined && level.count > 0 && /^plugin:\/\//.test(path)) {
+            let items = 0, posters = 0
+            for (let i = 0; i < level.count && items < 60; ++i) {
+                const row = level.get(i)
+                if (row.isParentFolder)
+                    continue
+                ++items
+                if (row.art.poster)
+                    ++posters
+            }
+            listings[path] = items > 0 && posters * 2 >= items ? "Wall" : "Rows"
+        }
+        return listings[path] || ""
+    }
+    // Kodi's second label of a file or an add-on's item, but for a running
+    // time, which the rows give in minutes.
+    function detailOf(label2) {
+        return /^\d+(:\d\d)+$/.test(label2) ? "" : label2
+    }
+    // How a level of that content, view and path is laid out; listing, a
+    // plugin directory's, as listingOf() gives it.
+    function shapeOf(content, viewId, path, listing) {
         const episodes = content === "episodes"
+        const mapped = episodes || ["movies", "sets", "tvshows", "seasons"].includes(content)
+        const plugin = !mapped && /^plugin:\/\//.test(path)
         // a folder of files (a source's, even one the library scanned, or a
         // playlist folder's), not the library's or Kodi's own nodes, nor a
-        // smart playlist, which lists the library
+        // smart playlist, which lists the library; a plugin's not listed as a wall
         const files = !episodes && path !== "" && !/^(videodb|library|addons|sources|plugin):\/\//.test(path)
-                      && !/\.xsp\/?$/i.test(path)
-        const showcase = !files && ["movies", "sets", "tvshows", "seasons"].includes(content)
+                      && !/\.xsp\/?$/i.test(path) || plugin && listing !== "Wall"
+        const showcase = !files && (mapped || plugin)
         const rows = episodes || files
         // a set's films (videodb://movies/sets/<id>/), under the set's hero
         const set = /^videodb:\/\/movies\/sets\/(\d+)\//.exec(path)
         const setId = content === "movies" && set ? set[1] : ""
         const found = layouts.find(l => l.ids.includes(viewId))
-        const layout = episodes ? "Episodes" : files ? "Rows" : !showcase ? "Cards" : found ? found.name : "Showcase"
+        const layout = episodes ? "Episodes" : files ? "Rows" : !showcase ? "Cards" : plugin ? "Wall"
+                       : found ? found.name : "Showcase"
         const dense = layout === "Wall"
         // each film's year under it
         const captioned = setId !== "" && !dense
         const tileSize = episodes ? Qt.size(1180, 184) : files ? Qt.size(1180, 112) : dense ? Qt.size(172, 258)
                          : showcase ? Qt.size(192, 288) : Qt.size(300, 170)
         return {
-            showcase: showcase, episodes: episodes, files: files, rows: rows, setId: setId, layout: layout,
+            showcase: showcase, episodes: episodes, files: files, rows: rows, plugin: plugin, setId: setId, layout: layout,
             dense: dense, captioned: captioned, heroless: dense || rows, tileSize: tileSize,
             columns: rows ? 1 : dense ? 9 : showcase ? 8 : 5,
             gap: rows ? 0 : dense ? 20 : Style.gap,
@@ -289,7 +321,8 @@ FocusScope {
         }
     }
     // The level in front's.
-    readonly property var shape: shownLevel ? shapeOf(shownLevel.content, shownLevel.view.id, shownLevel.path)
+    readonly property var shape: shownLevel ? shapeOf(shownLevel.content, shownLevel.view.id, shownLevel.path,
+                                                      listingOf(shownLevel))
                                             : shapeOf("", 0, "")
     readonly property bool showcase: shape.showcase
     readonly property bool episodes: shape.episodes
@@ -299,7 +332,7 @@ FocusScope {
     readonly property bool captioned: shape.captioned
     readonly property string layout: shape.layout
     readonly property var viewChoices: {
-        if (!showcase)
+        if (!showcase || shape.plugin)
             return []
         const ids = media.views.map(v => v.id)
         const choices = []
@@ -1118,7 +1151,7 @@ FocusScope {
             id: levelView
 
             required property var level
-            readonly property var shape: nav.shapeOf(level.content, level.view.id, level.path)
+            readonly property var shape: nav.shapeOf(level.content, level.view.id, level.path, nav.listingOf(level))
             readonly property bool front: nav.frontLevel === level
             readonly property bool imaged: nav.released < 1 && (presence > 0 || level.live
                                                            || level.depth >= 0 && level.depth >= nav.liveDepth - 2)
@@ -1335,13 +1368,13 @@ FocusScope {
                     visible: text !== ""
                     text: {
                         const it = parent.it
-                        if (!parent.shown)
+                        if (!it || !parent.shown)
                             return ""
                         const parts = []
                         if (it.duration > 0)
                             parts.push(Math.round(it.duration / 60) + " min")
-                        if (it.label2)
-                            parts.push(it.label2)
+                        if (nav.detailOf(it.label2))
+                            parts.push(nav.detailOf(it.label2))
                         if (it.playCount > 0 && it.resumePercent <= 0)
                             parts.push(Kodi.localize(16102))
                         return parts.join("  ·  ")
@@ -1761,7 +1794,7 @@ FocusScope {
                             return { premiered: wall.level.infoLater(index, "ListItem.Premiered"),
                                      plot: wall.level.infoLater(index, "ListItem.Plot") }
                         }
-                        detail: wall.shape.files ? label2 : ""
+                        detail: wall.shape.files ? nav.detailOf(label2) : ""
                         icon: wall.shape.files ? art.icon || (isFolder ? "DefaultFolder.png" : "DefaultVideo.png")
                                                : Style.typeIcon("episode")
                         folder: wall.shape.files && isFolder
