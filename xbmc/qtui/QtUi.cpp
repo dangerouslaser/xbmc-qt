@@ -256,6 +256,14 @@ public:
                 "lead {:.1f}",
                 timeNs / 1e6, (chosenNs - timeNs) / 1e6, (nextNs - timeNs) / 1e6, leadNs / 1e6);
   }
+
+  void PageReaimed(int64_t timeNs, int64_t aimedNs, int64_t startNs, int64_t costNs) override
+  {
+    if (CFrameStats::Enabled())
+      CLog::Log(LOGINFO, "QtUi: page for {:.3f} ms re-aimed from {:.3f} ms: begun {:.1f} ahead of "
+                "it, expected cost {:.1f}",
+                timeNs / 1e6, aimedNs / 1e6, (aimedNs - startNs) / 1e6, costNs / 1e6);
+  }
 #endif
 
   void Publish(CQtUiBuffer buffer, int64_t timeNs, int64_t startNs, bool empty) override

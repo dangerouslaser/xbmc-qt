@@ -125,6 +125,9 @@ public:
   //! A first page after a still scene, published for \p timeNs: aimed at \p chosenNs, when the
   //! next presentation was \p nextNs, at least \p leadNs ahead.
   virtual void FirstPageAimed(int64_t timeNs, int64_t chosenNs, int64_t nextNs, int64_t leadNs) {}
+  //! A page aimed at \p aimedNs, begun at \p startNs too late for its expected cost \p costNs, is
+  //! published for \p timeNs.
+  virtual void PageReaimed(int64_t timeNs, int64_t aimedNs, int64_t startNs, int64_t costNs) {}
 #endif
 };
 

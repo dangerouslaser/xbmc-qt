@@ -1888,6 +1888,16 @@ void CQtUiHost::Impl::Present()
 #endif
       t.start = t.events = t.polled = std::chrono::steady_clock::now();
       const int64_t startNs = SteadyNs();
+      // A page begun too late for its presentation is shown a refresh later anyway, and costs the
+      // next one; a page after a first one may carry new content, so it costs no less than a first.
+      [[maybe_unused]] const int64_t aimedNs = timeNs;
+      const int64_t reaimCostNs = std::max(costNs, FirstLeadNs(periodNs) - COMMIT_NS);
+      if (!firstLeadNs && firstLeadEstimateNs)
+      {
+        const int64_t endNs = std::max(startNs, expectedEndNs) + reaimCostNs + COMMIT_NS;
+        while (timeNs < endNs && timeNs < startNs + FIRST_LEAD_MAX * periodNs)
+          timeNs += periodNs;
+      }
       if (Draw(nowMs, t))
       {
         pageTargetNs = timeNs;
@@ -1918,6 +1928,8 @@ void CQtUiHost::Impl::Present()
 #ifdef HAVE_DEBUG_TOOLS
         if (firstLeadNs)
           presenter->FirstPageAimed(timeNs, nowNs, nowNs + *firstLeadNs, FirstLeadNs(periodNs));
+        if (timeNs != aimedNs)
+          presenter->PageReaimed(timeNs, aimedNs, startNs, reaimCostNs);
 #endif
         return;
       }
