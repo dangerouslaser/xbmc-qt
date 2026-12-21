@@ -1000,6 +1000,13 @@ public:
   virtual int OpenWindowItems(int windowId, int controlId) = 0;
   //! Send the window a click from its control, as the control would; posted, as clicks are.
   virtual void ClickControl(int windowId, int controlId) = 0;
+  /*!
+   * \brief Focus the window's control and hand it \p action (an action id, see
+   * TranslateAction()), as guilib hands a key to the control it has focused; posted. Nothing
+   * for a control that is disabled or not visible. Left and right step a spin control as its
+   * arrows do.
+   */
+  virtual void DoControlAction(int windowId, int controlId, int action) = 0;
 
   /*!
    * \brief Follow the channel groups of TV (or radio) and the channels of the group shown
@@ -1109,6 +1116,7 @@ public:
   }
   int OpenWindowItems(int windowId, int controlId) override { return -1; }
   void ClickControl(int windowId, int controlId) override {}
+  void DoControlAction(int windowId, int controlId, int action) override {}
   int OpenTv(bool radio) override { return -1; }
   void CloseTv(int handle) override {}
   void SetTvGroup(int handle, int groupId) override {}

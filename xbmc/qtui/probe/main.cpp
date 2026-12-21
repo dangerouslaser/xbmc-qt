@@ -51,6 +51,10 @@ constexpr int HEIGHT = 2160;
 
 // Qt Key values, so that the probe needs no Qt headers.
 constexpr int KEY_RETURN = 0x01000004;
+// Kodi's action ids, as the probe's TranslateAction() gives them.
+constexpr int ACTION_LEFT = 1;
+constexpr int ACTION_RIGHT = 2;
+constexpr int ACTION_SELECT = 7;
 
 const char* SCENE = R"(
 import QtQuick
@@ -665,6 +669,22 @@ public:
   {
     OnDriver();
     native.ClickControl(windowId, controlId);
+  }
+  void DoControlAction(int windowId, int controlId, int action) override
+  {
+    OnDriver();
+    native.controlActions.emplace_back(windowId, controlId, action);
+    // as Kodi's controls answer the actions meant for them
+    auto it = controls.find(controlId);
+    if (it == controls.end() || !it->second.enabled || !it->second.visible)
+      return;
+    ControlState& control = it->second;
+    if (control.type == "radiobutton" && action == ACTION_SELECT)
+      control.selected = !control.selected;
+    else if (control.type == "spincontrolex" && (action == ACTION_LEFT || action == ACTION_RIGHT))
+      control.label2 = std::to_string(std::stoi(control.label2) + (action == ACTION_RIGHT ? 1 : -1));
+    else if (control.type == "edit" && action == ACTION_SELECT)
+      control.label2 = "typed";
   }
   void SubscribeState(uint32_t domains) override { OnDriver(); native.state.Subscribe(domains); }
   StateValue WatchState(const StateKey& key) override
@@ -3362,6 +3382,7 @@ int main(int argc, char** argv)
   NATIVE_PROBE::RunDialogs(probe);
   NATIVE_PROBE::RunTv(probe);
   NATIVE_PROBE::RunVideoArea(probe);
+  NATIVE_PROBE::RunControls(probe);
 
   if (Snapshots())
   {

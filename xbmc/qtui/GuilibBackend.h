@@ -105,6 +105,7 @@ public:
   void SendMediaCommand(int handle, MediaCommand command, int value, const std::string& text) override;
   int OpenWindowItems(int windowId, int controlId) override;
   void ClickControl(int windowId, int controlId) override;
+  void DoControlAction(int windowId, int controlId, int action) override;
   int OpenTv(bool radio) override;
   void CloseTv(int handle) override;
   void SetTvGroup(int handle, int groupId) override;

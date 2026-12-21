@@ -52,6 +52,7 @@ public:
   int opened{0};
   int closed{0};
   std::vector<std::pair<int, int>> clicks; //!< window, control
+  std::vector<std::tuple<int, int, int>> controlActions; //!< window, control, action id
   //! Media windows by window id; their rows are lists["media://<window id>"]
   std::map<int, KODI::QTUI::MediaWindowState> mediaWindows;
   std::vector<std::pair<int, int>> mediaSelects; //!< window id, row
@@ -202,6 +203,8 @@ void RunDialogs(SProbe& probe);
 void RunTv(SProbe& probe);
 //! VideoArea: what a native window gives Kodi as its video's rectangle, and when.
 void RunVideoArea(SProbe& probe);
+//! ControlState.act(): a native window operating guilib controls, their state read back.
+void RunControls(SProbe& probe);
 /*!
  * \brief A skin directory whose native window VideoMoves has a VideoArea at (100, 108), 960x540
  * in its 1080 lines, active with Kodi.player.hasVideo, that a timer moves 100 to the right

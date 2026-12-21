@@ -109,6 +109,10 @@ public:
   {
     Serve(__func__, [&] { m_backend.ClickControl(windowId, controlId); });
   }
+  void DoControlAction(int windowId, int controlId, int action) override
+  {
+    Serve(__func__, [&] { m_backend.DoControlAction(windowId, controlId, action); });
+  }
   void CloseList(int handle) override
   {
     Serve(__func__, [&] { m_backend.CloseList(handle); });

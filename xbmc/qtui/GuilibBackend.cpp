@@ -1046,6 +1046,37 @@ void CGuilibBackend::ClickControl(int windowId, int controlId)
       });
 }
 
+void CGuilibBackend::DoControlAction(int windowId, int controlId, int action)
+{
+  Post(
+      [this, windowId, controlId, action]
+      {
+        CGUIWindow* window = FindWindow(windowId);
+        CGUIControl* control = FindControl(windowId, controlId);
+        if (!window || !control)
+          return;
+        if (m_windowManager.IsNativeQtUi(*window))
+          control->UpdateVisibility(nullptr);
+        if (control->IsDisabled() || !control->IsVisibleLogically())
+          return;
+        if (!control->HasFocus())
+        {
+          CGUIMessage focus(GUI_MSG_SETFOCUS, windowId, controlId);
+          window->OnMessage(focus);
+        }
+        // a spin steps as on its own keys: the arrow on that side, then select on it
+        auto* spin = dynamic_cast<CGUISpinControl*>(control);
+        if (spin && (action == ACTION_MOVE_LEFT || action == ACTION_MOVE_RIGHT))
+        {
+          if (spin->IsFocusedOnUp() == (action == ACTION_MOVE_LEFT))
+            spin->OnAction(CAction(action));
+          spin->OnAction(CAction(ACTION_SELECT_ITEM));
+          return;
+        }
+        control->OnAction(CAction(action));
+      });
+}
+
 void CGuilibBackend::UpdateWindowItems(StateBatch& batch, bool reread)
 {
   for (auto& [handle, list] : m_lists)

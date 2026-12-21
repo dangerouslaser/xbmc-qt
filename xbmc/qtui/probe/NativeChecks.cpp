@@ -239,7 +239,8 @@ bool CNativeBackend::DoListItemAction(int handle, int row, int action)
 int CNativeBackend::TranslateAction(const std::string& name)
 {
   static const std::map<std::string, int> ids{
-      {"select", 7}, {"info", 11}, {"queue", 34}, {"play", 79}, {"contextmenu", 117}};
+      {"left", 1},   {"right", 2},   {"select", 7},       {"info", 11},
+      {"queue", 34}, {"play", 79},   {"contextmenu", 117}};
   const auto it = ids.find(name);
   return it != ids.end() ? it->second : 0;
 }
@@ -476,6 +477,45 @@ FocusScope {
         }
     }
     Timer { running: root.moves && root.open; interval: 300; onTriggered: root.areaX += 100 }
+}
+)QML";
+
+// A native window operating four controls: Return toggles radio 10, Right and Left step spin 12,
+// Info opens edit 9's input, Menu clicks button 26 by action id. Squares along the top turn green
+// with radio 10 selected, spin 12 at "2" and edit 9 holding "typed".
+const char* CONTROLS_QML = R"QML(
+import QtQuick
+import Kodi
+
+FocusScope {
+    property bool open
+    focus: true
+
+    ControlState { id: radio; controlId: 10 }
+    ControlState { id: spin; controlId: 12 }
+    ControlState { id: edit; controlId: 9 }
+    ControlState { id: button; controlId: 26 }
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Return)
+            radio.act("select")
+        else if (event.key === Qt.Key_Right)
+            spin.act("right")
+        else if (event.key === Qt.Key_Left)
+            spin.act("left")
+        else if (event.key === Qt.Key_Info)
+            edit.act("select")
+        else if (event.key === Qt.Key_Menu)
+            button.act(7)
+        else
+            return
+        event.accepted = true
+    }
+
+    Repeater {
+        model: [radio.selected, spin.label2 === "2", edit.label2 === "typed"]
+        Rectangle { x: index * 60; width: 40; height: 40; color: modelData ? "#00ff00" : "#ff0000" }
+    }
 }
 )QML";
 
@@ -1227,6 +1267,108 @@ void RunVideoArea(SProbe& probe)
   backend.state.Set("player.hasVideo", "false", probe.now());
   probe.settle();
   host.SetDevicePixelRatio(1.0);
+}
+
+void RunControls(SProbe& probe)
+{
+  CQtUiHost& host = probe.host;
+  CNativeBackend& backend = probe.backend;
+  const auto check = probe.check;
+  using KODI::QTUI::ControlState;
+
+  char dirTemplate[] = "/tmp/qtui-controls-XXXXXX";
+  const std::string dir = mkdtemp(dirTemplate);
+  mkdir((dir + "/native").c_str(), 0755);
+  Write(dir + "/native/Controls.qml", CONTROLS_QML);
+  host.SetSkinDir(dir);
+
+  const auto control = [](const std::string& type, const std::string& label2 = "")
+  {
+    ControlState state;
+    state.exists = true;
+    state.visible = true;
+    state.type = type;
+    state.label2 = label2;
+    return state;
+  };
+  probe.setControl(10, control("radiobutton"));
+  probe.setControl(12, control("spincontrolex", "1"));
+  probe.setControl(9, control("edit"));
+  probe.setControl(26, control("button"));
+  const uint64_t unscheduled = host.GetPresentInfo().unscheduled;
+  // a native window's 1080 lines fill the output's
+  const int scale = probe.height / 1080;
+  const auto green = [&](int slot)
+  { return Green(probe.pixel((slot * 60 + 20) * scale, 20 * scale)); };
+  const auto acted = [&](size_t from)
+  {
+    std::string out;
+    for (size_t i = from; i < backend.controlActions.size(); ++i)
+    {
+      const auto& [window, id, action] = backend.controlActions[i];
+      out += " (" + std::to_string(window) + "," + std::to_string(id) + "," +
+             std::to_string(action) + ")";
+    }
+    return out;
+  };
+  using Acted = std::vector<std::tuple<int, int, int>>;
+  const auto since = [&](size_t from)
+  { return Acted(backend.controlActions.begin() + from, backend.controlActions.end()); };
+
+  check(host.OpenWindow(700, "Controls"), "a native window with controls opens",
+        host.GetError());
+  probe.settle();
+  check(!green(0) && !green(1) && !green(2), "the controls' state shows as Kodi has it",
+        Str(probe.pixel(20 * scale, 20 * scale)));
+
+  size_t from = backend.controlActions.size();
+  host.SendAction(NavKey::Select, 7, "select");
+  probe.settle();
+  check(since(from) == Acted{{700, 10, 7}} && green(0),
+        "a radio button handed select is toggled, its selection read back", acted(from));
+
+  from = backend.controlActions.size();
+  host.SendAction(NavKey::Right, 2, "right");
+  probe.settle();
+  host.SendAction(NavKey::Right, 2, "right");
+  probe.settle();
+  const bool three = !green(1);
+  host.SendAction(NavKey::Left, 1, "left");
+  probe.settle();
+  check(since(from) == Acted{{700, 12, 2}, {700, 12, 2}, {700, 12, 1}} && three && green(1),
+        "a spin control handed right and left steps, its value read back", acted(from));
+
+  from = backend.controlActions.size();
+  host.SendAction(NavKey::Info, 11, "info");
+  probe.settle();
+  check(since(from) == Acted{{700, 9, 7}} && green(2),
+        "an edit control handed select takes input, its text read back", acted(from));
+
+  from = backend.controlActions.size();
+  host.SendAction(NavKey::ContextMenu, 117, "contextmenu");
+  probe.settle();
+  check(since(from) == Acted{{700, 26, 7}}, "an action given by id reaches the control as it is",
+        acted(from));
+
+  ControlState disabled = control("radiobutton");
+  disabled.selected = true;
+  disabled.enabled = false;
+  probe.setControl(10, disabled);
+  probe.settle();
+  from = backend.controlActions.size();
+  host.SendAction(NavKey::Select, 7, "select");
+  probe.settle();
+  check(since(from).size() == 1 && green(0), "a disabled control is left as it is",
+        acted(from));
+
+  check(host.GetPresentInfo().unscheduled == unscheduled,
+        "acting on a control waits for nothing from Kodi: no call outside a rendezvous",
+        std::to_string(host.GetPresentInfo().unscheduled - unscheduled));
+
+  host.DestroyWindow(700);
+  probe.settle();
+  for (int id : {10, 12, 9, 26})
+    probe.setControl(id, {});
 }
 
 } // namespace NATIVE_PROBE

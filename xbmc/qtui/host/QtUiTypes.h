@@ -281,6 +281,15 @@ public:
   bool cursorShown() const { return m_state.cursorShown; }
   QString hint() const { return QString::fromStdString(m_state.hint); }
 
+  /*!
+   * \brief Operate the control as guilib does with a key on it focused. \p action is an
+   * action id or its name, as WindowItems.act() takes them: "select" (a radio button's toggle,
+   * an edit's input, a button's click), "left" and "right" (a spin's steps) are meant; others
+   * are handed on but not promised. Nothing waits on it: what it changes arrives in the
+   * properties.
+   */
+  Q_INVOKABLE void act(const QVariant& action);
+
   void Poll(IBackend& backend) override;
 
 Q_SIGNALS:

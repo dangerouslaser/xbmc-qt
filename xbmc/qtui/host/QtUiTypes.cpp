@@ -529,6 +529,19 @@ void CControlState::Refresh(IBackend* backend)
     SetState(ControlState{});
 }
 
+void CControlState::act(const QVariant& action)
+{
+  IBackend* backend = Backend();
+  if (!backend || !m_complete || m_controlId == 0)
+    return;
+  bool numeric = false;
+  int id = action.toInt(&numeric);
+  if (!numeric)
+    id = backend->TranslateAction(action.toString().toStdString());
+  if (id > 0)
+    backend->DoControlAction(m_windowId, m_controlId, id);
+}
+
 void CControlState::Poll(IBackend& backend)
 {
   SetState(backend.GetControl(m_windowId, m_controlId));
