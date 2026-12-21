@@ -33,6 +33,7 @@
 #include "guilib/GUIControlGroup.h"
 #include "guilib/GUIControlGroupList.h"
 #include "guilib/GUIEditControl.h"
+#include "guilib/GUILabelControl.h"
 #include "guilib/GUIListItem.h"
 #include "guilib/GUIProgressControl.h"
 #include "guilib/GUIScrollBarControl.h"
@@ -572,6 +573,13 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
   switch (control->GetControlType())
   {
     case CGUIControl::GUICONTROL_LABEL:
+    {
+      const auto* label = static_cast<const CGUILabelControl*>(control);
+      state.label = label->GetDescription();
+      state.highlightStart = static_cast<int>(label->GetHighlightStart());
+      state.highlightEnd = static_cast<int>(label->GetHighlightEnd());
+      break;
+    }
     case CGUIControl::GUICONTROL_FADELABEL:
       state.label = control->GetDescription();
       break;

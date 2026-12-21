@@ -55,6 +55,9 @@ struct ControlState
   bool cursorShown{false}; //!< edit: the blinking cursor is in its shown phase
   std::string hint; //!< edit: shown in place of an empty label2 while not focused
   uint32_t color{0}; //!< colour button: the colour it shows, 0xAARRGGBB
+  //! label: the characters [start, end) drawn in the text colour, the rest dimmed; none if equal
+  int highlightStart{0};
+  int highlightEnd{0};
 
   bool operator==(const ControlState&) const = default;
 };

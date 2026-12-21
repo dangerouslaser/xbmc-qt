@@ -112,7 +112,7 @@ set on the window root's context.
 | --- | --- | --- |
 | `InfoBool` | `expression`, `containerId: 0`, `itemIndex: -1` | `value: bool` |
 | `InfoLabel` | `text`, `fallback`, `containerId: 0`, `itemIndex: -1`, `image: false`, `infoUpdate: 0` | `value: string` |
-| `ControlState` | `controlId` | `exists`, `visible`, `focused`, `enabled`, `selected`, `type`, `label`, `label2`, `texture`, `value`, `scroll`, `x`, `y`, `width`, `height`, `cursor`, `cursorShown`, `hint`, `color` |
+| `ControlState` | `controlId` | `exists`, `visible`, `focused`, `enabled`, `selected`, `type`, `label`, `label2`, `texture`, `value`, `scroll`, `x`, `y`, `width`, `height`, `cursor`, `cursorShown`, `hint`, `color`, `highlightStart`, `highlightEnd` |
 | `WindowState` | | `exists`, `x`, `y`, `width`, `height` |
 | `ContainerState` | `controlId` | `exists`, `focused`, `itemCount`, `offset`, `cursor`, `scroll`, `generation` |
 | `GroupState` | `controlId` | `children`: list of `{id, type}` |
@@ -163,6 +163,10 @@ set on the window root's context.
   of an empty `label2` while not focused.
 * Colour button: `color` is the colour it shows (transparent for other
   kinds).
+* Label: `highlightStart` to `highlightEnd` (exclusive, in characters) is
+  the part guilib draws in the text colour and the rest dimmed, as the
+  numeric input shows the field of a date, time or IP address being typed;
+  equal when none is.
 * Settings slider (`sliderex`): `selected` while it takes Left and Right.
   Select switches that on and off; losing the focus switches it off. A
   slider's `value` is its position in its range, whatever its value type.

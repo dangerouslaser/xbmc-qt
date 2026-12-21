@@ -48,6 +48,8 @@ public:
   void SetWidthControl(float minWidth, bool bScroll);
   void SetAlignment(uint32_t align);
   void SetHighlight(unsigned int start, unsigned int end);
+  unsigned int GetHighlightStart() const { return m_startHighlight; }
+  unsigned int GetHighlightEnd() const { return m_endHighlight; }
   void SetSelection(unsigned int start, unsigned int end);
 
 protected:

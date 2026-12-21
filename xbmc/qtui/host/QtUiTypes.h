@@ -257,6 +257,8 @@ class CControlState : public CBackendObject
   Q_PROPERTY(bool cursorShown READ cursorShown NOTIFY cursorShownChanged)
   Q_PROPERTY(QString hint READ hint NOTIFY hintChanged)
   Q_PROPERTY(QColor color READ color NOTIFY colorChanged)
+  Q_PROPERTY(int highlightStart READ highlightStart NOTIFY highlightChanged)
+  Q_PROPERTY(int highlightEnd READ highlightEnd NOTIFY highlightChanged)
 
 public:
   using CBackendObject::CBackendObject;
@@ -282,6 +284,8 @@ public:
   bool cursorShown() const { return m_state.cursorShown; }
   QString hint() const { return QString::fromStdString(m_state.hint); }
   QColor color() const { return QColor::fromRgba(m_state.color); }
+  int highlightStart() const { return m_state.highlightStart; }
+  int highlightEnd() const { return m_state.highlightEnd; }
 
   /*!
    * \brief Operate the control as guilib does with a key on it focused. \p action is an
@@ -315,6 +319,7 @@ Q_SIGNALS:
   void cursorShownChanged();
   void hintChanged();
   void colorChanged();
+  void highlightChanged();
 
 protected:
   void Refresh(IBackend* backend) override;

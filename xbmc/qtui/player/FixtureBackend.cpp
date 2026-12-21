@@ -487,6 +487,8 @@ bool CFixtureBackend::Load(const std::string& skinDir,
     c.cursor = o.value("cursor").toInt(-1);
     c.cursorShown = o.value("cursorShown").toBool(false);
     c.hint = o.value("hint").toString().toStdString();
+    c.highlightStart = o.value("highlightStart").toInt();
+    c.highlightEnd = o.value("highlightEnd").toInt();
   }
 
   const QJsonObject containers = fixture.value("containers").toObject();

@@ -591,6 +591,8 @@ void CControlState::SetState(const ControlState& state)
     Q_EMIT hintChanged();
   if (old.color != state.color)
     Q_EMIT colorChanged();
+  if (old.highlightStart != state.highlightStart || old.highlightEnd != state.highlightEnd)
+    Q_EMIT highlightChanged();
 }
 
 // WindowState
