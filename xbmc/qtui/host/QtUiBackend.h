@@ -974,7 +974,8 @@ public:
   virtual bool GetListItem(int handle, int row, ItemData& item) = 0;
   //! \param label an info label for the row's item: "ListItem.Studio" or "$INFO[ListItem.Studio]"
   virtual std::string GetListItemLabel(int handle, int row, const std::string& label) = 0;
-  //! Do what \p action (an action id, see TranslateAction()) does to the row's item.
+  //! Do what \p action (an action id, see TranslateAction()) does to the row's item. For a
+  //! container's row, ACTION_NOOP only selects it.
   virtual bool DoListItemAction(int handle, int row, int action) = 0;
   //! \return the id of an action by its name in Kodi's keymaps ("select", "info", ...); 0 if none
   virtual int TranslateAction(const std::string& name) = 0;
@@ -1019,7 +1020,7 @@ public:
    * \brief Focus the window's control and hand it \p action (an action id, see
    * TranslateAction()), as guilib hands a key to the control it has focused; posted. Nothing
    * for a control that is disabled or not visible. Left and right step a spin control as its
-   * arrows do.
+   * arrows do; ACTION_NOOP only focuses it.
    */
   virtual void DoControlAction(int windowId, int controlId, int action) = 0;
 

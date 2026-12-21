@@ -441,8 +441,7 @@ category as the focus reaches one, and what is lit follows Kodi's focus;
 Kodi keeps the category it is in focused while a row has the focus.
 `native/Settings.qml` is the settings menu, the skin's panels 9000, 9002
 and 9001 as tiles, and `native/DialogButtonMenu.qml` the power menu (panel
-9000); both move Kodi's cursor the same way. `act("noop")` on a container
-is a click (`CGUIBaseContainer` clicks with any action it does not know).
+9000); both move Kodi's cursor the same way.
 `native/DialogPlayerProcessInfo.qml` is the player information at the foot
 of the picture: YBLOD's view in columns while `DV.Enhanced`, else the
 skin's pages, the page being `Window(Home).Property(PlayerInfoDialogFocus)`

@@ -1065,6 +1065,9 @@ void CGuilibBackend::DoControlAction(int windowId, int controlId, int action)
           CGUIMessage focus(GUI_MSG_SETFOCUS, windowId, controlId);
           window->OnMessage(focus);
         }
+        // a container clicks with an action it does not know
+        if (action == ACTION_NOOP)
+          return;
         // a spin steps as on its own keys: the arrow on that side, then select on it
         auto* spin = dynamic_cast<CGUISpinControl*>(control);
         if (spin && (action == ACTION_MOVE_LEFT || action == ACTION_MOVE_RIGHT))
@@ -1345,7 +1348,8 @@ bool CGuilibBackend::DoListItemAction(int handle, int row, int action)
             return;
           CGUIMessage select(GUI_MSG_ITEM_SELECT, windowId, control, row);
           container->OnMessage(select);
-          container->OnAction(CAction(action));
+          if (action != ACTION_NOOP)
+            container->OnAction(CAction(action));
         });
     return true;
   }
