@@ -2283,12 +2283,37 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
   CFakePresenter presenter(host);
   Check(host.StartPresenting(&presenter), "presenting starts", host.GetError());
   host.SetRootProperty("moving", true);
+  int64_t sinceNs = 0;
   for (int i = 0; i < 12; ++i)
   {
     host.Frame(now += 16);
+    sinceNs = SteadyNs();
     std::this_thread::sleep_for(std::chrono::milliseconds(16));
   }
-  Check(host.Frame(now += 16), "Frame() reports the pages published since the last call");
+  // 16 ms is shorter than a refresh: the last wait can hold no publish
+  WaitFor(
+      [&]
+      {
+        const std::vector<CFakePresenter::SPage> pages = presenter.Pages();
+        return !pages.empty() && pages.back().publishedNs > sinceNs;
+      });
+  const bool reported = host.Frame(now += 16);
+  const int64_t untilNs = SteadyNs();
+  const auto ms = [](int64_t ns)
+  {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.1f", ns / 1e6);
+    return std::string(text);
+  };
+  std::string publishedAt;
+  for (const CFakePresenter::SPage& page : presenter.Pages())
+  {
+    if (page.publishedNs > sinceNs - 2 * PERIOD_NS)
+      publishedAt += " " + ms(page.publishedNs - sinceNs);
+  }
+  Check(reported, "Frame() reports the pages published since the last call",
+        "between calls " + ms(untilNs - sinceNs) + " ms; pages published at" + publishedAt +
+            " ms from the last call");
 
   // The driver stalls; the Qt thread goes on publishing a page per refresh.
   const auto PageX = [&](uint64_t& serial) {
@@ -2470,13 +2495,6 @@ void ThreadedChecks(CQtUiHost& host, CTestBackend& backend, CReader& reader, int
     host.Frame(now += 16);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   };
-  const auto ms = [](int64_t ns)
-  {
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.1f", ns / 1e6);
-    return std::string(text);
-  };
-
   TimedCheck("a fast GPU's first pages after a still scene are drawn for the next refresh when "
              "begun past the measured GPU time, under 9 ms ahead too", [&]
   {
