@@ -1915,6 +1915,10 @@ void CQtUiHost::Impl::Present()
           pageCosts.clear();
         expectedEndNs = std::max(startNs, expectedEndNs) + costNs;
         presenter->Publish(std::move(page), timeNs, startNs, SceneEmpty());
+#ifdef HAVE_DEBUG_TOOLS
+        if (firstLeadNs)
+          presenter->FirstPageAimed(timeNs, nowNs, nowNs + *firstLeadNs, FirstLeadNs(periodNs));
+#endif
         return;
       }
     }

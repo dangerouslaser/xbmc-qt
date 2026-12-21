@@ -248,6 +248,16 @@ public:
     m_periodNs = periodNs;
   }
 
+#ifdef HAVE_DEBUG_TOOLS
+  void FirstPageAimed(int64_t timeNs, int64_t chosenNs, int64_t nextNs, int64_t leadNs) override
+  {
+    if (CFrameStats::Enabled())
+      CLog::Log(LOGINFO, "QtUi: first page for {:.3f} ms: aimed {:.1f}, next presentation {:.1f}, "
+                "lead {:.1f}",
+                timeNs / 1e6, (chosenNs - timeNs) / 1e6, (nextNs - timeNs) / 1e6, leadNs / 1e6);
+  }
+#endif
+
   void Publish(CQtUiBuffer buffer, int64_t timeNs, int64_t startNs, bool empty) override
   {
     const BufferInfo& info = buffer.Info();
