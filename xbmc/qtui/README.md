@@ -161,6 +161,9 @@ set on the window root's context.
   when guilib draws no cursor (not focused, read only, or the hint shown);
   `cursorShown` follows guilib's blink; `hint` is the text shown in place
   of an empty `label2` while not focused.
+* Settings slider (`sliderex`): `selected` while it takes Left and Right.
+  Select switches that on and off; losing the focus switches it off. A
+  slider's `value` is its position in its range, whatever its value type.
 * Controls created at run time (settings lists, context menu buttons) are
   found by the id guilib gives them; among duplicate ids a visible one wins.
 * `WindowState`: the window's position (its `<origin>` conditions and

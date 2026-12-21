@@ -36,7 +36,8 @@ struct ControlState
   bool visible{false};
   bool focused{false};
   bool enabled{true};
-  bool selected{false}; //!< radio button, toggle button, or a button drawn as selected
+  bool selected{false}; //!< radio button, toggle button, a button drawn as selected; a
+                        //!< settings slider: it takes left and right
   std::string type; //!< as in the skin: "button", "label", "grouplist", ...
   std::string label;
   std::string label2;

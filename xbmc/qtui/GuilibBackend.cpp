@@ -616,13 +616,17 @@ ControlState CGuilibBackend::GetControl(int windowId, int controlId)
       break;
     }
     case CGUIControl::GUICONTROL_SETTINGS_SLIDER:
-      state.label = static_cast<CGUISettingsSliderControl*>(control)->GetButtonLabel();
+    {
+      auto* slider = static_cast<CGUISettingsSliderControl*>(control);
+      state.label = slider->GetButtonLabel();
+      state.selected = slider->IsActive();
+    }
       [[fallthrough]];
     case CGUIControl::GUICONTROL_SLIDER:
     {
       auto* slider = static_cast<CGUISliderControl*>(control);
       state.label2 = slider->CGUISliderControl::GetDescription();
-      state.value = slider->GetPercentage();
+      state.value = 100.0f * slider->GetProportion();
       break;
     }
     case CGUIControl::GUICONTROL_PROGRESS:
