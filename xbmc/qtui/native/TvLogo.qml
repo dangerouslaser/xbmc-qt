@@ -10,6 +10,8 @@ Rectangle {
     property string source
     property string name
     property real initialsSize: height * 0.38
+    // the margin around the logo, of the height
+    property real inset: 0.1
 
     readonly property bool shown: image.status === Image.Ready
     // The ink's mean relative luminance (alpha weighted); past 0.19 a dark
@@ -21,7 +23,7 @@ Rectangle {
     Image {
         id: image
         anchors.fill: parent
-        anchors.margins: Math.round(logo.height * 0.1)
+        anchors.margins: Math.round(logo.height * logo.inset)
         fillMode: Image.PreserveAspectFit
         sourceSize: Qt.size(width, height)
         source: logo.source !== "" && width > 0 ? Kodi.image(logo.source) : ""
