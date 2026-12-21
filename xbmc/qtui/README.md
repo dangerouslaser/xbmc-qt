@@ -455,6 +455,9 @@ Its options (`MediaOptions`) add the side menu's buttons after the sort and
 the filter (hide foreign 7 and hide incompatible 8 where Kodi enables them,
 check for updates 9, settings 5) and leave out search, whose button 8 is
 the window's own here.
+`native/EventLog.qml` lists the event log the same way, each event with its
+`Event.Description`, warnings and errors marked, and adds the side menu's
+level 21, show higher levels 22, clear 20 and settings 501 to its options.
 `native/DialogConfirm.qml` (`yesnodialog`, `okdialog` and
 `progressdialog`) shows heading 1, text 9 and the progress bar 20 when Kodi
 shows it, and clicks buttons 11, 10 and 12.
