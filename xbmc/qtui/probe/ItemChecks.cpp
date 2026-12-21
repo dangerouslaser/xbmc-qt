@@ -461,6 +461,7 @@ struct SDiffResult
   int resets{0};
   int layouts{0};
   int signals{0};
+  int changed{0}; //!< dataChanged() signals
   double ms{0};
 };
 
@@ -507,6 +508,7 @@ SDiffResult ApplyDiff(CTestModel& model,
   });
   QObject::connect(&model, &QAbstractItemModel::rowsInserted, &guard, [&result] { ++result.signals; });
   QObject::connect(&model, &QAbstractItemModel::rowsRemoved, &guard, [&result] { ++result.signals; });
+  QObject::connect(&model, &QAbstractItemModel::dataChanged, &guard, [&result] { ++result.changed; });
 
   list.items = next;
   ++list.generation;
@@ -623,6 +625,30 @@ void RunDiff(SProbe& probe)
   const SDiffResult fewer = ApplyDiff(model, list, rows);
   check(fewer.order && fewer.resets == 1 && fewer.signals == 1,
         "re-sorting 10000 rows less one is one reset", std::to_string(fewer.ms) + " ms");
+
+  // A widget row read again with every item another, as many (a random row): its rows change
+  // in place; with one item kept, or one more, they come as row operations.
+  rows.clear();
+  for (int i = 0; i < 15; ++i)
+    rows.push_back(Row(20000 + i));
+  ApplyDiff(model, list, rows);
+  const QPersistentModelIndex fourth = model.index(3);
+  for (int i = 0; i < 15; ++i)
+    rows[i] = Row(20100 + i);
+  const SDiffResult replaced = ApplyDiff(model, list, rows);
+  const bool held = fourth.row() == 3;
+  for (int i = 0; i < 14; ++i)
+    rows[i] = Row(20400 + i);
+  const SDiffResult kept = ApplyDiff(model, list, rows);
+  for (int i = 0; i < 15; ++i)
+    rows[i] = Row(20200 + i);
+  rows.push_back(Row(20300));
+  const SDiffResult more = ApplyDiff(model, list, rows);
+  check(replaced.order && held && replaced.signals == 0 && replaced.changed == 1 && kept.order &&
+            kept.signals > 0 && more.order && more.signals > 0,
+        "every item of a row replaced, as many, is one data change in place",
+        std::to_string(replaced.signals) + " row signals, " + std::to_string(replaced.changed) +
+            " data changes" + (held ? "" : ", row 3 moved"));
 
   model.Attach(-1);
   backend.CloseList(handle);

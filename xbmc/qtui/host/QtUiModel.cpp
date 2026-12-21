@@ -249,8 +249,16 @@ void CItemListModel::Apply(std::vector<ItemRow>&& next)
   const size_t changed = moves + Marked(removed) + Marked(inserted);
 
   const bool reordered = Marked(removed) == 0 && Marked(inserted) == 0;
-  if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())) &&
-      (reordered || ResetsRows()))
+  if (oldCount > 0 && next.size() == m_rows.size() && keptOld.empty())
+  {
+    // Every row another item, as many as before (a random list read again): the rows change
+    // in place, and a view gives its delegates their new rows where it stands.
+    m_rows = std::move(next);
+    m_keys = std::move(want);
+    Q_EMIT dataChanged(index(0), index(oldCount - 1));
+  }
+  else if (oldCount > 0 && changed > ResetThreshold(std::max(m_rows.size(), next.size())) &&
+           (reordered || ResetsRows()))
   {
     if (reordered)
     {
