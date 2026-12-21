@@ -185,7 +185,8 @@ FocusScope {
                 readonly property bool field: modelData.id === "term"
                 width: field ? line.fieldWidth : label.width + 40
                 height: field ? 64 : 52
-                anchors.verticalCenter: parent.verticalCenter
+                // not by parent: a chip still being made when the items change is let go of and has none
+                y: (line.height - height) / 2
                 // filled as the header's group, outlined when off
                 color: lit ? Style.accent : field ? "#30ffffff" : on ? "#40ffffff" : "transparent"
                 border.width: field || on || lit ? 0 : 2
