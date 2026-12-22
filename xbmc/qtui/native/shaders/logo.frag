@@ -1,5 +1,13 @@
 #version 440
 
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
 // A clearlogo. A dark one, which would be lost on the dark hero, is lifted
 // to a light grey that keeps its detail. Its brightness is that of its
 // average colour, which its smallest mipmap holds. Colours are

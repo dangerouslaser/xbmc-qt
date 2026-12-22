@@ -1,3 +1,9 @@
+# Copyright (C) 2026 Team Kodi
+# This file is part of Kodi - https://kodi.tv
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# See LICENSES/README.md for more information.
+
 """A small mutable XML tree with the TinyXML behaviour guilib relies on.
 
 Kodi parses skins with TinyXML, white space not condensed: an element's first

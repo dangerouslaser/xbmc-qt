@@ -1,7 +1,8 @@
 # Qt Quick front end
 
 Kodi's windows drawn by Qt Quick from QML files that a tool generates from
-the skin's XML. Linux, GBM, OpenGL ES only (`-DENABLE_QTUI=ON`).
+the skin's XML, or from QML written by hand for a skin (native windows).
+Linux and GBM only (`-DENABLE_QTUI=ON`).
 
 ## How it fits together
 
@@ -22,9 +23,13 @@ guilib for state:
 Window classes need no changes, and a window without a QML file is drawn by
 guilib as before.
 
-All open QML windows are one Qt Quick scene, rendered into one texture that
-Kodi draws as a premultiplied quad in its GUI pass. Qt never owns the
-window, the display or KMS.
+All open QML windows are one Qt Quick scene. Qt draws it on a thread of its
+own, with Vulkan (else OpenGL ES), into dma-bufs that Kodi's GBM window
+system presents: scanned out, composed by the Dolby Vision engine, or drawn
+by Kodi's GL. `KODI_QTUI_THREAD=gl` starts on threaded OpenGL ES;
+`KODI_QTUI_THREAD=0` is the unthreaded path, one texture that Kodi draws as
+a premultiplied quad in its GUI pass. Qt never owns the window, the display
+or KMS.
 
 ```
 tools/skin2qml/         XML skin -> QML (Python)
@@ -32,7 +37,8 @@ tools/skin2qml/         XML skin -> QML (Python)
 xbmc/qtui/host/         Qt side, no Kodi headers: scene, QML types, textures
 xbmc/qtui/              Kodi side, no Qt headers: IBackend over guilib, hooks
 xbmc/qtui/player/       renders a window to a PNG without Kodi
-xbmc/qtui/native/       native windows: Home
+xbmc/qtui/probe/        checks of the host without Kodi
+xbmc/qtui/native/       native windows for Estuary YBLOD
 ```
 
 `host/QtUiBackend.h` (`IBackend`) is the only thing the Qt side knows about
@@ -41,8 +47,8 @@ Kodi; `host/QtUiHost.h` is the only thing Kodi knows about Qt.
 ## Vulkan mode
 
 `CQtUiHost::Initialize()` renders with OpenGL ES into a texture of Kodi's
-context. `InitializeVulkan()` (host built with `-DQTUI_VULKAN=ON`, off by
-default) renders with a Vulkan device of the host's own, on the GPU of the
+context. `InitializeVulkan()` (host built with `-DQTUI_VULKAN=ON`, the default
+where Qt has Vulkan) renders with a Vulkan device of the host's own, on the GPU of the
 DRM node it is given, into 2 or 3 dma-bufs allocated through GBM:
 `DRM_FORMAT_ABGR8888`, premultiplied, row 0 at the top. Their layout is the
 first that Vulkan renders to, EGL imports as a texture (`eglDisplay`) and

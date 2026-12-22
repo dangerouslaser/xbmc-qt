@@ -1,5 +1,13 @@
 .pragma library
 
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
 // What Home shows, after the skin's Home.xml: the main menu and each entry's
 // widget rows. Strings are ids of the skin's or Kodi's language files;
 // conditions are Kodi's. The menu leads with the sections used most.

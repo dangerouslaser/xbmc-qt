@@ -1,4 +1,10 @@
 #!/bin/sh
+# Copyright (C) 2026 Team Kodi
+# This file is part of Kodi - https://kodi.tv
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# See LICENSES/README.md for more information.
+
 # Renders windows of a converted skin with qtui-player, in docker with the GPU.
 #   render.sh <converted skin dir> <out dir> <fixture dir|-> Window [Window...]
 # Each window uses <fixture dir>/<Window>.json if it exists, else an empty

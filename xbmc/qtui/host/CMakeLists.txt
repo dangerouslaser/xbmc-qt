@@ -1,3 +1,9 @@
+# Copyright (C) 2026 Team Kodi
+# This file is part of Kodi - https://kodi.tv
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# See LICENSES/README.md for more information.
+
 # Qt Quick host: a standalone target so that moc only runs over these sources.
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick)
 find_package(Qt6 QUIET COMPONENTS GuiPrivate QuickPrivate)

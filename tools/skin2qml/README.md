@@ -9,7 +9,7 @@ scrolling; the generated QML only draws, reading Kodi's state through the
 
 ```sh
 python3 tools/skin2qml/skin2qml.py --skin addons/skin.estuary --kodi-root . \
-    --out ~/Projects/xbmc-qt-dev/out/skin.estuary [--window Home.xml ...]
+    --out out/skin.estuary [--window Home.xml ...]
 ```
 
 Python 3. When present, the system FreeType (through ctypes) gives GUIFontTTF's

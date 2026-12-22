@@ -1,3 +1,9 @@
+# Copyright (C) 2026 Team Kodi
+# This file is part of Kodi - https://kodi.tv
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# See LICENSES/README.md for more information.
+
 # Native windows' shaders, baked by qsb (found by ../host) into
 # ${CMAKE_CURRENT_BINARY_DIR}/shaders. They are deployed with the QML files
 # of this directory, to <skin dir>/native/shaders/. The GLSL versions are

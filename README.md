@@ -1,3 +1,20 @@
+# xbmc-qt
+
+An unofficial fork of [Kodi](https://kodi.tv) 22 "Piers" whose windows are
+drawn by Qt Quick (QML): converted from the skin's XML, or written by hand
+for a skin. Linux with GBM only, built for
+[LibreELEC-YBLOD](https://github.com/dangerouslaser/libreelec-yblod). Start
+with [`xbmc/qtui/README.md`](xbmc/qtui/README.md) and
+[`tools/skin2qml/README.md`](tools/skin2qml/README.md).
+
+This fork is not made, endorsed or supported by Team Kodi or the Kodi
+Foundation. Please report its problems here, not to Kodi's forum or issue
+tracker. Kodi is a trademark of the Kodi Foundation.
+
+What follows is upstream Kodi's README.
+
+---
+
 ![Kodi Logo](docs/resources/banner.png)
 
 <p align="center">

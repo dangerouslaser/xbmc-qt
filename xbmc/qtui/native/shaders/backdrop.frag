@@ -1,5 +1,13 @@
 #version 440
 
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
 // Home's backdrop in one full-screen pass: the skin's background, and the
 // focused item's fanart, whole and sharp in the hero area at the top right,
 // fading into the background towards the text on its left and the rows

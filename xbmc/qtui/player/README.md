@@ -39,12 +39,6 @@ qtui-player --skin <converted skin dir> --window Home --fixture f.json --out hom
   rendered, 1 the window's QML failed to load, 2 bad arguments, unreadable
   JSON or no GPU.
 
-On Ollie, `~/Projects/xbmc-qt-dev/bin/qtui-player` takes the same arguments,
-rebuilds the player when `xbmc/qtui/host` or `xbmc/qtui/player` changed, and
-runs it in docker with the GPU. `/home/bryan` is visible read-only at the
-same path; the output's directory is mounted writable.
-`~/Projects/xbmc-qt-dev/bin/qtui-player-build [player|probe|all]` only builds.
-
 ## Scripts
 
 One command per line; `#` starts a comment. Every frame advances the clock

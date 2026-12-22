@@ -1,3 +1,9 @@
+# Copyright (C) 2026 Team Kodi
+# This file is part of Kodi - https://kodi.tv
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# See LICENSES/README.md for more information.
+
 # cmake -DOUTPUT=<header> -DINPUTS=<file;file> -P EmbedFiles.cmake
 # Writes each input as `static const unsigned char <name>[]`, the name being the
 # file name with every non-alphanumeric character replaced by '_'.

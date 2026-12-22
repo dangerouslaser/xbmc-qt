@@ -1,5 +1,13 @@
 #version 440
 
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
 // Light that the focused artwork casts on what is behind it: the image's
 // edge colours, taken from its smallest mipmaps, spread out and faded with
 // distance from the card; a quarter as far upwards, where the row's header

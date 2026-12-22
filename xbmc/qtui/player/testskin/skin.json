@@ -1,7 +1,6 @@
 {
   "width": 1920,
   "height": 1080,
-  "media": "/home/bryan/xbmc-qt/addons/skin.estuary/media",
   "colors": { "button_focus": "FF12A0C7", "white": "FFFFFFFF", "dialog_tint": "FF2D2D2D" },
   "strings": { "31000": "Movies", "31001": "Settings" },
   "variables": {

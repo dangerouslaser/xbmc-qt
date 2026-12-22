@@ -1,5 +1,13 @@
 #version 440
 
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
 // Artwork as a card: an image (or a plain fill until it has loaded), its
 // corners rounded and its shadow if asked for, a resume bar and a focus
 // outline, in one pass.

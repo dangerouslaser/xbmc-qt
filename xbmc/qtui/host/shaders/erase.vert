@@ -1,5 +1,13 @@
 #version 440
 
+/*
+ *  Copyright (C) 2026 Team Kodi
+ *  This file is part of Kodi - https://kodi.tv
+ *
+ *  SPDX-License-Identifier: GPL-2.0-or-later
+ *  See LICENSES/README.md for more information.
+ */
+
 layout(location = 0) in vec4 vertexCoord;
 
 layout(std140, binding = 0) uniform buf

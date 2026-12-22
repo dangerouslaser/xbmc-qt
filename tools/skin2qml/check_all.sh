@@ -1,17 +1,23 @@
 #!/bin/sh
+# Copyright (C) 2026 Team Kodi
+# This file is part of Kodi - https://kodi.tv
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# See LICENSES/README.md for more information.
+
 # Converts every window of a skin and renders each with qtui-player, then
 # lists the windows that failed to convert, failed to load, or logged QML
 # errors or warnings.
 #   check_all.sh [skin dir] [out dir] [fixture dir]
-# Defaults: Estuary from this tree, ~/Projects/xbmc-qt-dev/out/skin.estuary,
-# ~/Projects/xbmc-qt-dev/fixtures. PNGs and logs go to <out dir>/png.
+# Defaults: Estuary from this tree, out/skin.estuary under the current
+# directory, no fixtures. PNGs and logs go to <out dir>/png.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$HERE/../.." && pwd -P)
 SKIN=${1:-$ROOT/addons/skin.estuary}
-OUT=${2:-$HOME/Projects/xbmc-qt-dev/out/$(basename "$SKIN")}
-FIX=${3:-$HOME/Projects/xbmc-qt-dev/fixtures}
+OUT=${2:-out/$(basename "$SKIN")}
+FIX=${3:--}
 [ -d "$FIX" ] || FIX=-
 
 python3 "$HERE/skin2qml.py" --skin "$SKIN" --kodi-root "$ROOT" --out "$OUT"
